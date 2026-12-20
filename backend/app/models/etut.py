@@ -100,6 +100,8 @@ class StudySession(TimestampMixin, TenantIsolatedMixin, Base):
         default=StudySessionStatus.PENDING,
         server_default=StudySessionStatus.PENDING.value,
     )
+    attendance_status: Mapped[Optional[str]] = mapped_column(String(7), nullable=True)
+    attendance_note: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True) 
 
     __table_args__ = (
