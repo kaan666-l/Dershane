@@ -25,6 +25,7 @@ class UserRegister(BaseModel):
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
+    subdomain: Optional[str] = None
 
 class UserResponse(BaseModel):
     id: UUID

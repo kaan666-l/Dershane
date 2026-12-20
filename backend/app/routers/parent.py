@@ -19,7 +19,7 @@ from backend.app.models import User, UserRole
 from backend.app.models.user import StudentParent
 from backend.app.models.classroom import Classroom
 from backend.app.models.etut import StudySession, StudySessionStudent
-from backend.app.services.attendance import member_join, participant_id
+from backend.app.services.attendance import LEGACY, member_join, participant_id
 
 
 def linked_children(parent):
@@ -69,7 +69,7 @@ async def get_child_study_sessions(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Öğrenci bu veliye bağlı değil.")
 
     sessions_stmt = (
-        select(StudySession, Classroom.name).select_from(StudySession)
+        select(StudySession, Classroom.name, StudySessionStudent.attendance_status).select_from(StudySession)
         .outerjoin(StudySessionStudent, member_join)
         .outerjoin(Classroom, and_(Classroom.tenant_id == current_user.tenant_id,
                                    Classroom.id == StudySession.classroom_id, Classroom.is_deleted.is_(False)))
@@ -80,7 +80,8 @@ async def get_child_study_sessions(
     sessions = await db.execute(sessions_stmt)
 
     sessions_list = []
-    for session, classroom_name in sessions:
+    for session, classroom_name, member_mark in sessions:
+        mark = (session.attendance_status or LEGACY.get(session.status)) if session.student_id else member_mark
         sessions_list.append({
             "session_id": session.id,
             "title": "Birebir Etüt" if session.student_id else "Grup Etüdü",
@@ -90,6 +91,7 @@ async def get_child_study_sessions(
             "classroom_id": session.classroom_id,
             "classroom_name": classroom_name,
             "status": session.status,
+            "attendance_status": mark,
         })
 
     return {"student_id": student_id, "sessions": sessions_list}

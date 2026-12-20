@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 # --- 1. YARDIMCI VERİ SINIFLARI (DTOs) ---
 
-@dataclass
+@dataclass(repr=False)
 class SmtpConfig:
     """SMTP yapılandırma ayarlarını taşıyan veri sınıfı (Data Transfer Object)."""
     host: str
@@ -59,9 +59,15 @@ async def _resolve_smtp_config(db: AsyncSession, tenant_id: uuid.UUID) -> Option
     if not username or not password:
         return None  # E-posta göndermek için yeterli yetki yok
 
+    try:
+        port = (tenant.smtp_port if tenant else None) or int(os.getenv("MAIL_PORT", "587"))
+    except ValueError:
+        return None
+    if not 1 <= port <= 65535:
+        return None
     return SmtpConfig(
         host=(tenant.smtp_server if tenant and tenant.smtp_server else None) or os.getenv("MAIL_SERVER", "smtp.gmail.com"),
-        port=(tenant.smtp_port if tenant and tenant.smtp_port else None) or int(os.getenv("MAIL_PORT", 587)),
+        port=port,
         username=username,
         password=password,
         from_email=(tenant.smtp_from_email if tenant and tenant.smtp_from_email else None) or os.getenv("MAIL_FROM", username)
@@ -88,11 +94,9 @@ async def _send_real_email(email: str, subject: str, message: str, config: SmtpC
             password=config.password,
             start_tls=True,
         )
-        logger.info(f"📧 [BAŞARILI] E-posta gönderildi -> Kime: {email} | Konu: {subject}")
-        print(f"\n✅ [SMTP BAŞARILI] -> E-posta başarıyla fırlatıldı: {email}\n")
-    except Exception as e:
-        logger.error(f"❌ [HATA] E-posta gönderilemedi -> Kime: {email} | Hata: {str(e)}")
-        print(f"\n❌ [SMTP HATA] -> E-posta gönderilemedi: {str(e)}\n")
+        logger.info("SMTP gönderimi tamamlandı.")
+    except Exception:
+        logger.error("SMTP gönderimi başarısız oldu.")
 
 
 # --- 3. ANA İŞ MANTIĞI (CORE SERVICES) ---
@@ -159,8 +163,7 @@ async def dispatch_notification(
         if smtp_config:
             background_tasks.add_task(_send_real_email, user_email, title, message, smtp_config)
         else:
-            logger.warning(f"⚠️ SMTP ayarları eksik! Mock modunda basılıyor. Kime: {user_email}")
-            print(f"\n📧 [SMTP MOCK] -> Kime: {user_email} | Konu: {title} | Mesaj: {message}\n")
+            logger.info("SMTP yapılandırılmadı. E-posta gönderilmedi.")
 
     # 3. Push Bildirim Gönderim Mantığı (Tenant ve User Bazlı Güvenli Sorgu)
     token_result = await db.execute(
@@ -172,15 +175,12 @@ async def dispatch_notification(
     fcm_tokens = token_result.scalars().all()
 
     if fcm_tokens:
-        print(f"\n📱 [PUSH TETİKLEYİCİ] Tenant: {tenant_id} | User: {user_id} | Bulunan Token Sayısı: {len(fcm_tokens)}\n")
         payload_data = {
             "reference_id": str(reference_id) if reference_id else "",
             "reference_type": str(reference_type) if reference_type else "",
             "route": "/homework-detail" if reference_type == "HOMEWORK" else "/"
         }
         background_tasks.add_task(send_push_notification, fcm_tokens, title, message, payload_data)
-    else:
-        print(f"\n⚠️ [PUSH UYARI] User ID ({user_id}) ve Tenant ID ({tenant_id}) için kayıtlı FCM token bulunamadı!\n")
 
     return notification
 

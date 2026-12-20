@@ -14,9 +14,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     # --- Veritabanı ---
-    DATABASE_URL: str = (
-        "postgresql+asyncpg://dershane_user:dershane_pass@localhost:5432/dershane_saas"
-    )
+    DATABASE_URL: str
 
     # --- JWT / Auth ---
     SECRET_KEY: str

@@ -97,10 +97,14 @@ async def get_current_user(
     resolved = current_tenant_id_ctx.get()
     if resolved is not None and str(resolved) != str(tenant_id):
         raise HTTPException(403, "Oturum ve kurum eşleşmiyor.")
-    await db.execute(
-        text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
-        {"tenant": str(tenant_id)},
-    )
+    # An optional earlier dependency may already have started this transaction.
+    if db.info.get("request_tenant") is None:
+        db.info["request_tenant"] = tenant_id
+        if db.in_transaction():
+            await db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
+                             {"tenant": str(tenant_id)})
+    elif db.info["request_tenant"] != tenant_id:
+        raise HTTPException(403, "Oturum ve kurum eşleşmiyor.")
     result = await db.execute(
         select(User).join(Tenant, Tenant.id == User.tenant_id).where(
             User.id == user_id, User.tenant_id == tenant_id, User.is_deleted.is_(False),

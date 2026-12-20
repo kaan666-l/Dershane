@@ -170,7 +170,7 @@ class StudySession(TimestampMixin, TenantIsolatedMixin, Base):
     )
 
 
-class StudySessionStudent(Base):
+class StudySessionStudent(TenantIsolatedMixin, Base):
     __tablename__ = "study_session_students"
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
