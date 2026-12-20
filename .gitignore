@@ -22,3 +22,7 @@ frontend/.env*
 Thumbs.db
 .vscode/
 .idea/
+cert.pem
+key.pem
+availability_test.pdf
+graphify-out/
