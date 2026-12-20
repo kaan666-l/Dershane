@@ -11,11 +11,11 @@ TIMEZONE VARSAYIMI: Tüm gün/saat karşılaştırmaları Türkiye saat dilimi (
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +27,8 @@ from ..models.etut import StudySession, StudySessionStatus, TeacherAvailability
 from ..models.holiday import TenantHoliday, TeacherLeave
 from ..schemas.study import StudySessionCreate, StudySessionOut, AttendanceUpdate, AttendanceReportOut
 
+from ..services import attendance
+from ..schemas.attendance import AttendanceInput, AttendanceItem, AttendanceRow
 from ..services.notification_service import create_notification
 from ..models.notification import NotificationType
 router = APIRouter(prefix="/study-sessions", tags=["Study Sessions"])
@@ -337,13 +339,14 @@ async def take_attendance(
             select(StudySession).where(
                 StudySession.id == session_id,
                 StudySession.tenant_id == current_user.tenant_id,
-            )
+                StudySession.is_deleted.is_(False),
+            ).with_for_update()
         )
     ).scalar_one_or_none()
-    
+
     if study_session is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Etüt seansı bulunamadı.")
-    
+
     if study_session.teacher_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Sadece bu etüdü veren öğretmen yoklama alabilir.")
     
@@ -407,6 +410,8 @@ async def get_attendance_report(
         .where(
             StudySession.tenant_id == current_user.tenant_id,
             StudySession.student_id == target_student_id,
+            StudySession.is_deleted.is_(False),
+            or_(StudySession.attendance_status.is_(None), StudySession.attendance_status != "excused"),
             StudySession.status.in_([StudySessionStatus.COMPLETED, StudySessionStatus.ABSENT])
         )
         .group_by(StudySession.status)
@@ -432,3 +437,41 @@ async def get_attendance_report(
         absent_count=absent,
         attendance_rate_percent=round(rate, 2)
     )
+
+
+attendance_staff = require_roles([UserRole.OGRETMEN, UserRole.MUDUR])
+
+
+@router.get("/attendance", response_model=list[AttendanceRow])
+async def daily_attendance(
+    day: date, current_user: User = Depends(attendance_staff),
+    db: AsyncSession = Depends(get_db_session),
+):
+    return await attendance.load(db, current_user, day)
+
+
+@router.put("/attendance", response_model=list[AttendanceRow])
+async def save_daily_attendance(
+    items: list[AttendanceItem] = Body(..., min_length=1, max_length=500),
+    current_user: User = Depends(attendance_staff),
+    db: AsyncSession = Depends(get_db_session),
+):
+    return await attendance.save(db, current_user, items)
+
+
+@router.get("/{session_id}/attendance", response_model=list[AttendanceRow])
+async def session_attendance(
+    session_id: uuid.UUID, current_user: User = Depends(attendance_staff),
+    db: AsyncSession = Depends(get_db_session),
+):
+    return await attendance.load(db, current_user, session_id)
+
+
+@router.put("/{session_id}/attendance", response_model=list[AttendanceRow])
+async def save_session_attendance(
+    session_id: uuid.UUID, payload: AttendanceInput,
+    current_user: User = Depends(attendance_staff),
+    db: AsyncSession = Depends(get_db_session),
+):
+    item = AttendanceItem(session_id=session_id, **payload.model_dump(exclude_unset=True))
+    return await attendance.save(db, current_user, [item])
