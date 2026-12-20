@@ -1,3 +1,5 @@
+import StudyAssignment from './pages/StudyAssignment';
+import { getSchedule } from './services/studySessionService';
 import StudyAttendance from './pages/StudyAttendance';
 import React, { useState, useEffect } from 'react';
 import {
@@ -27,14 +29,6 @@ const resolveRolesFromEmail = (mail = '') => {
   if (normalized.includes('ogretmen')) return ['öğretmen'];
   return ['müdür', 'finans', 'öğretmen'];
 };
-const resolveClassroomName = (session, roomList = []) => {
-  if (session?.classroom_name) return session.classroom_name;
-  if (session?.classroom?.name) return session.classroom.name;
-  const roomId = session?.classroom_id ?? session?.classroomId;
-  const matched = roomList.find((r) => String(r.id) === String(roomId));
-  return matched ? matched.name : roomId ? `Derslik #${roomId}` : 'Derslik Belirtilmedi';
-};
-
 export default function App() {
   const [darkMode, setDarkMode] = useState(() => {
     return localStorage.getItem('theme') === 'light' ? false : true;
@@ -91,22 +85,28 @@ export default function App() {
     },
   ]);
 
-  const [classrooms, setClassrooms] = useState([
-    { id: 1, name: 'Derslik 101', capacity: 24 },
-    { id: 2, name: 'Derslik 102', capacity: 20 },
-  ]);
+  const [studySessions, setStudySessions] = useState([]);
+  const [scheduleVersion, setScheduleVersion] = useState(0);
+  const [scheduleError, setScheduleError] = useState('');
 
-  const [studySessions, setStudySessions] = useState([
-    {
-      id: 1,
-      topic: 'TYT Matematik Soru Çözümü',
-      subject: 'Matematik',
-      classroomId: 1,
-      classroomName: 'Derslik 101',
-      date: '2026-12-06 14:00',
-      status: 'Planlandı',
-    },
-  ]);
+  useEffect(() => {
+    if (!isLoggedIn) {
+      setStudySessions([]);
+      return;
+    }
+    const controller = new AbortController();
+    setScheduleError('');
+    getSchedule(controller.signal)
+      .then(rows => { if (!controller.signal.aborted) setStudySessions(rows); })
+      .catch(() => { if (!controller.signal.aborted) setScheduleError('Etüt programı yüklenemedi.'); });
+    return () => controller.abort();
+  }, [isLoggedIn, scheduleVersion]);
+
+  function openAttendance(day, id) {
+    sessionStorage.setItem(`attendanceDay:${attendanceUser}`, day);
+    sessionStorage.setItem(`attendanceSession:${attendanceUser}`, id);
+    setActiveTab('studyAttendance');
+  }
 
   // Öğrenci & Ödev Form State'leri
   const [newFirstName, setNewFirstName] = useState('');
@@ -120,12 +120,6 @@ export default function App() {
   const [hwTargetType, setHwTargetType] = useState('grade');
   const [hwTargetValue, setHwTargetValue] = useState('');
   const [studentSearchQuery, setStudentSearchQuery] = useState('');
-
-  // Etüt Form State'leri
-  const [newStudyTopic, setNewStudyTopic] = useState('');
-  const [newStudySubject, setNewStudySubject] = useState('');
-  const [newStudyDate, setNewStudyDate] = useState('');
-  const [newStudyClassroomId, setNewStudyClassroomId] = useState('');
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStudentForModal, setSelectedStudentForModal] = useState(null);
@@ -293,7 +287,7 @@ useEffect(() => {
     return () => controller.abort();
   }, [isLoggedIn]);
 
-  // Ödev, Derslik ve Etüt verilerini çekme
+  // Ödev verilerini çekme
 useEffect(() => {
     if (!isLoggedIn) return;
 
@@ -316,48 +310,6 @@ useEffect(() => {
       })
       .catch((err) => console.log('Ödev listesi çekilemedi, mevcut liste korunuyor:', err));
 
-    const roomsPromise = authFetch(`${API_BASE}/classrooms/`, { method: 'GET' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
-          const formattedRooms = data.map((c) => ({
-            id: c.id,
-            name: c.name || c.title || `Derslik #${c.id}`,
-            capacity: c.capacity ?? 20,
-          }));
-          setClassrooms(formattedRooms);
-          setNewStudyClassroomId((prev) => prev || String(formattedRooms[0].id));
-          return formattedRooms;
-        }
-        return classrooms;
-      })
-      .catch((err) => {
-        console.log('Derslik listesi çekilemedi:', err);
-        return classrooms;
-      });
-
-    Promise.all([
-      roomsPromise,
-      authFetch(`${API_BASE}/study_sessions/`, { method: 'GET' })
-        .then((res) => (res.ok ? res.json() : null))
-        .catch((err) => {
-          console.log('Etüt listesi çekilemedi:', err);
-          return null;
-        }),
-    ]).then(([resolvedRooms, data]) => {
-      if (Array.isArray(data) && data.length > 0) {
-        const formattedSessions = data.map((s) => ({
-          id: s.id,
-          topic: s.topic || s.title || 'Etüt Seansı',
-          subject: s.subject || 'Genel',
-          classroomId: s.classroom_id,
-          classroomName: resolveClassroomName(s, resolvedRooms),
-          date: s.session_date || s.date || 'Planlandı',
-          status: s.status || 'Planlandı',
-        }));
-        setStudySessions(formattedSessions);
-      }
-    });
   }, [isLoggedIn]);
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -533,70 +485,6 @@ const handleAddStudent = async (e) => {
     alert('Ödev başarıyla atandı!');
   };
 
-  const handleAddStudySession = async (e) => {
-    e.preventDefault();
-    if (!newStudyTopic || !newStudyDate) {
-      alert('Lütfen etüt konusu ve tarih/saat bilgisini girin!');
-      return;
-    }
-
-    const roomId = newStudyClassroomId || classrooms[0]?.id || '';
-    const resolvedClassroomName = resolveClassroomName({ classroom_id: roomId }, classrooms);
-    const localSession = {
-      id: Date.now(),
-      topic: newStudyTopic,
-      subject: newStudySubject || 'Genel',
-      classroomId: roomId,
-      classroomName: resolvedClassroomName,
-      date: newStudyDate,
-      status: 'Planlandı',
-    };
-
-    try {
-      const res = await authFetch(`${API_BASE}/study_sessions/`, {
-        method: 'POST',
-        body: JSON.stringify({
-          topic: newStudyTopic,
-          subject: newStudySubject || 'Genel',
-          classroom_id: roomId,
-          session_date: newStudyDate,
-        }),
-      });
-
-      if (res.ok) {
-        const created = await res.json();
-        const finalRoomId = created.classroom_id ?? created.classroomId ?? roomId;
-        setStudySessions((prev) => [
-          {
-            ...localSession,
-            id: created.id || localSession.id,
-            topic: created.topic || created.title || localSession.topic,
-            subject: created.subject || localSession.subject,
-            classroomId: finalRoomId,
-            classroomName: resolveClassroomName(
-              { ...created, classroom_id: finalRoomId },
-              classrooms
-            ),
-            date: created.session_date
-              ? String(created.session_date).replace('T', ' ').slice(0, 16)
-              : created.date || localSession.date,
-            status: created.status || localSession.status,
-          },
-          ...prev,
-        ]);
-      } else {
-        setStudySessions((prev) => [localSession, ...prev]);
-      }
-    } catch {
-      setStudySessions((prev) => [localSession, ...prev]);
-    }
-
-    setNewStudyTopic('');
-    setNewStudySubject('');
-    setNewStudyDate('');
-    alert('Etüt seansı planlandı!');
-  };
-  
   const handleDeleteStudent = async (id) => {
     if (!isMudur) return alert('Sadece Müdür silebilir!');
     try {
@@ -1050,12 +938,12 @@ const handleAddStudent = async (e) => {
                 >
                   <FileText className="w-4 h-4" /> Ödev & Süre Atama
                 </button>
-                <button
+                {attendanceUser && (<button
                   onClick={() => setActiveTab('studies')}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'studies' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
                 >
                   <BookOpen className="w-4 h-4" /> Etüt & Derslikler
-                </button>
+                </button>)}
               </>
             )}
             {attendanceUser && (
@@ -1421,115 +1309,12 @@ const handleAddStudent = async (e) => {
           </div>
         )}
 
-        {activeTab === 'studies' && (isTeacher || isMudur) && (
-          <div className="space-y-6">
-            <div>
-              <h1 className="text-3xl font-bold">Etüt & Derslik Yönetimi</h1>
-              <p className="text-sm text-slate-400 mt-1">
-                Kayıtlı derslikleri görüntüleyin ve yeni etüt seansı planlayın.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-3 gap-4">
-              {classrooms.map((room) => (
-                <div
-                  key={room.id}
-                  className={`p-5 rounded-3xl border shadow-lg ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
-                >
-                  <p className="text-xs text-slate-400 uppercase font-semibold">Derslik</p>
-                  <h3 className="text-xl font-bold mt-1">{room.name}</h3>
-                  <p className="text-xs text-indigo-400 mt-2">Kapasite: {room.capacity} Öğrenci</p>
-                </div>
-              ))}
-            </div>
-
-            <form
-              onSubmit={handleAddStudySession}
-              className={`p-6 rounded-3xl border grid grid-cols-5 gap-4 items-end shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
-            >
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Etüt Konusu</label>
-                <input
-                  type="text"
-                  placeholder="Örn: Türev Soru Çözümü"
-                  value={newStudyTopic}
-                  onChange={(e) => setNewStudyTopic(e.target.value)}
-                  required
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Ders</label>
-                <input
-                  type="text"
-                  placeholder="Örn: Matematik"
-                  value={newStudySubject}
-                  onChange={(e) => setNewStudySubject(e.target.value)}
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Derslik</label>
-                <select
-                  value={newStudyClassroomId}
-                  onChange={(e) => setNewStudyClassroomId(e.target.value)}
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                >
-                  {classrooms.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Tarih / Saat</label>
-                <input
-                  type="text"
-                  placeholder="Örn: 2026-12-07 15:30"
-                  value={newStudyDate}
-                  onChange={(e) => setNewStudyDate(e.target.value)}
-                  required
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
-              </div>
-              <button
-                type="submit"
-                className="bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2.5 px-4 rounded-xl shadow-lg flex items-center justify-center gap-2"
-              >
-                <Plus className="w-4 h-4" /> Etüt Ekle
-              </button>
-            </form>
-
-            <div className={`border rounded-3xl overflow-hidden shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className={`border-b text-xs uppercase ${darkMode ? 'border-slate-800 text-slate-400 bg-slate-950' : 'border-slate-200 text-slate-500 bg-slate-50'}`}>
-                    <th className="p-4">Konu</th>
-                    <th className="p-4">Ders</th>
-                    <th className="p-4">Derslik</th>
-                    <th className="p-4">Tarih / Saat</th>
-                    <th className="p-4 text-right">Durum</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/30">
-                  {studySessions.map((session) => (
-                    <tr key={session.id}>
-                      <td className="p-4 font-bold">{session.topic}</td>
-                      <td className="p-4 text-slate-400">{session.subject}</td>
-                      <td className="p-4 text-indigo-400">{session.classroomName}</td>
-                      <td className="p-4 text-emerald-400 font-semibold">{session.date}</td>
-                      <td className="p-4 text-right">
-                        <span className="bg-emerald-500/10 text-emerald-500 px-3 py-1 rounded-full text-xs font-semibold">
-                          {session.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+        {activeTab === 'studies' && attendanceUser && (
+          <>
+            {scheduleError && <p role="alert">{scheduleError}</p>}
+            <StudyAssignment dark={darkMode} schedule={studySessions}
+              onCreated={() => setScheduleVersion(v => v + 1)} openAttendance={openAttendance} />
+          </>
         )}
 
         {activeTab === 'finances' && (hasRole('finans') || isMudur) && (
