@@ -121,6 +121,8 @@ async def check_accounts(monkeypatch):
             assert (await api.get(report, params={"student_id": ids[6]})).status_code == 403
             sessions = (await api.get("/parent/child-sessions/" + ids[2])).json()["sessions"]
             assert {row["session_id"] for row in sessions} == set(created)
+            assert [row["attendance_status"] for row in sessions] == ["excused", "absent", "late", "present"]
+            assert all("attendance_note" not in row for row in sessions)
             assert (await api.get("/parent/child-sessions/" + ids[7])).status_code == 403
             assert await login(1) == "MUDUR"
             changed = await api.patch(f"/users/{ids[4]}/role", json={"role": "OGRENCI_KOCU"})

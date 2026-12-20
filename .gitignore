@@ -12,9 +12,9 @@ venv/
 firebase_credentials.json
 
 # Node / Frontend
-frontend/node_modules/
+node_modules/
 frontend/dist/
-frontend/.vite/
+.vite/
 frontend/.env*
 
 # OS / IDE
@@ -26,3 +26,23 @@ cert.pem
 key.pem
 availability_test.pdf
 graphify-out/
+
+# Local secrets, service accounts and runtime output
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+*.log.*
+logs/
+secrets/
+*.secret
+*.secrets.*
+*firebase-adminsdk*.json
+service-account*.json
+secret.*
+secrets.*
+*.secret.*
+credentials.json
+*.credentials.json
+*.log-*

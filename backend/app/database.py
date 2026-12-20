@@ -37,36 +37,26 @@
 from __future__ import annotations
 
 import contextvars
-import os
 import uuid
 from typing import AsyncGenerator
 
 from dotenv import load_dotenv
-from sqlalchemy import ForeignKey, text
+from sqlalchemy import ForeignKey, event, inspect, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, declared_attr, mapped_column, with_loader_criteria
 
 load_dotenv()
 
-try:
-    from .config import settings
-    DATABASE_URL = settings.DATABASE_URL
-except ImportError:
-    try:
-        from .core.config import settings
-        DATABASE_URL = settings.DATABASE_URL
-    except ImportError:
-        DATABASE_URL = os.getenv(
-            "DATABASE_URL",
-            "postgresql+asyncpg://postgres:postgres@localhost:5432/dershane_saas",
-        )
+from .config import settings
 
-current_tenant_id_ctx: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+DATABASE_URL = settings.DATABASE_URL
+
+current_tenant_id_ctx: contextvars.ContextVar[uuid.UUID | str | None] = contextvars.ContextVar(
     "current_tenant_id_ctx", default=None
 )
 
@@ -86,7 +76,7 @@ class TenantIsolatedMixin:
         )
 
 
-engine = create_async_engine(DATABASE_URL, echo=False)
+engine = create_async_engine(DATABASE_URL, echo=False, hide_parameters=True)
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
@@ -96,21 +86,47 @@ AsyncSessionLocal = async_sessionmaker(
     autoflush=False,
 )
 
+@event.listens_for(Session, "after_begin")
+def set_transaction_tenant(session, transaction, connection):
+    """SET LOCAL expires on commit, including commits made inside a route."""
+    tenant = session.info.get("request_tenant")
+    if tenant is not None and not transaction.nested:
+        connection.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
+                           {"tenant": str(tenant)})
+
+
+@event.listens_for(Session, "do_orm_execute")
+def scope_request_queries(state):
+    tenant = state.session.info.get("request_tenant")
+    if tenant is None or not (state.is_select or state.is_update or state.is_delete):
+        return
+    if not state.is_orm_statement:
+        return
+    state.statement = state.statement.options(with_loader_criteria(
+        TenantIsolatedMixin, lambda model: model.tenant_id == tenant, include_aliases=True,
+    ))
+
+
+@event.listens_for(Session, "before_flush")
+def validate_request_writes(session, flush_context, instances):
+    tenant = session.info.get("request_tenant")
+    if tenant is None:
+        return
+    for row in session.new | session.dirty | session.deleted:
+        if not isinstance(row, Base) or not hasattr(type(row), "tenant_id"):
+            continue
+        if row.tenant_id != tenant or (row not in session.new and inspect(row).attrs.tenant_id.history.has_changes()):
+            raise ValueError("Kurum dışı kayıt değiştirilemez.")
+
+
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
     async with AsyncSessionLocal() as session:
-        tenant_id = current_tenant_id_ctx.get()
-
-        if tenant_id:
-            await session.execute(
-                text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
-                {"tenant_id": str(tenant_id)},
-            )
-
+        tenant = current_tenant_id_ctx.get()
+        if tenant is not None:
+            session.info["request_tenant"] = uuid.UUID(str(tenant))
         try:
             yield session
             await session.commit()
         except Exception:
             await session.rollback()
             raise
-        finally:
-            await session.close()

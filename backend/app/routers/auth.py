@@ -59,10 +59,19 @@ async def register_tenant(
 async def login(data: UserLogin, db: AsyncSession = Depends(get_db_session)):
     tenant_id = current_tenant_id_ctx.get()
     
-    # 1. Önce e-posta ile kullanıcıyı bulalım (hangi tenant'a ait olduğunu görmek için)
-    stmt = select(User).where(User.email == data.email.strip().lower())
-    result = await db.execute(stmt)
-    user = result.scalar_one_or_none()
+    # The login route runs before a verified tenant context exists.
+    stmt = select(User).join(Tenant, Tenant.id == User.tenant_id).where(
+        User.email == data.email.strip().lower(), User.is_deleted.is_(False),
+        Tenant.is_active.is_(True), Tenant.is_deleted.is_(False),
+    )
+    if tenant_id:
+        stmt = stmt.where(User.tenant_id == tenant_id)
+    if data.subdomain:
+        stmt = stmt.where(Tenant.subdomain == data.subdomain.strip().lower())
+    matches = (await db.scalars(stmt.limit(2))).all()
+    if len(matches) > 1:
+        raise HTTPException(400, "Giriş için kurum kodunu da belirtin.")
+    user = matches[0] if matches else None
 
     if not user or not verify_password(user.password_hash, data.password):
         raise HTTPException(

@@ -84,7 +84,10 @@ async def enrich_user_response(user: User, db: AsyncSession) -> dict:
 
     if user.role == UserRole.OGRETMEN:
         result = await db.execute(
-            select(TeacherProfile).where(TeacherProfile.user_id == user.id)
+            select(TeacherProfile).where(
+                TeacherProfile.user_id == user.id, TeacherProfile.tenant_id == user.tenant_id,
+                TeacherProfile.is_deleted.is_(False),
+            )
         )
         profile = result.scalar_one_or_none()
         if profile:
@@ -92,7 +95,10 @@ async def enrich_user_response(user: User, db: AsyncSession) -> dict:
 
     elif user.role == UserRole.OGRENCI:
         result = await db.execute(
-            select(StudentProfile).where(StudentProfile.user_id == user.id)
+            select(StudentProfile).where(
+                StudentProfile.user_id == user.id, StudentProfile.tenant_id == user.tenant_id,
+                StudentProfile.is_deleted.is_(False),
+            )
         )
         profile = result.scalar_one_or_none()
         if profile and getattr(profile, "grade_level", None) is not None:
@@ -168,7 +174,7 @@ async def create_user(
     """
     # 1) E-posta benzersizlik kontrolü
     existing_user_query = await db.execute(
-        select(User).where(User.email == user_in.email)
+        select(User).where(User.tenant_id == current_user.tenant_id, User.email == user_in.email)
     )
     if existing_user_query.scalar_one_or_none():
         raise HTTPException(
