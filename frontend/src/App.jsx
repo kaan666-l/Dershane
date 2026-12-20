@@ -1,3 +1,4 @@
+import StudyAttendance from './pages/StudyAttendance';
 import React, { useState, useEffect } from 'react';
 import {
   Sun, Moon, LogIn, Users, CreditCard, LayoutDashboard, Plus, Trash2,
@@ -45,6 +46,29 @@ export default function App() {
 
   const [currentRoles, setCurrentRoles] = useState(['müdür', 'finans', 'öğretmen']);
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [attendanceUser, setAttendanceUser] = useState(null);
+
+  // Restore only the attendance screen, after checking the live account.
+  useEffect(() => {
+    if (isLoggedIn || !sessionStorage.getItem('attendanceUser') || !localStorage.getItem('access_token')) return;
+    const controller = new AbortController();
+    authFetch(`${API_BASE}/users/me`, { signal: controller.signal })
+      .then(res => res.ok ? res.json() : null)
+      .then(me => {
+        if (controller.signal.aborted || !me || me.id !== sessionStorage.getItem('attendanceUser')) return;
+        if (!['MUDUR', 'OGRETMEN'].includes(me.role)) return;
+        setCurrentRoles([me.role === 'MUDUR' ? 'müdür' : 'öğretmen']);
+        setAttendanceUser(me.id);
+        setActiveTab('studyAttendance');
+        setIsLoggedIn(true);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [isLoggedIn]);
+
+  useEffect(() => {
+    if (isLoggedIn && activeTab !== 'studyAttendance') sessionStorage.removeItem('attendanceUser');
+  }, [activeTab, isLoggedIn]);
 
   const [staffList, setStaffList] = useState([
     { id: 1, name: 'Ahmet Yılmaz (Müdür)', email: 'mudur@dershane.com', roles: ['müdür', 'finans', 'öğretmen'] },
@@ -249,10 +273,14 @@ export default function App() {
 useEffect(() => {
     if (!isLoggedIn) return;
 
-    authFetch(`${API_BASE}/users/me`, { method: 'GET' })
+    const controller = new AbortController();
+    authFetch(`${API_BASE}/users/me`, { method: 'GET', signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((me) => {
-        if (!me) return;
+        if (!me || controller.signal.aborted) return;
+        const allowed = ['MUDUR', 'OGRETMEN'].includes(me.role);
+        setAttendanceUser(allowed ? me.id : null);
+        if (allowed) setCurrentRoles([me.role === 'MUDUR' ? 'müdür' : 'öğretmen']);
         const fullName = `${me.first_name || ''} ${me.last_name || ''}`.trim() || me.email || '';
         if (fullName) setCurrentUserName(fullName);
         if (me.tenant_name) {
@@ -262,6 +290,7 @@ useEffect(() => {
         }
       })
       .catch(() => {});
+    return () => controller.abort();
   }, [isLoggedIn]);
 
   // Ödev, Derslik ve Etüt verilerini çekme
@@ -701,6 +730,8 @@ const handleAddStudent = async (e) => {
   };
 
   const handleLogout = () => {
+    sessionStorage.removeItem('attendanceUser');
+    setAttendanceUser(null);
     localStorage.removeItem('access_token');
     setIsLoggedIn(false);
   };
@@ -1027,6 +1058,14 @@ const handleAddStudent = async (e) => {
                 </button>
               </>
             )}
+            {attendanceUser && (
+              <button
+                onClick={() => setActiveTab('studyAttendance')}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'studyAttendance' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
+              >
+                <UserCheck className="w-4 h-4" /> Etüt Yoklama
+              </button>
+            )}
             {(hasRole('finans') || isMudur) && (
               <button
                 onClick={() => setActiveTab('finances')}
@@ -1062,6 +1101,9 @@ const handleAddStudent = async (e) => {
       </aside>
 
       <main className="flex-1 p-10 overflow-y-auto">
+        {activeTab === 'studyAttendance' && attendanceUser && (
+          <StudyAttendance userId={attendanceUser} dark={darkMode} />
+        )}
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
             <h1 className="text-3xl font-bold">Genel Bakış</h1>
