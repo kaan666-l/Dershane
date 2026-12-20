@@ -21,7 +21,7 @@ const errorText = (error, fallback) => {
   return typeof detail === 'string' ? detail : fallback;
 };
 
-export default function StudyAttendance({ userId, dark }) {
+export default function StudyAttendance({ userId, dark, teacher }) {
   const key = `attendanceDay:${userId}`;
   const [day, setDay] = useState(() => sessionStorage.getItem(key) || today());
   const [rows, setRows] = useState([]);
@@ -40,7 +40,6 @@ export default function StudyAttendance({ userId, dark }) {
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
-    sessionStorage.setItem('attendanceUser', userId);
     sessionStorage.setItem(key, day);
     const controller = new AbortController();
     setLoading(true);
@@ -120,6 +119,9 @@ export default function StudyAttendance({ userId, dark }) {
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Etüt Yoklama</h1>
+          <p className="mt-1 text-sm opacity-70">
+            {teacher ? 'Yalnızca size atanmış etütler' : 'Kurumunuzdaki tüm öğretmenlerin etütleri'} · {day}
+          </p>
           <p className="mt-1 text-sm opacity-70">{visible.length} öğrenci kaydı · {visible.filter(r => !r.status).length} işaretlenmedi</p>
         </div>
         <button onClick={submit} disabled={busy || !pending.length || missingMark}
@@ -169,7 +171,7 @@ export default function StudyAttendance({ userId, dark }) {
         {error && <p role="alert" className="text-rose-500">{error}</p>}
         {missingMark && <p role="alert">Not eklediğiniz etüt için bir durum seçin.</p>}
         {loading ? <p>Etütler yükleniyor…</p> : !visible.length && !error &&
-          <p className={`rounded-2xl border p-10 text-center ${surface}`}>{rows.length ? 'Filtrelere uygun etüt yok.' : 'Bu tarihte onaylı veya tamamlanmış etüt yok.'}</p>}
+          <p className={`rounded-2xl border p-10 text-center ${surface}`}>{rows.length ? 'Filtrelere uygun etüt yok.' : 'Seçili tarihte size açık etüt yok. Etüt programından başka bir tarih seçebilirsiniz.'}</p>}
         {visible.map(row => (
           <article key={rowKey(row)} className={`flex flex-wrap items-center gap-4 rounded-2xl border p-4 ${surface}`}>
             <div className="min-w-44 flex-1">
