@@ -19,6 +19,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     SmallInteger,
+    UniqueConstraint,
     String,
     Text,
     Time,
@@ -87,7 +88,9 @@ class StudySession(TimestampMixin, TenantIsolatedMixin, Base):
         PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     teacher_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
-    student_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    student_id: Mapped[Optional[uuid.UUID]] = mapped_column(PGUUID(as_uuid=True))
+    # Deferred FK proves a group has at least one member; all members are peers.
+    group_member_id: Mapped[Optional[uuid.UUID]] = mapped_column(PGUUID(as_uuid=True))
     classroom_id: Mapped[Optional[uuid.UUID]] = mapped_column(PGUUID(as_uuid=True), nullable=True)
     
     subject: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -123,6 +126,14 @@ class StudySession(TimestampMixin, TenantIsolatedMixin, Base):
             ondelete="SET NULL",
             name="fk_study_sessions_classroom_same_tenant",
         ),
+        UniqueConstraint("tenant_id", "id", name="uq_session_tenant_id"),
+        CheckConstraint("num_nonnulls(student_id, group_member_id) = 1", name="ck_study_target"),
+        ForeignKeyConstraint(
+            ["tenant_id", "id", "group_member_id"],
+            ["study_session_students.tenant_id", "study_session_students.session_id",
+             "study_session_students.student_id"],
+            name="fk_required_study_member", deferrable=True, initially="DEFERRED", use_alter=True,
+        ),
         CheckConstraint(
             "end_datetime > start_datetime", name="ck_study_sessions_end_after_start"
         ),
@@ -156,4 +167,22 @@ class StudySession(TimestampMixin, TenantIsolatedMixin, Base):
             using="gist",
             name="ex_study_sessions_student_no_overlap",
         ),
+    )
+
+
+class StudySessionStudent(Base):
+    __tablename__ = "study_session_students"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    session_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    attendance_status: Mapped[Optional[str]] = mapped_column(String(7))
+    attendance_note: Mapped[Optional[str]] = mapped_column(String(500))
+
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "session_id"], ["study_sessions.tenant_id", "study_sessions.id"],
+                             ondelete="CASCADE"),
+        ForeignKeyConstraint(["tenant_id", "student_id"], ["users.tenant_id", "users.id"], ondelete="RESTRICT"),
+        CheckConstraint("attendance_status IN ('present','late','absent','excused')"),
+        Index("ix_study_member_student", "tenant_id", "student_id"),
     )
