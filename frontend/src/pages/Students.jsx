@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { studentService } from '../services/studentService';
-import { Users, UserPlus, Search, Loader2, Phone, Mail, BookOpen, ArrowLeft } from 'lucide-react';
+import { Users, UserPlus, Search, Loader2, Phone, Mail, ArrowLeft } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 export default function Students() {
   const [students, setStudents] = useState([]);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -29,16 +30,12 @@ export default function Students() {
   const fetchStudents = async () => {
     try {
       setLoading(true);
-      // Backend'den verileri çekiyoruz (Eğer endpoint henüz boşsa veya mock data dönecekse try-catch korur)
+      setLoadFailed(false);
       const data = await studentService.getAllStudents();
       setStudents(data || []);
-    } catch (err) {
-      console.error("Öğrenciler yüklenirken hata:", err);
-      // Backend'de henüz endpoint hazır değilse demo veri gösterelim ki arayüz bozulmasın
-      setStudents([
-        { id: 1, first_name: "Ahmet", last_name: "Yılmaz", phone: "0555 123 45 67", email: "ahmet@ornek.com", grade_level: "12" },
-        { id: 2, first_name: "Zeynep", last_name: "Demir", phone: "0532 987 65 43", email: "zeynep@ornek.com", grade_level: "11" },
-      ]);
+    } catch {
+      setStudents([]);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -71,6 +68,12 @@ export default function Students() {
     <div className="min-h-screen bg-slate-950 text-white p-6 md:p-10">
       <div className="max-w-6xl mx-auto">
         
+        {loadFailed && (
+          <div role="alert" className="mb-4 text-red-300">
+            Öğrenci listesi yüklenemedi.
+            <button type="button" className="ml-3 underline" onClick={fetchStudents}>Tekrar dene</button>
+          </div>
+        )}
         {/* Üst Bar / Header */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8 bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl">
           <div className="flex items-center gap-4">
@@ -215,7 +218,7 @@ export default function Students() {
                     type="email"
                     value={formData.email}
                     onChange={(e) => setFormData({...formData, email: e.target.value})}
-                    placeholder="ogrenci@ornek.com"
+                    placeholder="ornek@example.com"
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none focus:border-indigo-500"
                   />
                 </div>

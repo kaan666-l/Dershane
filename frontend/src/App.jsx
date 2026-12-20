@@ -2,7 +2,7 @@ import StudyAssignment from './pages/StudyAssignment';
 import AttendanceHistory from './pages/AttendanceHistory';
 import { getChildren, getSchedule } from './services/studySessionService';
 import StudyAttendance from './pages/StudyAttendance';
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Sun, Moon, LogIn, Users, CreditCard, LayoutDashboard, Plus, Trash2,
   Search, LogOut, Eye, X, BookOpen, UserCheck, UserCog, DollarSign,
@@ -44,30 +44,45 @@ export default function App() {
   useEffect(() => {
     function syncAccount(event) {
       if (event.key !== 'access_token' && event.key !== null) return;
+      const next = localStorage.getItem('access_token');
+      if (next === token) return;
       setMe(null);
       setError('');
-      setToken(localStorage.getItem('access_token'));
+      setToken(next);
     }
     window.addEventListener('storage', syncAccount);
     return () => window.removeEventListener('storage', syncAccount);
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     if (!token) return;
-    const controller = new AbortController();
-    authFetch(`${API_BASE}/users/me`, { signal: controller.signal, cache: 'no-store' })
-      .then(async res => {
-        if (controller.signal.aborted || localStorage.getItem('access_token') !== token) return;
-        if ([401, 403].includes(res.status)) return changeAccount(null);
-        if (!res.ok) throw new Error();
-        const account = await res.json();
-        if (!account.id || !account.tenant_id || !roleNames[account.role]) throw new Error();
-        if (!controller.signal.aborted && localStorage.getItem('access_token') === token) setMe(account);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setError('Hesap bilgileri yüklenemedi.');
-      });
-    return () => controller.abort();
+    let controller;
+    const verify = () => {
+      controller?.abort();
+      const request = new AbortController();
+      controller = request;
+      return authFetch(`${API_BASE}/users/me`, { signal: request.signal, cache: 'no-store' })
+        .then(async res => {
+          if (request.signal.aborted || localStorage.getItem('access_token') !== token) return;
+          if ([401, 403].includes(res.status)) return changeAccount(null);
+          if (!res.ok) throw new Error();
+          const account = await res.json();
+          if (!account.id || !account.tenant_id || !Object.hasOwn(roleNames, account.role)) throw new Error();
+          if (!request.signal.aborted && localStorage.getItem('access_token') === token) {
+            setMe(account);
+            setError('');
+          }
+        })
+        .catch(() => {
+          if (!request.signal.aborted) setError('Hesap bilgileri yüklenemedi.');
+        });
+    };
+    verify();
+    window.addEventListener('focus', verify);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', verify);
+    };
   }, [token]);
 
   if (token && !me) return (
@@ -90,13 +105,15 @@ function Panel({ me, changeAccount }) {
   const isLoggedIn = Boolean(me);
   const [email, setEmail] = useState(me?.email || '');
   const [password, setPassword] = useState('');
+  const [subdomain, setSubdomain] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
   const currentRoles = me ? [roleNames[me.role]] : [];
   const hasRole = role => currentRoles.includes(role);
   const isMudur = hasRole('müdür');
   const isTeacher = hasRole('öğretmen');
   const isStudent = hasRole('öğrenci');
   const isParent = hasRole('veli');
-  const attendanceUser = isMudur || isTeacher ? me.id : null;
+  const attendanceUser = isMudur || isTeacher ? `${me.tenant_id}:${me.id}` : null;
   const scope = me ? `${me.tenant_id}:${me.id}` : '';
   const [activeTab, setActiveTab] = useState(() => {
     const saved = sessionStorage.getItem(`studyTab:${scope}`);
@@ -224,7 +241,7 @@ function Panel({ me, changeAccount }) {
         }
       })
       .catch(() => setStudents([]));
-  }, [isMudur, isTeacher, me]);
+  }, [isMudur, isTeacher, me?.role]);
 
   useEffect(() => {
     if (!isMudur) return;
@@ -313,6 +330,8 @@ useEffect(() => {
   }, [isLoggedIn]);
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (signingIn) return;
+    setSigningIn(true);
     try {
       const response = await fetch(`${API_BASE}/auth/login`, {
         method: 'POST',
@@ -322,13 +341,14 @@ useEffect(() => {
         body: JSON.stringify({
           email,
           password,
+          subdomain: subdomain.trim() || undefined,
         }),
       });
 
       if (response.ok) {
         const data = await response.json();
         if (!data.access_token) throw new Error('Oturum açılamadı.');
-        changeAccount(data.access_token);
+        if (!localStorage.getItem('access_token')) changeAccount(data.access_token);
       } else {
         const errData = await response.json().catch(() => ({}));
         alert('Giriş başarısız: ' + (errData.detail || 'E-posta veya şifre hatalı.'));
@@ -336,6 +356,8 @@ useEffect(() => {
     } catch (err) {
       console.error('Login bağlantı hatası:', err);
       alert('Sunucuya bağlanılamadı.');
+    } finally {
+      setSigningIn(false);
     }
   };
 
@@ -345,16 +367,12 @@ useEffect(() => {
 
     const cleanFirst = newFirstName.trim();
     const cleanLast = newLastName.trim();
-    const generatedEmail =
-      newStudentEmail.trim() ||
-      `${cleanFirst.toLowerCase().replace(/[^a-z0-9]/g, '')}.${
-        cleanLast.toLowerCase().replace(/[^a-z0-9]/g, '') || 'ogrenci'
-      }.${Date.now().toString().slice(-4)}@dershane.local`;
+    const generatedEmail = newStudentEmail.trim();
 
     const parsedGrade = parseInt(newClassBranch, 10);
     const payload = {
       email: generatedEmail,
-      password: newStudentPassword || 'Dershane123!',
+      password: newStudentPassword,
       first_name: cleanFirst,
       last_name: cleanLast || 'Öğrenci',
       role: 'OGRENCI',
@@ -474,8 +492,12 @@ useEffect(() => {
   const handleDeleteStudent = async (id) => {
     if (!isMudur) return alert('Sadece Müdür silebilir!');
     try {
-      await authFetch(`${API_BASE}/users/${id}`, { method: 'DELETE' });
-    } catch {}
+      const response = await authFetch(`${API_BASE}/users/${id}`, { method: 'DELETE' });
+      if (!response.ok) throw new Error();
+    } catch {
+      alert('Öğrenci silinemedi. Liste değiştirilmedi.');
+      return;
+    }
     setStudents((prev) => prev.filter((s) => s.id !== id));
   };
 
@@ -563,7 +585,7 @@ useEffect(() => {
 
     const payload = {
       email: newStaffEmail.trim(),
-      password: newStaffPassword || 'Personel123!',
+      password: newStaffPassword,
       first_name: cleanFirst,
       last_name: cleanLast,
       role: newStaffRole,
@@ -636,11 +658,13 @@ useEffect(() => {
         <div className={`border rounded-3xl w-full max-w-md p-8 shadow-2xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
           <div className="text-center mb-8">
             <h1 className="text-2xl font-bold">Dershane SaaS Giriş</h1>
-            <p className="text-xs text-slate-400 mt-1">
-              mudur@dershane.com, ogretmen@dershane.com, ogrenci@dershane.com, veli@dershane.com
-            </p>
           </div>
           <form onSubmit={handleLogin} className="space-y-4">
+            <label className="block text-sm">Kurum kodu (isteğe bağlı)
+              <input value={subdomain} onChange={e => setSubdomain(e.target.value)}
+                placeholder="Birden fazla kurumda kayıtlıysanız girin"
+                className="mt-1 w-full rounded-xl border border-slate-500/40 bg-transparent px-4 py-2.5" />
+            </label>
             <div>
               <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">E-posta</label>
               <input
@@ -648,7 +672,7 @@ useEffect(() => {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
-                placeholder="mudur@dershane.com"
+                placeholder="ornek@example.com"
                 className={`w-full border rounded-xl px-4 py-3 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
               />
             </div>
@@ -664,7 +688,7 @@ useEffect(() => {
               />
             </div>
             <button
-              type="submit"
+              type="submit" disabled={signingIn}
               className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-3 rounded-xl shadow-lg flex items-center justify-center gap-2 mt-2"
             >
               <LogIn className="w-4 h-4" /> Giriş Yap
@@ -1071,8 +1095,8 @@ useEffect(() => {
                 <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">E-posta</label>
                 <input
                   type="email"
-                  placeholder="ogrenci@mail.com"
-                  value={newStudentEmail}
+                  placeholder="ornek@example.com"
+                  required value={newStudentEmail}
                   onChange={(e) => setNewStudentEmail(e.target.value)}
                   className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
                 />
@@ -1081,7 +1105,7 @@ useEffect(() => {
                 <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Şifre</label>
                 <input
                   type="password"
-                  placeholder="Varsayılan: Dershane123!"
+                  required autoComplete="new-password"
                   value={newStudentPassword}
                   onChange={(e) => setNewStudentPassword(e.target.value)}
                   className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
@@ -1378,7 +1402,7 @@ useEffect(() => {
                 <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">E-posta</label>
                 <input
                   type="email"
-                  placeholder="personel@dershane.com"
+                  placeholder="ornek@example.com"
                   value={newStaffEmail}
                   onChange={(e) => setNewStaffEmail(e.target.value)}
                   required
@@ -1401,10 +1425,8 @@ useEffect(() => {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">
-                  {newStaffRole === 'OGRETMEN' ? 'Branş' : 'Şifre'}
-                </label>
-                {newStaffRole === 'OGRETMEN' ? (
+                {newStaffRole === 'OGRETMEN' && (
+                  <label>Branş
                   <input
                     type="text"
                     placeholder="Örn: Matematik"
@@ -1412,15 +1434,15 @@ useEffect(() => {
                     onChange={(e) => setNewStaffBranch(e.target.value)}
                     className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
                   />
-                ) : (
-                  <input
-                    type="password"
-                    placeholder="Varsayılan: Personel123!"
+                  </label>
+                )}
+                <label>Şifre
+                  <input type="password" required autoComplete="new-password"
                     value={newStaffPassword}
                     onChange={(e) => setNewStaffPassword(e.target.value)}
                     className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
                   />
-                )}
+                </label>
               </div>
               <button
                 type="submit"

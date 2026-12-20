@@ -15,6 +15,8 @@ export default function AttendanceHistory({ childId, dark }) {
     setRecords(null);
     setError(false);
     getAttendanceReport(childId, controller.signal).then(data => {
+      if (!Array.isArray(data?.records) || data.records.some(row => !Object.hasOwn(statuses, row.status)) ||
+          (childId && data.student_id !== childId)) throw new Error('Geçersiz yoklama yanıtı');
       if (!controller.signal.aborted) setRecords(data.records);
     }).catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
