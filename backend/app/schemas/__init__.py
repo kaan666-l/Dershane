@@ -1,0 +1,45 @@
+from uuid import UUID
+from typing import Optional
+from pydantic import BaseModel, EmailStr
+from backend.app.models import UserRole
+
+class TenantResponse(BaseModel):
+    id: UUID
+    name: str
+    subdomain: str
+    is_active: bool
+
+    class Config:
+        from_attributes = True
+
+class UserRegister(BaseModel):
+    tenant_name: str
+    subdomain: str
+    first_name: str
+    last_name: str
+    email: EmailStr
+    password: str
+    tc_no: Optional[str] = None
+    phone: Optional[str] = None
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+class UserResponse(BaseModel):
+    id: UUID
+    tenant_id: UUID
+    first_name: str
+    last_name: str
+    email: EmailStr
+    role: UserRole
+    is_active: bool
+
+    class Config:
+        from_attributes = True
+
+class Token(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    subdomain: str
+    

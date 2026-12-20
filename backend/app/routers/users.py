@@ -1,0 +1,308 @@
+"""
+Kullanıcı Endpoint'leri (`app/routers/users.py`)
+================================================================
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, ConfigDict, EmailStr
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..database import get_db_session
+from ..dependencies import CurrentUser, require_roles
+from ..models import User, UserRole, StudentParent, StudentProfile, TeacherProfile
+from ..security import get_password_hash
+
+router = APIRouter(prefix="/users", tags=["users"])
+
+
+class UserOut(BaseModel):
+    """API'ye dışa açılan kullanıcı temsili (Branş ve Seviye desteğiyle)."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    first_name: str
+    last_name: str
+    email: str
+    phone: Optional[str] = None
+    role: UserRole
+    is_active: bool
+    branch: Optional[str] = None        # Öğretmen ise branşı
+    grade_level: Optional[int] = None   # Öğrenci ise sınıf seviyesi
+
+
+class UserCreate(BaseModel):
+    """Müdürün yeni kullanıcı eklerken göndereceği şema."""
+    email: EmailStr
+    password: str
+    first_name: str
+    last_name: str
+    role: UserRole = UserRole.OGRENCI
+    tc_no: Optional[str] = None
+    phone: Optional[str] = None
+    branch: Optional[str] = None        # Öğretmen için branş (Örn: "Matematik")
+    grade_level: Optional[int] = None   # Öğrenci için sınıf seviyesi (Örn: 12)
+    classroom_id: Optional[uuid.UUID] = None
+
+
+class UserRoleUpdate(BaseModel):
+    """Müdürün kullanıcı rolünü güncellerken göndereceği şema."""
+    role: UserRole
+    branch: Optional[str] = None
+
+
+class StudentParentLinkRequest(BaseModel):
+    student_id: uuid.UUID
+    parent_id: uuid.UUID
+
+
+class FCMTokenUpdate(BaseModel):
+    """Mobil uygulamadan gelen FCM Push Notification token şeması."""
+    fcm_token: str
+
+
+async def enrich_user_response(user: User, db: AsyncSession) -> dict:
+    """Kullanıcı objesine rolüne göre profil bilgilerini (branch, grade_level vb.) ekler."""
+    user_dict = {
+        "id": user.id,
+        "tenant_id": user.tenant_id,
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "email": user.email,
+        "phone": user.phone,
+        "role": user.role,
+        "is_active": user.is_active,
+        "branch": None,
+        "grade_level": None,
+    }
+
+    if user.role == UserRole.OGRETMEN:
+        result = await db.execute(
+            select(TeacherProfile).where(TeacherProfile.user_id == user.id)
+        )
+        profile = result.scalar_one_or_none()
+        if profile:
+            user_dict["branch"] = profile.branch
+
+    elif user.role == UserRole.OGRENCI:
+        result = await db.execute(
+            select(StudentProfile).where(StudentProfile.user_id == user.id)
+        )
+        profile = result.scalar_one_or_none()
+        if profile and getattr(profile, "grade_level", None) is not None:
+            user_dict["grade_level"] = profile.grade_level
+
+    return user_dict
+
+
+@router.get("/", response_model=List[UserOut])
+async def list_users(
+    role: Optional[UserRole] = None,
+    current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRENCI_KOCU, UserRole.OGRETMEN])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """
+    Kurumdaki aktif kullanıcıları listeler. İsteğe bağlı rol (role) ile filtreleme yapılabilir.
+    """
+    stmt = select(User).where(
+        User.tenant_id == current_user.tenant_id,
+        User.is_deleted == False
+    )
+
+    if role:
+        stmt = stmt.where(User.role == role)
+
+    result = await db.execute(stmt)
+    users = result.scalars().all()
+
+    response_list = []
+    for u in users:
+        enriched = await enrich_user_response(u, db)
+        response_list.append(enriched)
+
+    return response_list
+
+
+@router.get("/me", response_model=UserOut)
+async def read_current_user(
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db_session)
+):
+    """Giriş yapan kullanıcının kendi bilgilerini branş ve seviye bilgisiyle birlikte döner."""
+    enriched = await enrich_user_response(current_user, db)
+    return enriched
+
+
+@router.patch("/me/fcm-token")
+async def update_fcm_token(
+    payload: FCMTokenUpdate,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db_session)
+):
+    """
+    Giriş yapan kullanıcının cihazına ait FCM token'ını kaydeder/günceller.
+    Mobil uygulama her açıldığında bu endpoint'e token göndermelidir.
+    """
+    current_user.fcm_token = payload.fcm_token
+    db.add(current_user)
+    await db.commit()
+
+    return {"message": "FCM Token başarıyla güncellendi.", "fcm_token": payload.fcm_token}
+
+
+@router.post("/", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+async def create_user(
+    user_in: UserCreate,
+    current_user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """
+    Sadece MÜDÜR yetkisine sahip kullanıcılar yeni kullanıcı ekleyebilir.
+    Öğretmenler için branş, öğrenciler için profil kaydını otomatik yapar.
+    """
+    # 1) E-posta benzersizlik kontrolü
+    existing_user_query = await db.execute(
+        select(User).where(User.email == user_in.email)
+    )
+    if existing_user_query.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Bu e-posta adresine sahip bir kullanıcı zaten mevcut.",
+        )
+
+    # 2) Şifreyi hash'le
+    hashed_password = get_password_hash(user_in.password)
+
+    # 3) Kullanıcıyı oluştur
+    new_user = User(
+        tenant_id=current_user.tenant_id,
+        email=user_in.email,
+        password_hash=hashed_password,
+        first_name=user_in.first_name,
+        last_name=user_in.last_name,
+        role=user_in.role,
+        tc_no=user_in.tc_no,
+        phone=user_in.phone,
+        is_active=True,
+    )
+
+    db.add(new_user)
+    await db.flush()  # ID alabilmek için
+
+    # 4) Rol bazlı profil kayıtları
+    if new_user.role == UserRole.OGRENCI:
+        student_profile = StudentProfile(
+            tenant_id=current_user.tenant_id,
+            user_id=new_user.id,
+            classroom_id=user_in.classroom_id,
+        )
+        db.add(student_profile)
+
+    elif new_user.role == UserRole.OGRETMEN:
+        teacher_profile = TeacherProfile(
+            tenant_id=current_user.tenant_id,
+            user_id=new_user.id,
+            branch=user_in.branch or "Genel",  # Belirtilmediyse varsayılan branş
+        )
+        db.add(teacher_profile)
+
+    await db.commit()
+    await db.refresh(new_user)
+
+    # 5) Yanıtı branş ve seviye bilgisiyle zenginleştirerek dön
+    enriched = await enrich_user_response(new_user, db)
+    return enriched
+
+
+@router.patch("/{user_id}/role", response_model=UserOut)
+async def update_user_role(
+    user_id: uuid.UUID,
+    payload: UserRoleUpdate,
+    current_user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """
+    Sadece MÜDÜR yetkisine sahip kullanıcılar kurumdaki bir kullanıcının rolünü güncelleyebilir.
+    """
+    result = await db.execute(
+        select(User).where(
+            User.id == user_id,
+            User.tenant_id == current_user.tenant_id,
+            User.is_deleted == False,
+        )
+    )
+    target_user = result.scalar_one_or_none()
+    if not target_user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Kullanıcı bulunamadı.",
+        )
+
+    target_user.role = payload.role
+    db.add(target_user)
+
+    if payload.role == UserRole.OGRETMEN:
+        profile_res = await db.execute(
+            select(TeacherProfile).where(
+                TeacherProfile.user_id == target_user.id,
+                TeacherProfile.tenant_id == current_user.tenant_id,
+            )
+        )
+        teacher_profile = profile_res.scalar_one_or_none()
+        if not teacher_profile:
+            teacher_profile = TeacherProfile(
+                tenant_id=current_user.tenant_id,
+                user_id=target_user.id,
+                branch=payload.branch or "Genel",
+            )
+            db.add(teacher_profile)
+        elif payload.branch:
+            teacher_profile.branch = payload.branch
+            db.add(teacher_profile)
+
+    await db.commit()
+    await db.refresh(target_user)
+
+    return await enrich_user_response(target_user, db)
+
+
+@router.post("/link-parent", status_code=status.HTTP_201_CREATED)
+async def link_parent_to_student(
+    request: StudentParentLinkRequest,
+    current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.REHBERLIKCI])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    student = await db.get(User, request.student_id)
+    if not student or student.role != UserRole.OGRENCI:
+        raise HTTPException(status_code=404, detail="Geçerli bir öğrenci bulunamadı.")
+
+    parent = await db.get(User, request.parent_id)
+    if not parent or parent.role != UserRole.VELI:
+        raise HTTPException(status_code=404, detail="Geçerli bir veli bulunamadı.")
+
+    if student.tenant_id != current_user.tenant_id or parent.tenant_id != current_user.tenant_id:
+        raise HTTPException(status_code=403, detail="Kullanıcılar farklı kurumlara ait.")
+
+    query = select(StudentParent).where(
+        StudentParent.student_id == request.student_id,
+        StudentParent.parent_id == request.parent_id
+    )
+    result = await db.execute(query)
+    if result.scalars().first():
+        raise HTTPException(status_code=400, detail="Bu veli zaten bu öğrenciye bağlı.")
+
+    new_link = StudentParent(
+        tenant_id=current_user.tenant_id,
+        student_id=request.student_id,
+        parent_id=request.parent_id
+    )
+    db.add(new_link)
+    await db.commit()
+
+    return {"message": "Veli, öğrenciye başarıyla bağlandı."}
