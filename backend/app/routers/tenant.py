@@ -1,0 +1,86 @@
+"""
+Kurum (Tenant) Yönetim Ayarları (`app/routers/tenant.py`)
+================================================================
+Kurum müdürlerinin kendi SMTP ve marka ayarlarını güncelleyebileceği uç noktalar.
+"""
+
+from __future__ import annotations
+    
+import uuid
+
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.database import get_db_session
+from backend.app.dependencies import require_roles
+from backend.app.models import User, UserRole
+from backend.app.models.user import Tenant
+
+router = APIRouter(prefix="/tenants", tags=["Tenant Settings"])
+
+
+class TenantSmtpUpdate(BaseModel):
+    smtp_server: Optional[str] = None
+    smtp_port: Optional[int] = None
+    smtp_username: Optional[str] = None
+    smtp_password: Optional[str] = None
+    smtp_from_email: Optional[str] = None
+
+
+class TenantSettingsOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    
+    id: uuid.UUID
+    name: str
+    smtp_server: Optional[str] = None
+    smtp_port: Optional[int] = None
+    smtp_username: Optional[str] = None
+    smtp_from_email: Optional[str] = None
+    # Güvenlik açısından şifreyi (smtp_password) dışarıya (response olarak) asla dönmüyoruz!
+
+
+@router.get("/me/smtp-settings", response_model=TenantSettingsOut)
+async def get_tenant_smtp_settings(
+    current_user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """
+    Giriş yapan müdürün bağlı olduğu kurumun mevcut SMTP ayarlarını getirir.
+    """
+    tenant = await db.get(Tenant, current_user.tenant_id)
+    if not tenant:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Kurum kaydı bulunamadı.",
+        )
+    return tenant
+
+
+@router.patch("/me/smtp-settings", response_model=TenantSettingsOut)
+async def update_tenant_smtp_settings(
+    payload: TenantSmtpUpdate,
+    current_user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """
+    Kurum müdürünün kendi özel SMTP sunucu ve şifre bilgilerini güncellemesini sağlar.
+    Değer gönderilmeyen alanlar değiştirilmez (Partial update).
+    """
+    tenant = await db.get(Tenant, current_user.tenant_id)
+    if not tenant:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Kurum kaydı bulunamadı.",
+        )
+
+    # Gelen verileri güncelle (Eğer alan None değilse)
+    update_data = payload.model_dump(exclude_unset=True)
+    for field, value in update_data.items():
+        setattr(tenant, field, value)
+
+    await db.commit()
+    await db.refresh(tenant)
+
+    return tenant
