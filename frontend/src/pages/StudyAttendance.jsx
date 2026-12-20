@@ -13,6 +13,7 @@ const today = () => new Date().toLocaleDateString('sv-SE', zone);
 const time = value => new Date(value).toLocaleTimeString('tr-TR', {
   ...zone, hour: '2-digit', minute: '2-digit',
 });
+const rowKey = row => `${row.session_id}:${row.student_id}`;
 const room = row => row.class_branch || row.classroom || 'Sınıf belirtilmedi';
 const label = row => `${time(row.start_datetime)} – ${time(row.end_datetime)} · ${row.subject}`;
 const errorText = (error, fallback) => {
@@ -25,7 +26,11 @@ export default function StudyAttendance({ userId, dark }) {
   const [day, setDay] = useState(() => sessionStorage.getItem(key) || today());
   const [rows, setRows] = useState([]);
   const [roomName, setRoom] = useState('');
-  const [session, setSession] = useState('');
+  const sessionKey = `attendanceSession:${userId}`;
+  const [session, setSession] = useState(() => sessionStorage.getItem(sessionKey) || '');
+  useEffect(() => {
+    sessionStorage.setItem(sessionKey, session);
+  }, [sessionKey, session]);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('');
   const [loading, setLoading] = useState(true);
@@ -43,7 +48,11 @@ export default function StudyAttendance({ userId, dark }) {
     setError('');
     setMessage('');
     getAttendance(day, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setRows(data); })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        setRows(data);
+        setSession(old => data.some(r => r.session_id === old) ? old : data[0]?.session_id || '');
+      })
       .catch(err => {
         if (!controller.signal.aborted) setError(errorText(err, 'Yoklama yüklenemedi. Tekrar deneyin.'));
       })
@@ -54,6 +63,12 @@ export default function StudyAttendance({ userId, dark }) {
   const pending = rows.filter(row => row.dirty);
   const missingMark = pending.some(row => !row.status);
   const byRoom = rows.filter(row => !roomName || room(row) === roomName);
+  const sessions = new Map();
+  for (const row of byRoom) {
+    const entry = sessions.get(row.session_id);
+    if (entry) entry.count += 1;
+    else sessions.set(row.session_id, { ...row, count: 1 });
+  }
   const visible = byRoom.filter(row =>
     (!session || row.session_id === session) &&
     (!filter || (row.status || 'unmarked') === filter) &&
@@ -63,20 +78,20 @@ export default function StudyAttendance({ userId, dark }) {
   const surface = dark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
   const input = `rounded-xl border px-3 py-2.5 text-sm min-w-0 focus:ring-2 focus:ring-indigo-500 ${surface}`;
   const change = (ids, patch) => {
-    const nextCount = rows.filter(row => row.dirty || (row.editable && ids.has(row.session_id))).length;
+    const nextCount = rows.filter(row => row.dirty || (row.editable && ids.has(rowKey(row)))).length;
     if (nextCount > 500) {
-      setError('Tek seferde en fazla 500 etüt kaydedilebilir. Filtreyle daha az etüt seçin.');
+      setError('Tek seferde en fazla 500 öğrenci kaydedilebilir. Filtreyle daha az öğrenci seçin.');
       return;
     }
     setMessage('');
     setError('');
-    setRows(old => old.map(row => row.editable && ids.has(row.session_id)
+    setRows(old => old.map(row => row.editable && ids.has(rowKey(row))
       ? { ...row, ...patch, dirty: true } : row));
   };
 
   function reload(value) {
     if (!value || (pending.length && !window.confirm('Kaydedilmemiş değişiklikler silinsin mi?'))) return;
-    setSession('');
+    if (value !== day) setSession('');
     setRoom('');
     setFilter('');
     setSearch('');
@@ -90,8 +105,8 @@ export default function StudyAttendance({ userId, dark }) {
     setError('');
     try {
       const batch = await saveAttendance(pending);
-      const saved = new Map(batch.map(row => [row.session_id, row]));
-      setRows(old => old.map(row => saved.get(row.session_id) || row));
+      const saved = new Map(batch.map(row => [rowKey(row), row]));
+      setRows(old => old.map(row => saved.get(rowKey(row)) || row));
       setMessage(`${saved.size} yoklama kaydedildi.`);
     } catch (err) {
       setError(errorText(err, 'Kayıt tamamlanamadı. Bekleyen değişiklikleri tekrar deneyin.'));
@@ -105,7 +120,7 @@ export default function StudyAttendance({ userId, dark }) {
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Etüt Yoklama</h1>
-          <p className="mt-1 text-sm opacity-70">{rows.length} etüt · {rows.filter(r => !r.status).length} işaretlenmedi</p>
+          <p className="mt-1 text-sm opacity-70">{visible.length} öğrenci kaydı · {visible.filter(r => !r.status).length} işaretlenmedi</p>
         </div>
         <button onClick={submit} disabled={busy || !pending.length || missingMark}
           className="flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
@@ -126,7 +141,9 @@ export default function StudyAttendance({ userId, dark }) {
           <label className="grid min-w-0 gap-1 text-xs xl:col-span-2">Etüt
             <select className={input} value={session} onChange={e => setSession(e.target.value)}>
               <option value="">Tüm etütler</option>
-              {byRoom.map(row => <option key={row.session_id} value={row.session_id}>{label(row)} · {row.student_name}</option>)}
+              {[...sessions.values()].map(row => <option key={row.session_id} value={row.session_id}>
+                {label(row)} · {row.count === 1 ? row.student_name : `${row.count} öğrenci`} · {row.classroom || 'Derslik belirtilmedi'}
+              </option>)}
             </select>
           </label>
         </div>
@@ -144,7 +161,7 @@ export default function StudyAttendance({ userId, dark }) {
           <button className={input} aria-label="Yenile" onClick={() => reload(day)}><RefreshCw size={17} /></button>
           <button className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-40"
             disabled={!visible.some(r => r.editable)}
-            onClick={() => change(new Set(visible.map(r => r.session_id)), { status: 'present' })}>
+            onClick={() => change(new Set(visible.map(rowKey)), { status: 'present' })}>
             Tümünü Var Yap ({visible.filter(r => r.editable).length})
           </button>
         </div>
@@ -154,7 +171,7 @@ export default function StudyAttendance({ userId, dark }) {
         {loading ? <p>Etütler yükleniyor…</p> : !visible.length && !error &&
           <p className={`rounded-2xl border p-10 text-center ${surface}`}>{rows.length ? 'Filtrelere uygun etüt yok.' : 'Bu tarihte onaylı veya tamamlanmış etüt yok.'}</p>}
         {visible.map(row => (
-          <article key={row.session_id} className={`flex flex-wrap items-center gap-4 rounded-2xl border p-4 ${surface}`}>
+          <article key={rowKey(row)} className={`flex flex-wrap items-center gap-4 rounded-2xl border p-4 ${surface}`}>
             <div className="min-w-44 flex-1">
               <h2 className="font-semibold">{row.student_name} {row.dirty && <span aria-label="Kaydedilmedi" className="text-amber-500">●</span>}</h2>
               <p className="mt-1 text-xs opacity-75">{label(row)} · {[row.class_branch, row.classroom].filter(Boolean).join(" · ") || room(row)}</p>
@@ -163,7 +180,7 @@ export default function StudyAttendance({ userId, dark }) {
             <div className="flex flex-wrap gap-1" role="group" aria-label={row.student_name}>
               {marks.map(([id, text, Icon, color]) => (
                 <button key={id} disabled={!row.editable} aria-pressed={row.status === id}
-                  onClick={() => change(new Set([row.session_id]), { status: id })}
+                  onClick={() => change(new Set([rowKey(row)]), { status: id })}
                   className={`flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-50 ${row.status === id ? color + ' text-white' : 'bg-slate-500/10 hover:bg-slate-500/20'}`}>
                   <Icon size={15} /> {text}
                 </button>
@@ -171,7 +188,7 @@ export default function StudyAttendance({ userId, dark }) {
             </div>
             <input className={`${input} grow`} aria-label={`${row.student_name} için not`} placeholder="Not ekle (isteğe bağlı)"
               disabled={!row.editable} maxLength={500} value={row.note || ''}
-              onChange={e => change(new Set([row.session_id]), { note: e.target.value })} />
+              onChange={e => change(new Set([rowKey(row)]), { note: e.target.value })} />
           </article>
         ))}
       </fieldset>
