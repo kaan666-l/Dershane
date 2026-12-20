@@ -10,14 +10,25 @@ from __future__ import annotations
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.database import get_db_session
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.models.user import StudentParent
-from backend.app.models.etut import StudySession
+from backend.app.models.classroom import Classroom
+from backend.app.models.etut import StudySession, StudySessionStudent
+from backend.app.services.attendance import member_join, participant_id
+
+
+def linked_children(parent):
+    return select(User).join(StudentParent, StudentParent.student_id == User.id).where(
+        StudentParent.parent_id == parent.id, StudentParent.tenant_id == parent.tenant_id,
+        StudentParent.is_deleted.is_(False), User.tenant_id == parent.tenant_id,
+        User.role == UserRole.OGRENCI, User.is_deleted.is_(False),
+    )
+
 
 router = APIRouter(prefix="/parent", tags=["Parent Portal"])
 
@@ -40,20 +51,7 @@ async def get_my_children(
     Sisteme giriş yapan velinin, `StudentParent` bağıyla kendisine bağlanmış 
     olan çocuklarını (öğrencilerini) listeler.
     """
-    # 1) Veliye bağlı öğrenci ID'lerini bul
-    stmt = select(StudentParent.student_id).where(StudentParent.parent_id == current_user.id)
-    result = await db.execute(stmt)
-    student_ids = result.scalars().all()
-
-    if not student_ids:
-        return []
-
-    # 2) Öğrenci detaylarını çek
-    students_stmt = select(User).where(User.id.in_(student_ids), User.role == UserRole.OGRENCI)
-    students_result = await db.execute(students_stmt)
-    children = students_result.scalars().all()
-
-    return children
+    return (await db.scalars(linked_children(current_user).order_by(User.first_name, User.id))).all()
 
 
 @router.get("/child-sessions/{student_id}")
@@ -66,33 +64,31 @@ async def get_child_study_sessions(
     Velinin, sadece kendi çocuğuna (student_id) ait olan etüt seanslarını 
     görmesini sağlar.
     """
-    # 1) Bu öğrenci gerçekten bu velinin çocuğu mu?
-    link_check = await db.execute(
-        select(StudentParent).where(
-            StudentParent.parent_id == current_user.id,
-            StudentParent.student_id == student_id,
-        )
-    )
-    if not link_check.scalar_one_or_none():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Bu öğrenciyi görüntüleme yetkiniz yok (veli-öğrenci bağı bulunamadı).",
-        )
+    child = await db.scalar(linked_children(current_user).with_only_columns(User.id).where(User.id == student_id))
+    if not child:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Öğrenci bu veliye bağlı değil.")
 
-    # 2) Öğrencinin doğrudan kendi ID'si ile eşleşen etüt seanslarını getir
-    sessions_stmt = select(StudySession).where(StudySession.student_id == student_id)
-    result = await db.execute(sessions_stmt)
-    sessions = result.scalars().all()
+    sessions_stmt = (
+        select(StudySession, Classroom.name).select_from(StudySession)
+        .outerjoin(StudySessionStudent, member_join)
+        .outerjoin(Classroom, and_(Classroom.tenant_id == current_user.tenant_id,
+                                   Classroom.id == StudySession.classroom_id, Classroom.is_deleted.is_(False)))
+        .where(StudySession.tenant_id == current_user.tenant_id, StudySession.is_deleted.is_(False),
+               participant_id == student_id)
+        .order_by(StudySession.start_datetime.desc())
+    )
+    sessions = await db.execute(sessions_stmt)
 
     sessions_list = []
-    for session in sessions:
+    for session, classroom_name in sessions:
         sessions_list.append({
             "session_id": session.id,
-            "title": getattr(session, "title", "Birebir Etüt"), # Varsa title, yoksa varsayılan
+            "title": "Birebir Etüt" if session.student_id else "Grup Etüdü",
             "subject": session.subject,
             "start_datetime": session.start_datetime,
             "end_datetime": session.end_datetime,
             "classroom_id": session.classroom_id,
+            "classroom_name": classroom_name,
             "status": session.status,
         })
 

@@ -25,7 +25,7 @@ from ..dependencies import require_roles
 from ..models import User, UserRole, StudentParent
 from ..models.etut import StudySession, StudySessionStatus, StudySessionStudent
 from ..schemas.study import (
-    AttendanceReportOut, AttendanceUpdate, StudyAssignment, StudySessionCreate, StudySessionOut,
+    AttendanceHistoryItem, AttendanceReportOut, AttendanceUpdate, StudyAssignment, StudySessionCreate, StudySessionOut,
 )
 
 from ..services import attendance, study_assignment
@@ -252,6 +252,7 @@ async def take_attendance(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Henüz saati gelmemiş bir etüdün yoklaması alınamaz.")
 
     study_session.status = payload.status
+    study_session.attendance_status = attendance.LEGACY[payload.status]
     return await commit_session(db, study_session, current_user.tenant_id)
 
 
@@ -274,7 +275,9 @@ async def get_attendance_report(
             )
         
         link_check = await db.execute(
-            select(StudentParent).where(
+            select(StudentParent).join(User, User.id == StudentParent.student_id).where(
+                User.tenant_id == current_user.tenant_id, User.role == UserRole.OGRENCI,
+                User.is_deleted.is_(False),
                 StudentParent.tenant_id == current_user.tenant_id,
                 StudentParent.is_deleted.is_(False),
                 StudentParent.parent_id == current_user.id,
@@ -297,7 +300,8 @@ async def get_attendance_report(
         target_student_id = student_id
     
     stmt = (
-        select(StudySession.status, StudySession.attendance_status, StudySessionStudent.attendance_status)
+        select(StudySession.id, StudySession.subject, StudySession.start_datetime, StudySession.status,
+               StudySession.student_id, StudySession.attendance_status, StudySessionStudent.attendance_status)
         .select_from(StudySession).outerjoin(StudySessionStudent, attendance.member_join)
         .where(
             StudySession.tenant_id == current_user.tenant_id,
@@ -310,8 +314,13 @@ async def get_attendance_report(
     if current_user.role == UserRole.OGRETMEN:
         stmt = stmt.where(StudySession.teacher_id == current_user.id)
     attended = absent = 0
-    for state, single, group in await db.execute(stmt):
-        mark = group or single or attendance.LEGACY.get(state)
+    records = []
+    stmt = stmt.order_by(StudySession.start_datetime.desc(), StudySession.id)
+    for sid, subject, start, state, individual, single, group in await db.execute(stmt):
+        mark = (single or attendance.LEGACY.get(state)) if individual else group
+        if not mark:
+            continue
+        records.append(AttendanceHistoryItem(session_id=sid, subject=subject, start_datetime=start, status=mark))
         if mark in ("present", "late"):
             attended += 1
         elif mark == "absent":
@@ -325,7 +334,7 @@ async def get_attendance_report(
         total_past_sessions=total,
         attended_count=attended,
         absent_count=absent,
-        attendance_rate_percent=round(rate, 2)
+        attendance_rate_percent=round(rate, 2), records=records,
     )
 
 

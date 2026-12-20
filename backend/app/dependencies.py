@@ -56,7 +56,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .core.jwt import decode_access_token
 from .database import current_tenant_id_ctx, get_db_session
-from .models import User, UserRole
+from .models import Tenant, User, UserRole
 
 # OAuth2PasswordBearer yerine HTTPBearer kullanarak Swagger'da
 # doğrudan token yapıştırabileceğiniz sade bir input kutucuğu sağlıyoruz.
@@ -94,17 +94,19 @@ async def get_current_user(
         # ValueError: "sub"/"tenant_id" geçerli bir UUID değil.
         raise credentials_exception
 
-    # 1) Python context'i set et — database.py'deki do_orm_execute event
-    #    listener'ı (ORM-seviyesi otomatik tenant filtresi) bunu kullanır.
-    current_tenant_id_ctx.set(tenant_id)
-
-    # 2) AYNI session/transaction üzerinde RLS oturum değişkenini de
-    #    EXPLICIT set et (modül docstring'indeki zamanlama uyarısına bakınız).
+    resolved = current_tenant_id_ctx.get()
+    if resolved is not None and str(resolved) != str(tenant_id):
+        raise HTTPException(403, "Oturum ve kurum eşleşmiyor.")
     await db.execute(
-        text(f"SET LOCAL app.current_tenant_id = '{tenant_id}'")
+        text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
+        {"tenant": str(tenant_id)},
     )
-
-    result = await db.execute(select(User).where(User.id == user_id))
+    result = await db.execute(
+        select(User).join(Tenant, Tenant.id == User.tenant_id).where(
+            User.id == user_id, User.tenant_id == tenant_id, User.is_deleted.is_(False),
+            Tenant.is_active.is_(True), Tenant.is_deleted.is_(False),
+        )
+    )
     user = result.scalar_one_or_none()
 
     if user is None or not user.is_active:
