@@ -7,6 +7,7 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from backend.app.models.etut import StudySessionStatus
+from .attendance import Mark
 
 
 class StudySessionCreate(BaseModel):
@@ -75,6 +76,13 @@ class AttendanceUpdate(BaseModel):
         return v
 
 
+class AttendanceHistoryItem(BaseModel):
+    session_id: uuid.UUID
+    subject: str
+    start_datetime: datetime
+    status: Mark
+
+
 class AttendanceReportOut(BaseModel):
     """Öğrencinin devamsızlık özet raporu."""
     student_id: uuid.UUID
@@ -82,6 +90,7 @@ class AttendanceReportOut(BaseModel):
     attended_count: int
     absent_count: int
     attendance_rate_percent: float
+    records: list[AttendanceHistoryItem] = Field(default_factory=list)
 
 
 class StudyAssignment(StudySessionCreate):
