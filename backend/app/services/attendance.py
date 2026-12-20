@@ -3,26 +3,32 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import User, UserRole
 from ..models.classroom import Classroom
 from ..models.user import StudentProfile
-from ..models.etut import StudySession as Session, StudySessionStatus as State
+from ..models.etut import StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member
 from ..schemas.attendance import AttendanceItem, AttendanceRow
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 LEGACY = {State.COMPLETED: "present", State.ABSENT: "absent"}
 
 
+member_join = and_(Session.tenant_id == Member.tenant_id, Session.id == Member.session_id,
+                   Session.student_id.is_(None))
+participant_id = func.coalesce(Session.student_id, Member.student_id)
+
+
 def roster_query(actor: User):
     if actor.is_deleted or actor.role not in (UserRole.MUDUR, UserRole.OGRETMEN):
         raise HTTPException(403, "Yoklama yetkiniz yok.")
     query = (
-        select(Session, User.first_name, User.last_name, Classroom.name, StudentProfile.class_branch)
+        select(Session, Member, User.first_name, User.last_name, Classroom.name, StudentProfile.class_branch)
+        .select_from(Session).outerjoin(Member, member_join)
         .join(User, and_(
-            User.id == Session.student_id, User.tenant_id == Session.tenant_id,
+            User.id == participant_id, User.tenant_id == Session.tenant_id,
             User.role == UserRole.OGRENCI, User.is_deleted.is_(False),
         ))
         .outerjoin(StudentProfile, and_(
@@ -37,7 +43,7 @@ def roster_query(actor: User):
             Session.tenant_id == actor.tenant_id, Session.is_deleted.is_(False),
             Session.status.in_([State.CONFIRMED, State.COMPLETED, State.ABSENT]),
         )
-        .order_by(Session.start_datetime, Session.id)
+        .order_by(Session.start_datetime, Session.id, User.last_name, User.id)
     )
     if actor.role == UserRole.OGRETMEN:
         query = query.where(Session.teacher_id == actor.id)
@@ -45,14 +51,15 @@ def roster_query(actor: User):
 
 
 def serialize(row, now):
-    session, first, last, room, branch = row
+    session, member, first, last, room, branch = row
+    record = member or session
     return AttendanceRow(
-        session_id=session.id, student_id=session.student_id,
+        session_id=session.id, student_id=record.student_id,
         student_name=f"{first} {last}".strip(), classroom=room, class_branch=branch,
         subject=session.subject, start_datetime=session.start_datetime,
         end_datetime=session.end_datetime, editable=session.start_datetime <= now,
-        status=session.attendance_status or LEGACY.get(session.status),
-        note=session.attendance_note,
+        status=member.attendance_status if member else session.attendance_status or LEGACY.get(session.status),
+        note=record.attendance_note,
     )
 
 
@@ -72,25 +79,43 @@ async def load(db: AsyncSession, actor: User, selection: date | UUID):
 
 
 async def save(db: AsyncSession, actor: User, items: list[AttendanceItem]):
-    marks = {item.session_id: item for item in items}
+    marks = {(item.session_id, item.student_id): item for item in items}
     if len(marks) != len(items):
-        raise HTTPException(422, "Aynı etüt birden fazla kez gönderilemez.")
-    query = roster_query(actor).where(Session.id.in_(marks.keys())).with_for_update(of=Session)
-    rows = (await db.execute(query)).all()
-    now = datetime.now(timezone.utc)
-    if len(rows) != len(items) or any(
-        marks[s.id].student_id != s.student_id for s, *_ in rows
-    ):
+        raise HTTPException(422, "Aynı öğrencinin aynı etütte iki kaydı olamaz.")
+    ids = {item.session_id for item in items}
+    # Acquire locks first, then read all members with a fresh PostgreSQL snapshot.
+    scope = roster_query(actor).where(Session.id.in_(ids))
+    locked = await db.scalars(scope.with_only_columns(Session.id).with_for_update(of=Session))
+    if set(locked) != ids:
+        raise HTTPException(404, "Etüt bulunamadı.")
+    rows = (await db.execute(scope)).all()
+    lookup = {}
+    for row in rows:
+        session, member = row[:2]
+        lookup[session.id, (member or session).student_id] = row
+    if not marks.keys() <= lookup.keys():
         raise HTTPException(404, "Etüt veya öğrenci eşleşmesi bulunamadı.")
+    now = datetime.now(timezone.utc)
     if any(s.start_datetime > now for s, *_ in rows):
         raise HTTPException(400, "Başlamamış etüt için yoklama alınamaz.")
 
-    for session, *_ in rows:
-        item = marks[session.id]
-        session.attendance_status = item.status
+    for key, item in marks.items():
+        session, member = lookup[key][:2]
+        record = member or session
+        record.attendance_status = item.status
         if "note" in item.model_fields_set:
-            session.attendance_note = (item.note or "").strip() or None
-        session.status = State.COMPLETED if item.status in ("present", "late") else State.ABSENT
-    result = [serialize(row, now) for row in rows]
+            record.attendance_note = (item.note or "").strip() or None
+    # Keep one session for payroll, while reports use each student's mark.
+    by_session = {}
+    for session, member, *_ in rows:
+        by_session.setdefault(session, []).append((member or session).attendance_status)
+    for session, statuses in by_session.items():
+        if None in statuses:
+            session.status = State.CONFIRMED
+        elif any(mark in ("present", "late") for mark in statuses):
+            session.status = State.COMPLETED
+        else:
+            session.status = State.ABSENT
+    result = [serialize(lookup[key], now) for key in marks]
     await db.commit()
     return result

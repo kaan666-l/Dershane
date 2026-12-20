@@ -53,7 +53,7 @@ class StudySessionOut(BaseModel):
     id: uuid.UUID
     tenant_id: uuid.UUID
     teacher_id: uuid.UUID
-    student_id: uuid.UUID
+    student_id: uuid.UUID | None
     subject: str
     notes: Optional[str]
     start_datetime: datetime
@@ -82,3 +82,21 @@ class AttendanceReportOut(BaseModel):
     attended_count: int
     absent_count: int
     attendance_rate_percent: float
+
+
+class StudyAssignment(StudySessionCreate):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    student_id: uuid.UUID | None = None
+    student_ids: list[uuid.UUID] | None = Field(None, min_length=2, max_length=500)
+    target_classroom_id: uuid.UUID | None = None
+    class_branch: str | None = Field(None, min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def validate_target(self):
+        targets = (self.student_id, self.student_ids, self.target_classroom_id, self.class_branch)
+        if sum(value is not None for value in targets) != 1:
+            raise ValueError("Tek bir öğrenci, grup veya sınıf seçin.")
+        if self.student_ids and len(set(self.student_ids)) != len(self.student_ids):
+            raise ValueError("Aynı öğrenci iki kez seçilemez.")
+        return self

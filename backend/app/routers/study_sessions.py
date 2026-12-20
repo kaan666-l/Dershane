@@ -11,30 +11,42 @@ TIMEZONE VARSAYIMI: Tüm gün/saat karşılaştırmaları Türkiye saat dilimi (
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db_session
 from ..dependencies import require_roles
 from ..models import User, UserRole, StudentParent
-from ..models.etut import StudySession, StudySessionStatus, TeacherAvailability
-from ..models.holiday import TenantHoliday, TeacherLeave
-from ..schemas.study import StudySessionCreate, StudySessionOut, AttendanceUpdate, AttendanceReportOut
+from ..models.etut import StudySession, StudySessionStatus, StudySessionStudent
+from ..schemas.study import (
+    AttendanceReportOut, AttendanceUpdate, StudyAssignment, StudySessionCreate, StudySessionOut,
+)
 
-from ..services import attendance
+from ..services import attendance, study_assignment
 from ..schemas.attendance import AttendanceInput, AttendanceItem, AttendanceRow
 from ..services.notification_service import create_notification
 from ..models.notification import NotificationType
 router = APIRouter(prefix="/study-sessions", tags=["Study Sessions"])
 
 TURKEY_TZ = ZoneInfo("Europe/Istanbul")
-WEEKLY_STUDY_SESSION_LIMIT = 10
+
+
+async def commit_session(db: AsyncSession, session: StudySession, tenant_id: uuid.UUID):
+    # Read generated timestamps before COMMIT releases the transaction-local RLS context.
+    await db.flush()
+    saved = (await db.scalars(
+        select(StudySession).where(StudySession.tenant_id == tenant_id, StudySession.id == session.id)
+        .execution_options(populate_existing=True)
+    )).one()
+    response = StudySessionOut.model_validate(saved)
+    await db.commit()
+    return response
 
 
 @router.post("/book", response_model=StudySessionOut, status_code=status.HTTP_201_CREATED)
@@ -42,138 +54,15 @@ async def book_study_session(
     payload: StudySessionCreate,
     current_user: User = Depends(require_roles([UserRole.OGRENCI])),
     db: AsyncSession = Depends(get_db_session),
-) -> StudySession:
+) -> StudySessionOut:
     tenant_id = current_user.tenant_id
     student_id = current_user.id
     teacher_id = payload.teacher_id
 
-    # --- 0) Öğretmen doğrulaması ---
-    teacher = (
-        await db.execute(
-            select(User).where(
-                User.id == teacher_id,
-                User.tenant_id == tenant_id,
-                User.role == UserRole.OGRETMEN,
-                User.is_active.is_(True),
-            )
-        )
-    ).scalar_one_or_none()
-    
-    if teacher is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Belirtilen öğretmen bulunamadı veya aktif değil.")
-
     if payload.start_datetime <= datetime.now(timezone.utc):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Geçmiş bir tarihe/saate randevu alınamaz.")
+        raise HTTPException(400, "Geçmiş bir tarihe/saate randevu alınamaz.")
+    await study_assignment.validate_slot(db, tenant_id, payload, [student_id])
 
-    # --- 0.1) KURUM TATİLİ KONTROLÜ ---
-    holiday_conflict = (
-        await db.execute(
-            select(TenantHoliday.id)
-            .where(
-                TenantHoliday.tenant_id == tenant_id,
-                TenantHoliday.start_datetime < payload.end_datetime,
-                TenantHoliday.end_datetime > payload.start_datetime,
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-
-    if holiday_conflict is not None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, 
-            detail="Seçtiğiniz tarih aralığı kurumun resmi tatil/kapalı günlerine denk gelmektedir."
-        )
-
-    # --- 0.2) ÖĞRETMEN İZİN KONTROLÜ ---
-    leave_conflict = (
-        await db.execute(
-            select(TeacherLeave.id)
-            .where(
-                TeacherLeave.tenant_id == tenant_id,
-                TeacherLeave.teacher_id == teacher_id,
-                TeacherLeave.start_datetime < payload.end_datetime,
-                TeacherLeave.end_datetime > payload.start_datetime,
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-
-    if leave_conflict is not None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, 
-            detail="Seçtiğiniz tarih aralığında öğretmen izinli/raporludur."
-        )
-
-    local_start = payload.start_datetime.astimezone(TURKEY_TZ)
-    local_end = payload.end_datetime.astimezone(TURKEY_TZ)
-    day_of_week = local_start.weekday()  
-
-    # --- 2) ÇAKIŞMA ÖNLEME KONTROLÜ ---
-    overlap_exists = (
-        await db.execute(
-            select(StudySession.id)
-            .where(
-                StudySession.tenant_id == tenant_id,
-                StudySession.status != StudySessionStatus.CANCELLED,
-                or_(
-                    StudySession.teacher_id == teacher_id,
-                    StudySession.student_id == student_id,
-                ),
-                StudySession.start_datetime < payload.end_datetime,
-                StudySession.end_datetime > payload.start_datetime,
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    
-    if overlap_exists is not None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Bu zaman aralığında öğretmenin veya sizin başka bir aktif/bekleyen etüt seansınız var.")
-
-    # --- 2.1) DERSLİK ÇAKIŞMA KONTROLÜ (Esnek Yapı: Sadece derslik seçilmişse çalışır) ---
-    if payload.classroom_id:
-        classroom_conflict = (
-            await db.execute(
-                select(StudySession.id)
-                .where(
-                    StudySession.tenant_id == tenant_id,
-                    StudySession.classroom_id == payload.classroom_id,
-                    StudySession.status != StudySessionStatus.CANCELLED,
-                    StudySession.start_datetime < payload.end_datetime,
-                    StudySession.end_datetime > payload.start_datetime,
-                )
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-
-        if classroom_conflict is not None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, 
-                detail="Seçtiğiniz derslik bu saat aralığında başka bir ders tarafından kullanılıyor."
-            )
-
-    # --- 3) HAFTALIK KOTA KISITLAMASI ---
-    week_start_date = local_start.date() - timedelta(days=local_start.weekday())
-    week_start_local = datetime.combine(week_start_date, time.min, tzinfo=TURKEY_TZ)
-    week_end_local = week_start_local + timedelta(days=7)
-
-    weekly_count = (
-        await db.execute(
-            select(func.count())
-            .select_from(StudySession)
-            .where(
-                StudySession.tenant_id == tenant_id,
-                StudySession.student_id == student_id,
-                StudySession.status != StudySessionStatus.CANCELLED,
-                StudySession.start_datetime >= week_start_local,
-                StudySession.start_datetime < week_end_local,
-            )
-        )
-    ).scalar_one()
-    
-    if weekly_count >= WEEKLY_STUDY_SESSION_LIMIT:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Bu takvim haftası için etüt kotanız doldu ({weekly_count}/{WEEKLY_STUDY_SESSION_LIMIT}).")
-
-    # --- 4) KAYDET ---
     new_session = StudySession(
         tenant_id=tenant_id,
         teacher_id=teacher_id,
@@ -214,9 +103,7 @@ async def book_study_session(
             notification_type=NotificationType.SESSION_BOOKED
         )
 
-    await db.commit() # Değişiklikleri veritabanına kesin olarak yaz
-    await db.refresh(new_session)
-    return new_session
+    return await commit_session(db, new_session, tenant_id)
 
 
 @router.patch("/{session_id}/approve", response_model=StudySessionOut)
@@ -224,14 +111,15 @@ async def approve_study_session(
     session_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.OGRENCI_KOCU])),
     db: AsyncSession = Depends(get_db_session),
-) -> StudySession:
+) -> StudySessionOut:
     """Sadece 'OGRENCI_KOCU' rolündeki kullanıcı bekleyen etüt randevusunu onaylar."""
     study_session = (
         await db.execute(
             select(StudySession).where(
                 StudySession.id == session_id,
                 StudySession.tenant_id == current_user.tenant_id,
-            )
+                StudySession.is_deleted.is_(False),
+            ).with_for_update()
         )
     ).scalar_one_or_none()
     
@@ -269,9 +157,7 @@ async def approve_study_session(
         notification_type=NotificationType.SESSION_APPROVED
     )
     
-    await db.commit()
-    await db.refresh(study_session)
-    return study_session
+    return await commit_session(db, study_session, current_user.tenant_id)
 
 
 @router.delete("/{session_id}/cancel", response_model=StudySessionOut)
@@ -279,14 +165,15 @@ async def cancel_study_session(
     session_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.OGRENCI, UserRole.OGRETMEN, UserRole.MUDUR])),
     db: AsyncSession = Depends(get_db_session),
-) -> StudySession:
+) -> StudySessionOut:
     """Bir etüt seansını iptal eder."""
     study_session = (
         await db.execute(
             select(StudySession).where(
                 StudySession.id == session_id,
                 StudySession.tenant_id == current_user.tenant_id,
-            )
+                StudySession.is_deleted.is_(False),
+            ).with_for_update()
         )
     ).scalar_one_or_none()
     
@@ -306,20 +193,23 @@ async def cancel_study_session(
 
     study_session.status = StudySessionStatus.CANCELLED
     
-    target_user_id = study_session.teacher_id if current_user.id == study_session.student_id else study_session.student_id
-    
-    await create_notification(
-        db=db,
-        tenant_id=current_user.tenant_id,
-        user_id=target_user_id,
-        title="Etüt İptal Edildi",
-        message="Planlanmış bir etüt seansınız iptal edildi.",
-        notification_type=NotificationType.SESSION_CANCELLED
-    )
-    
-    await db.commit()
-    await db.refresh(study_session)
-    return study_session
+    recipients = [study_session.teacher_id] if current_user.id != study_session.teacher_id else []
+    if study_session.student_id:
+        if current_user.id != study_session.student_id:
+            recipients.append(study_session.student_id)
+    else:
+        recipients.extend((await db.scalars(select(StudySessionStudent.student_id).where(
+            StudySessionStudent.tenant_id == current_user.tenant_id,
+            StudySessionStudent.session_id == session_id,
+        ))).all())
+    for recipient in recipients:
+        await create_notification(
+            db=db, tenant_id=current_user.tenant_id, user_id=recipient,
+            title="Etüt İptal Edildi", message="Planlanmış bir etüt seansınız iptal edildi.",
+            notification_type=NotificationType.SESSION_CANCELLED,
+        )
+
+    return await commit_session(db, study_session, current_user.tenant_id)
 
 
 # ==========================================
@@ -332,7 +222,7 @@ async def take_attendance(
     payload: AttendanceUpdate,
     current_user: User = Depends(require_roles([UserRole.OGRETMEN])),
     db: AsyncSession = Depends(get_db_session),
-) -> StudySession:
+) -> StudySessionOut:
     """Sadece dersi veren ÖĞRETMEN, onaylanmış etüt için yoklama alabilir."""
     study_session = (
         await db.execute(
@@ -347,9 +237,11 @@ async def take_attendance(
     if study_session is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Etüt seansı bulunamadı.")
 
-    if study_session.teacher_id != current_user.id:
+    if current_user.is_deleted or study_session.teacher_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Sadece bu etüdü veren öğretmen yoklama alabilir.")
     
+    if not study_session.student_id:
+        raise HTTPException(400, "Grup etütlerinde öğrenci bazlı PUT kullanın.")
     if study_session.status != StudySessionStatus.CONFIRMED:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, 
@@ -360,9 +252,7 @@ async def take_attendance(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Henüz saati gelmemiş bir etüdün yoklaması alınamaz.")
 
     study_session.status = payload.status
-    await db.commit()
-    await db.refresh(study_session)
-    return study_session
+    return await commit_session(db, study_session, current_user.tenant_id)
 
 
 @router.get("/reports/attendance", response_model=AttendanceReportOut)
@@ -386,6 +276,7 @@ async def get_attendance_report(
         link_check = await db.execute(
             select(StudentParent).where(
                 StudentParent.tenant_id == current_user.tenant_id,
+                StudentParent.is_deleted.is_(False),
                 StudentParent.parent_id == current_user.id,
                 StudentParent.student_id == student_id
             )
@@ -406,27 +297,26 @@ async def get_attendance_report(
         target_student_id = student_id
     
     stmt = (
-        select(StudySession.status, func.count(StudySession.id))
+        select(StudySession.status, StudySession.attendance_status, StudySessionStudent.attendance_status)
+        .select_from(StudySession).outerjoin(StudySessionStudent, attendance.member_join)
         .where(
             StudySession.tenant_id == current_user.tenant_id,
-            StudySession.student_id == target_student_id,
+            attendance.participant_id == target_student_id,
             StudySession.is_deleted.is_(False),
-            or_(StudySession.attendance_status.is_(None), StudySession.attendance_status != "excused"),
-            StudySession.status.in_([StudySessionStatus.COMPLETED, StudySessionStatus.ABSENT])
+            StudySession.status.in_([StudySessionStatus.CONFIRMED, StudySessionStatus.COMPLETED,
+                                     StudySessionStatus.ABSENT]),
         )
-        .group_by(StudySession.status)
     )
-    
-    results = (await db.execute(stmt)).all()
-    
-    attended = 0
-    absent = 0
-    for session_status, count in results:
-        if session_status == StudySessionStatus.COMPLETED:
-            attended = count
-        elif session_status == StudySessionStatus.ABSENT:
-            absent = count
-            
+    if current_user.role == UserRole.OGRETMEN:
+        stmt = stmt.where(StudySession.teacher_id == current_user.id)
+    attended = absent = 0
+    for state, single, group in await db.execute(stmt):
+        mark = group or single or attendance.LEGACY.get(state)
+        if mark in ("present", "late"):
+            attended += 1
+        elif mark == "absent":
+            absent += 1
+
     total = attended + absent
     rate = (attended / total * 100) if total > 0 else 0.0
     
@@ -439,7 +329,33 @@ async def get_attendance_report(
     )
 
 
-attendance_staff = require_roles([UserRole.OGRETMEN, UserRole.MUDUR])
+async def attendance_staff(
+    actor: User = Depends(require_roles([UserRole.OGRETMEN, UserRole.MUDUR])),
+):
+    if actor.is_deleted:
+        raise HTTPException(403, "Aktif kullanıcı gerekli.")
+    return actor
+
+
+@router.get("/assignment-options")
+async def assignment_options(actor: User = Depends(attendance_staff), db: AsyncSession = Depends(get_db_session)):
+    return await study_assignment.options(db, actor)
+
+
+@router.post("/assign", status_code=201)
+async def assign_session(payload: StudyAssignment, actor: User = Depends(attendance_staff),
+                         db: AsyncSession = Depends(get_db_session)):
+    return await study_assignment.assign(db, actor, payload)
+
+
+@router.get("/schedule")
+async def study_schedule(
+    actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    if actor.is_deleted:
+        raise HTTPException(403, "Aktif kullanıcı gerekli.")
+    return await study_assignment.schedule(db, actor)
 
 
 @router.get("/attendance", response_model=list[AttendanceRow])
