@@ -105,6 +105,10 @@ export default function StudyAttendance({ userId, dark, teacher }) {
     try {
       const batch = await saveAttendance(pending);
       const saved = new Map(batch.map(row => [rowKey(row), row]));
+      if (pending.some(row => !saved.has(rowKey(row)))) {
+        setError('Sunucu tüm kayıtları doğrulamadı. Değişiklikler korunuyor.');
+        return;
+      }
       setRows(old => old.map(row => saved.get(rowKey(row)) || row));
       setMessage(`${saved.size} yoklama kaydedildi.`);
     } catch (err) {
