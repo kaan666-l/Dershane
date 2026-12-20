@@ -28,7 +28,9 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response && error.response.status === 401) {
+    const current = localStorage.getItem('access_token');
+    if (error.response?.status === 401 && current &&
+        error.config?.headers?.Authorization === `Bearer ${current}`) {
       localStorage.removeItem('access_token');
       localStorage.removeItem('user_role');
       window.location.href = '/login';

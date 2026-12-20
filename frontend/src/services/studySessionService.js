@@ -26,13 +26,27 @@ export async function assignStudy(payload) {
   return data;
 }
 
-export async function getSchedule(signal) {
-  const { data } = await api.get('/study-sessions/schedule', { signal });
+export async function getChildren(signal) {
+  const { data } = await api.get('/parent/my-children', { signal });
+  return data;
+}
+
+export async function getAttendanceReport(childId, signal) {
+  const { data } = await api.get('/study-sessions/reports/attendance', {
+    params: childId ? { student_id: childId } : {}, signal,
+  });
+  return data;
+}
+
+export async function getSchedule(signal, childId) {
+  const url = childId ? `/parent/child-sessions/${childId}` : '/study-sessions/schedule';
+  const response = await api.get(url, { signal });
+  const data = childId ? response.data.sessions.filter(row => !['PENDING', 'CANCELLED'].includes(row.status)) : response.data;
   const zone = { timeZone: 'Europe/Istanbul' };
   return data.map(row => ({
-    id: row.id,
+    id: row.id || row.session_id,
     subject: row.subject,
-    topic: row.notes || 'Etüt',
+    topic: row.notes || row.title || 'Etüt',
     classroomName: row.classroom_name || 'Derslik belirtilmedi',
     day: new Date(row.start_datetime).toLocaleDateString('sv-SE', zone),
     date: new Date(row.start_datetime).toLocaleString('tr-TR', {

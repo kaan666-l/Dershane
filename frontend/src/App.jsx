@@ -1,5 +1,6 @@
 import StudyAssignment from './pages/StudyAssignment';
-import { getSchedule } from './services/studySessionService';
+import AttendanceHistory from './pages/AttendanceHistory';
+import { getChildren, getSchedule } from './services/studySessionService';
 import StudyAttendance from './pages/StudyAttendance';
 import React, { useState, useEffect } from 'react';
 import {
@@ -22,54 +23,107 @@ const authFetch = (url, options = {}) => {
   });
 };
 
-const resolveRolesFromEmail = (mail = '') => {
-  const normalized = mail.toLowerCase();
-  if (normalized.includes('ogrenci')) return ['öğrenci'];
-  if (normalized.includes('veli')) return ['veli'];
-  if (normalized.includes('ogretmen')) return ['öğretmen'];
-  return ['müdür', 'finans', 'öğretmen'];
+const roleNames = {
+  MUDUR: 'müdür', OGRETMEN: 'öğretmen', OGRENCI: 'öğrenci', VELI: 'veli',
+  OGRENCI_KOCU: 'öğrenci koçu', REHBERLIKCI: 'rehberlik',
 };
+
 export default function App() {
+  const [token, setToken] = useState(() => localStorage.getItem('access_token'));
+  const [me, setMe] = useState(null);
+  const [error, setError] = useState('');
+
+  function changeAccount(next) {
+    setMe(null);
+    setError('');
+    if (next) localStorage.setItem('access_token', next);
+    else localStorage.removeItem('access_token');
+    setToken(next);
+  }
+
+  useEffect(() => {
+    function syncAccount(event) {
+      if (event.key !== 'access_token' && event.key !== null) return;
+      setMe(null);
+      setError('');
+      setToken(localStorage.getItem('access_token'));
+    }
+    window.addEventListener('storage', syncAccount);
+    return () => window.removeEventListener('storage', syncAccount);
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    const controller = new AbortController();
+    authFetch(`${API_BASE}/users/me`, { signal: controller.signal, cache: 'no-store' })
+      .then(async res => {
+        if (controller.signal.aborted || localStorage.getItem('access_token') !== token) return;
+        if ([401, 403].includes(res.status)) return changeAccount(null);
+        if (!res.ok) throw new Error();
+        const account = await res.json();
+        if (!account.id || !account.tenant_id || !roleNames[account.role]) throw new Error();
+        if (!controller.signal.aborted && localStorage.getItem('access_token') === token) setMe(account);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError('Hesap bilgileri yüklenemedi.');
+      });
+    return () => controller.abort();
+  }, [token]);
+
+  if (token && !me) return (
+    <main className="p-8 text-center">
+      {error || 'Oturum doğrulanıyor…'}
+      {error && <div className="mt-4 space-x-4">
+        <button onClick={() => window.location.reload()}>Tekrar dene</button>
+        <button onClick={() => changeAccount(null)}>Çıkış yap</button>
+      </div>}
+    </main>
+  );
+  return <Panel key={me ? `${me.tenant_id}:${me.id}:${me.role}` : 'login'} me={me} changeAccount={changeAccount} />;
+}
+
+function Panel({ me, changeAccount }) {
   const [darkMode, setDarkMode] = useState(() => {
     return localStorage.getItem('theme') === 'light' ? false : true;
   });
 
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [email, setEmail] = useState('');
+  const isLoggedIn = Boolean(me);
+  const [email, setEmail] = useState(me?.email || '');
   const [password, setPassword] = useState('');
+  const currentRoles = me ? [roleNames[me.role]] : [];
+  const hasRole = role => currentRoles.includes(role);
+  const isMudur = hasRole('müdür');
+  const isTeacher = hasRole('öğretmen');
+  const isStudent = hasRole('öğrenci');
+  const isParent = hasRole('veli');
+  const attendanceUser = isMudur || isTeacher ? me.id : null;
+  const scope = me ? `${me.tenant_id}:${me.id}` : '';
+  const [activeTab, setActiveTab] = useState(() => {
+    const saved = sessionStorage.getItem(`studyTab:${scope}`);
+    if (isStudent || isParent) return ['attendance', 'studies'].includes(saved) ? saved : 'profile';
+    return attendanceUser && ['studyAttendance', 'studies'].includes(saved) ? saved : 'dashboard';
+  });
 
-  const [currentRoles, setCurrentRoles] = useState(['müdür', 'finans', 'öğretmen']);
-  const [activeTab, setActiveTab] = useState('dashboard');
-  const [attendanceUser, setAttendanceUser] = useState(null);
-
-  // Restore only the attendance screen, after checking the live account.
   useEffect(() => {
-    if (isLoggedIn || !sessionStorage.getItem('attendanceUser') || !localStorage.getItem('access_token')) return;
+    if (scope) sessionStorage.setItem(`studyTab:${scope}`, activeTab);
+  }, [activeTab, scope]);
+
+  const [children, setChildren] = useState(null);
+  const [childId, setChildId] = useState('');
+  const [childError, setChildError] = useState(false);
+  useEffect(() => {
+    if (!isParent) return;
     const controller = new AbortController();
-    authFetch(`${API_BASE}/users/me`, { signal: controller.signal })
-      .then(res => res.ok ? res.json() : null)
-      .then(me => {
-        if (controller.signal.aborted || !me || me.id !== sessionStorage.getItem('attendanceUser')) return;
-        if (!['MUDUR', 'OGRETMEN'].includes(me.role)) return;
-        setCurrentRoles([me.role === 'MUDUR' ? 'müdür' : 'öğretmen']);
-        setAttendanceUser(me.id);
-        setActiveTab('studyAttendance');
-        setIsLoggedIn(true);
-      })
-      .catch(() => {});
+    getChildren(controller.signal).then(list => {
+      if (controller.signal.aborted) return;
+      const previous = sessionStorage.getItem(`studyChild:${scope}`);
+      setChildren(list);
+      setChildId(list.find(c => c.id === previous)?.id || list[0]?.id || '');
+    }).catch(() => { if (!controller.signal.aborted) setChildError(true); });
     return () => controller.abort();
-  }, [isLoggedIn]);
+  }, [isParent, scope]);
 
-  useEffect(() => {
-    if (isLoggedIn && activeTab !== 'studyAttendance') sessionStorage.removeItem('attendanceUser');
-  }, [activeTab, isLoggedIn]);
-
-  const [staffList, setStaffList] = useState([
-    { id: 1, name: 'Ahmet Yılmaz (Müdür)', email: 'mudur@dershane.com', roles: ['müdür', 'finans', 'öğretmen'] },
-    { id: 2, name: 'Ayşe Demir', email: 'ogretmen@dershane.com', roles: ['öğretmen'] },
-    { id: 3, name: 'Mehmet Aksoy', email: 'veli@dershane.com', roles: ['veli'] },
-    { id: 4, name: 'Caner Öğrenci', email: 'ogrenci@dershane.com', roles: ['öğrenci'] },
-  ]);
+  const [staffList, setStaffList] = useState([]);
 
   const [students, setStudents] = useState([]);
   const [homeworks, setHomeworks] = useState([
@@ -88,19 +142,21 @@ export default function App() {
   const [studySessions, setStudySessions] = useState([]);
   const [scheduleVersion, setScheduleVersion] = useState(0);
   const [scheduleError, setScheduleError] = useState('');
+  const showingSchedule = activeTab === 'studies' || activeTab === 'dashboard';
 
   useEffect(() => {
-    if (!isLoggedIn) {
+    if (!showingSchedule || (!attendanceUser && !isStudent && !childId)) {
       setStudySessions([]);
       return;
     }
     const controller = new AbortController();
     setScheduleError('');
-    getSchedule(controller.signal)
+    setStudySessions([]);
+    getSchedule(controller.signal, childId)
       .then(rows => { if (!controller.signal.aborted) setStudySessions(rows); })
       .catch(() => { if (!controller.signal.aborted) setScheduleError('Etüt programı yüklenemedi.'); });
     return () => controller.abort();
-  }, [isLoggedIn, scheduleVersion]);
+  }, [attendanceUser, isStudent, childId, scheduleVersion, showingSchedule]);
 
   function openAttendance(day, id) {
     sessionStorage.setItem(`attendanceDay:${attendanceUser}`, day);
@@ -126,8 +182,8 @@ export default function App() {
   const [selectedStaffForRoles, setSelectedStaffForRoles] = useState(null);
   const [newStudentEmail, setNewStudentEmail] = useState('');
   const [newStudentPassword, setNewStudentPassword] = useState('');
-  const [currentUserName, setCurrentUserName] = useState('');
-  const [tenantName, setTenantName] = useState('Kurum Paneli');
+  const currentUserName = me ? [me.first_name, me.last_name].join(' ').trim() || me.email : '';
+  const tenantName = me?.tenant_name || 'Aktif Dershane Kurumu';
 
   const [newStaffFirstName, setNewStaffFirstName] = useState('');
   const [newStaffLastName, setNewStaffLastName] = useState('');
@@ -142,6 +198,7 @@ export default function App() {
 
   // Öğrenci listesini çekme
   useEffect(() => {
+    if (!isMudur && !isTeacher && me?.role !== 'OGRENCI_KOCU') return;
     authFetch(`${API_BASE}/users/?role=OGRENCI`, { method: 'GET' })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
@@ -162,56 +219,22 @@ export default function App() {
             totalDebt: s.total_debt || 40000,
             paidAmount: s.paid_amount || 0,
             exams: `Hedef: ${s.target_university || 'Seçilmedi'} / ${s.target_department || 'Seçilmedi'}`,
-            attendance: s.attendance || { Matematik: 1, Fizik: 0, Kimya: 1, Türkçe: 0 },
           }));
           setStudents(formatted);
         }
       })
-      .catch((err) => {
-        console.log('Backend bağlantı uyarısı (Token veya 403/404), test verileri yükleniyor:', err);
-        setStudents([
-          {
-            id: 1,
-            firstName: 'Caner',
-            lastName: 'Öğrenci',
-            name: 'Caner Öğrenci',
-            grade: '12-A',
-            phone: '0555 111 2233',
-            status: 'Aktif',
-            targetUniversity: 'Boğaziçi Üniv.',
-            targetDepartment: 'Bilgisayar Müh.',
-            totalDebt: 40000,
-            paidAmount: 15000,
-            exams: 'TYT: 80 Net',
-            attendance: { Matematik: 0, Fizik: 1 },
-          },
-          {
-            id: 2,
-            firstName: 'Zeynep',
-            lastName: 'Kaya',
-            name: 'Zeynep Kaya',
-            grade: '11-B',
-            phone: '0555 444 5566',
-            status: 'Aktif',
-            targetUniversity: 'Hacettepe Üniv.',
-            targetDepartment: 'Tıp',
-            totalDebt: 45000,
-            paidAmount: 45000,
-            exams: '11. Sınıf Ort: 90',
-            attendance: { Matematik: 0, Fizik: 0 },
-          },
-        ]);
-      });
-  }, [isLoggedIn]);
+      .catch(() => setStudents([]));
+  }, [isMudur, isTeacher, me]);
 
   useEffect(() => {
-    if (!isLoggedIn) return;
+    if (!isMudur) return;
 
     const rolesToFetch = [
       { queryRole: 'OGRETMEN', label: 'öğretmen' },
       { queryRole: 'MUDUR', label: 'müdür' },
       { queryRole: 'VELI', label: 'veli' },
-      { queryRole: 'FINANS', label: 'finans' },
+      { queryRole: 'REHBERLIKCI', label: 'rehberlik' },
+      { queryRole: 'OGRENCI_KOCU', label: 'öğrenci koçu' },
     ];
 
     Promise.all(
@@ -239,7 +262,7 @@ export default function App() {
           const incomingRoles =
             Array.isArray(u.roles) && u.roles.length > 0
               ? u.roles.map((r) => String(r).toLowerCase())
-              : [String(u.role || u._roleLabel || '').toLowerCase()].filter(Boolean);
+              : [roleNames[u.role] || u._roleLabel].filter(Boolean);
 
           if (mergedMap.has(userId)) {
             const existing = mergedMap.get(userId);
@@ -262,30 +285,7 @@ export default function App() {
       .catch((err) => {
         console.log('Personel/diğer roller çekilemedi, mevcut liste korunuyor:', err);
       });
-  }, [isLoggedIn]);
-
-useEffect(() => {
-    if (!isLoggedIn) return;
-
-    const controller = new AbortController();
-    authFetch(`${API_BASE}/users/me`, { method: 'GET', signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((me) => {
-        if (!me || controller.signal.aborted) return;
-        const allowed = ['MUDUR', 'OGRETMEN'].includes(me.role);
-        setAttendanceUser(allowed ? me.id : null);
-        if (allowed) setCurrentRoles([me.role === 'MUDUR' ? 'müdür' : 'öğretmen']);
-        const fullName = `${me.first_name || ''} ${me.last_name || ''}`.trim() || me.email || '';
-        if (fullName) setCurrentUserName(fullName);
-        if (me.tenant_name) {
-          setTenantName(me.tenant_name);
-        } else if (me.tenant_id) {
-          setTenantName('Aktif Dershane Kurumu');
-        }
-      })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [isLoggedIn]);
+  }, [isMudur]);
 
   // Ödev verilerini çekme
 useEffect(() => {
@@ -327,15 +327,8 @@ useEffect(() => {
 
       if (response.ok) {
         const data = await response.json();
-        if (data.access_token) {
-          localStorage.setItem('access_token', data.access_token);
-        }
-        const roles = Array.isArray(data.roles) && data.roles.length > 0
-          ? data.roles
-          : resolveRolesFromEmail(email);
-        setCurrentRoles(roles);
-        setIsLoggedIn(true);
-        setActiveTab(roles.includes('öğrenci') || roles.includes('veli') ? 'profile' : 'dashboard');
+        if (!data.access_token) throw new Error('Oturum açılamadı.');
+        changeAccount(data.access_token);
       } else {
         const errData = await response.json().catch(() => ({}));
         alert('Giriş başarısız: ' + (errData.detail || 'E-posta veya şifre hatalı.'));
@@ -346,13 +339,7 @@ useEffect(() => {
     }
   };
 
-  const hasRole = (role) => currentRoles.includes(role);
-  const isMudur = hasRole('müdür');
-  const isTeacher = hasRole('öğretmen');
-  const isStudent = hasRole('öğrenci');
-  const isParent = hasRole('veli');
-
-const handleAddStudent = async (e) => {
+  const handleAddStudent = async (e) => {
     e.preventDefault();
     if (!newFirstName || !newClassBranch) return;
 
@@ -403,7 +390,6 @@ const handleAddStudent = async (e) => {
             paidAmount: 0,
             createdByName: createdByLabel,
             institutionName: institutionLabel,
-            attendance: {},
           },
           ...prev,
         ]);
@@ -534,6 +520,10 @@ const handleAddStudent = async (e) => {
 
       if (response.ok) {
         const updatedUser = await response.json();
+        if (updatedUser.id === me.id && updatedUser.role !== me.role) {
+          window.location.reload();
+          return;
+        }
         const mappedRole = backendToUiRole[updatedUser.role] || roleName;
         const nextRoles = [mappedRole];
 
@@ -618,10 +608,8 @@ const handleAddStudent = async (e) => {
   };
 
   const handleLogout = () => {
-    sessionStorage.removeItem('attendanceUser');
-    setAttendanceUser(null);
-    localStorage.removeItem('access_token');
-    setIsLoggedIn(false);
+    sessionStorage.removeItem(`studyTab:${scope}`);
+    changeAccount(null);
   };
 
   const filteredStudents = students.filter((s) => {
@@ -689,17 +677,16 @@ const handleAddStudent = async (e) => {
 
   // ÖĞRENCİ VEYA VELİ GÖRÜNÜMÜ
   if (isStudent || isParent) {
-    const studentProfile = students[0] || {
-      name: 'Caner Öğrenci',
-      grade: '12-A',
-      phone: '0555 111 2233',
-      parentName: 'Mehmet Aksoy',
-      parentPhone: '0532 999 8877',
-      targetUniversity: 'Boğaziçi',
-      targetDepartment: 'Bilgisayar',
-      totalDebt: 40000,
-      paidAmount: 15000,
-      attendance: { Matematik: 1 },
+    const person = isStudent ? me : children?.find(c => c.id === childId);
+    const studentProfile = {
+      name: person ? [person.first_name, person.last_name].join(' ') : '',
+      grade: person?.class_branch || person?.grade_level || '—',
+      phone: person?.phone || '—',
+      status: person?.is_active === false ? 'Pasif' : 'Aktif',
+      targetUniversity: person?.target_university || '—',
+      targetDepartment: person?.target_department || '—',
+      totalDebt: person?.total_debt,
+      paidAmount: person?.paid_amount,
     };
 
     return (
@@ -760,7 +747,20 @@ const handleAddStudent = async (e) => {
 
         <main className="flex-1 p-10 overflow-y-auto flex justify-center">
           <div className="w-full max-w-4xl space-y-6">
-            {activeTab === 'profile' && (
+            {isParent && (childError ? <p role="alert">Bağlı öğrenciler yüklenemedi.</p> :
+              !children ? <p>Öğrenciler yükleniyor…</p> :
+              !children.length ? <p>Bu veliye bağlı öğrenci bulunamadı.</p> :
+              <label className="flex items-center gap-3">Öğrenci
+                <select className={`rounded-xl border p-2 ${darkMode ? 'bg-slate-900' : 'bg-white'}`} value={childId}
+                  onChange={e => {
+                    setStudySessions([]);
+                    setChildId(e.target.value);
+                    sessionStorage.setItem(`studyChild:${scope}`, e.target.value);
+                  }}>
+                  {children.map(c => <option key={c.id} value={c.id}>{c.first_name} {c.last_name}</option>)}
+                </select>
+              </label>)}
+            {activeTab === 'profile' && person && (
               <div className={`p-8 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <h1 className="text-2xl font-bold mb-6">{isStudent ? 'Kişisel Bilgilerim' : 'Öğrenci Bilgilendirme Ekranı'}</h1>
                 <div className="flex items-center gap-4 pb-6 border-b border-slate-800">
@@ -790,23 +790,8 @@ const handleAddStudent = async (e) => {
               </div>
             )}
 
-            {activeTab === 'attendance' && (
-              <div className={`p-8 rounded-3xl border shadow-xl space-y-4 ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                <h1 className="text-2xl font-bold">Devamsızlık Takibi</h1>
-                <div className="grid grid-cols-2 gap-4 pt-2">
-                  {Object.entries(studentProfile.attendance || {}).map(([lesson, count]) => (
-                    <div
-                      key={lesson}
-                      className={`p-4 rounded-2xl border flex justify-between items-center ${darkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}
-                    >
-                      <span className="font-semibold">{lesson}</span>
-                      <span className="text-rose-500 font-bold bg-rose-500/10 px-3 py-1 rounded-full text-xs">
-                        {count} Gün
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+            {activeTab === 'attendance' && person && (
+              <AttendanceHistory key={person.id} childId={childId} dark={darkMode} />
             )}
 
             {activeTab === 'homeworks' && (
@@ -843,10 +828,11 @@ const handleAddStudent = async (e) => {
               </div>
             )}
 
-            {activeTab === 'studies' && (
+            {activeTab === 'studies' && person && (
               <div className={`border rounded-3xl overflow-hidden shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <div className="p-6 border-b border-slate-800">
                   <h1 className="text-xl font-bold">Planlanan Etüt Programı</h1>
+                  {scheduleError && <p role="alert">{scheduleError}</p>}
                 </div>
                 <table className="w-full text-left text-sm">
                   <thead>
@@ -871,24 +857,24 @@ const handleAddStudent = async (e) => {
               </div>
             )}
 
-            {activeTab === 'finance' && isParent && (
+            {activeTab === 'finance' && isParent && person && (
               <div className="grid grid-cols-3 gap-6">
                 <div className={`p-6 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                   <p className="text-xs font-semibold text-slate-400 uppercase">Toplam Tutar</p>
                   <h3 className="text-3xl font-bold mt-2 text-indigo-500">
-                    {studentProfile.totalDebt?.toLocaleString()} TL
+                    {studentProfile.totalDebt?.toLocaleString() ?? '—'} TL
                   </h3>
                 </div>
                 <div className={`p-6 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                   <p className="text-xs font-semibold text-slate-400 uppercase">Ödenen</p>
                   <h3 className="text-3xl font-bold mt-2 text-emerald-500">
-                    {studentProfile.paidAmount?.toLocaleString()} TL
+                    {studentProfile.paidAmount?.toLocaleString() ?? '—'} TL
                   </h3>
                 </div>
                 <div className={`p-6 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                   <p className="text-xs font-semibold text-slate-400 uppercase">Kalan Borç</p>
                   <h3 className="text-3xl font-bold mt-2 text-amber-500">
-                    {(studentProfile.totalDebt - studentProfile.paidAmount).toLocaleString()} TL
+                    {studentProfile.totalDebt == null || studentProfile.paidAmount == null ? '—' : (studentProfile.totalDebt - studentProfile.paidAmount).toLocaleString()} TL
                   </h3>
                 </div>
               </div>
@@ -939,7 +925,7 @@ const handleAddStudent = async (e) => {
                   <FileText className="w-4 h-4" /> Ödev & Süre Atama
                 </button>
                 {attendanceUser && (<button
-                  onClick={() => setActiveTab('studies')}
+                  onClick={() => { setActiveTab('studies'); setScheduleVersion(v => v + 1); }}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'studies' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
                 >
                   <BookOpen className="w-4 h-4" /> Etüt & Derslikler
@@ -990,7 +976,7 @@ const handleAddStudent = async (e) => {
 
       <main className="flex-1 p-10 overflow-y-auto">
         {activeTab === 'studyAttendance' && attendanceUser && (
-          <StudyAttendance userId={attendanceUser} dark={darkMode} />
+          <StudyAttendance userId={attendanceUser} dark={darkMode} teacher={isTeacher} />
         )}
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
