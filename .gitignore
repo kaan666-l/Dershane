@@ -46,3 +46,4 @@ secrets.*
 credentials.json
 *.credentials.json
 *.log-*
+private_uploads/
