@@ -47,6 +47,9 @@ _pwd_context = CryptContext(
     argon2__parallelism=4,          # Paralellik seviyesi
 )
 
+# Prepare Passlib's cached hash once so the first unmatched login also costs one verification.
+_pwd_context.dummy_verify()
+
 
 def hash_password(plain_password: str) -> str:
     # Düz metin halindeki kullanıcı parolasını Argon2id algoritmasıyla 
