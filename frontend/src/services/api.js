@@ -1,10 +1,10 @@
 import axios from 'axios';
 
-// FastAPI backend adresin (Geliştirme ortamı için)
-const API_URL = 'http://localhost:8000';
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL?.trim() ||
+  (import.meta.env.DEV ? 'http://localhost:8000' : '')).replace(/\/+$/, '');
 
 const api = axios.create({
-  baseURL: API_URL,
+  baseURL: API_BASE,
   headers: {
     'Content-Type': 'application/json',
   },

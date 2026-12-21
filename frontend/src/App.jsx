@@ -1,5 +1,6 @@
-import api from './services/api';
+import api, { API_BASE } from './services/api';
 import { HomeworkList, PdfInput, StudentHomeworks } from './pages/Homework';
+import Finance from './pages/Finance';
 import Notifications from './pages/Notifications';
 import InstitutionSettings from './pages/InstitutionSettings';
 import StudyAssignment from './pages/StudyAssignment';
@@ -8,12 +9,10 @@ import { getChildren, getSchedule } from './services/studySessionService';
 import StudyAttendance from './pages/StudyAttendance';
 import { useState, useEffect } from 'react';
 import {
-  Sun, Moon, LogIn, Users, CreditCard, LayoutDashboard, Plus, Trash2,
-  Search, LogOut, Eye, X, BookOpen, UserCheck, UserCog, DollarSign,
+  Sun, Moon, LogIn, Users, CreditCard, LayoutDashboard, Plus,
+  Search, LogOut, Eye, X, BookOpen, UserCheck, UserCog,
   FileText, User, Calendar, Bell, Settings
 } from 'lucide-react';
-
-const API_BASE = 'http://localhost:8000';
 
 const authFetch = (url, options = {}) => {
   const token = localStorage.getItem('access_token');
@@ -124,7 +123,7 @@ function Panel({ me, changeAccount }) {
     const saved = sessionStorage.getItem(`studyTab:${scope}`);
     if (saved === 'homeworks' && (isStudent || isParent || isTeacher || isMudur)) return saved;
     if (saved === 'notifications' && canReadNotifications) return saved;
-    if (saved === 'settings' && isMudur) return saved;
+    if (['settings', 'finances', 'students'].includes(saved) && isMudur) return saved;
     if (isStudent || isParent) return ['attendance', 'studies'].includes(saved) ? saved : 'profile';
     return attendanceUser && ['studyAttendance', 'studies'].includes(saved) ? saved : 'dashboard';
   });
@@ -263,8 +262,6 @@ function Panel({ me, changeAccount }) {
             status: s.is_active !== false ? 'Aktif' : 'Pasif',
             targetUniversity: s.target_university || 'Belirtilmemiş',
             targetDepartment: s.target_department || 'Belirtilmemiş',
-            totalDebt: s.total_debt || 40000,
-            paidAmount: s.paid_amount || 0,
             exams: `Hedef: ${s.target_university || 'Seçilmedi'} / ${s.target_department || 'Seçilmedi'}`,
           }));
           setStudents(formatted);
@@ -427,8 +424,6 @@ function Panel({ me, changeAccount }) {
             status: added.is_active === false ? 'Pasif' : 'Aktif',
             targetUniversity: 'Belirtilmemiş',
             targetDepartment: 'Belirtilmemiş',
-            totalDebt: 40000,
-            paidAmount: 0,
             createdByName: createdByLabel,
             institutionName: institutionLabel,
           },
@@ -494,22 +489,14 @@ function Panel({ me, changeAccount }) {
     alert('Ödev başarıyla atandı!');
   };
 
-  const handleDeleteStudent = async (id) => {
-    if (!isMudur) return alert('Sadece Müdür silebilir!');
+  const deactivateStudent = async (student) => {
+    if (!isMudur || !window.confirm(student.name + ' pasifleştirilsin mi? Giriş erişimi kapanır, geçmiş kayıtlar korunur.')) return;
     try {
-      const response = await authFetch(`${API_BASE}/users/${id}`, { method: 'DELETE' });
-      if (!response.ok) throw new Error();
+      await api.delete('/users/' + student.id);
+      setStudents(prev => prev.map(s => s.id === student.id ? { ...s, status: 'Pasif' } : s));
     } catch {
-      alert('Öğrenci silinemedi. Liste değiştirilmedi.');
-      return;
+      alert('Öğrenci pasifleştirilemedi. Listeyi yenileyip tekrar deneyin.');
     }
-    setStudents((prev) => prev.filter((s) => s.id !== id));
-  };
-
-  const handlePayInstallment = (studentId) => {
-    setStudents((prev) =>
-      prev.map((s) => (s.id === studentId ? { ...s, paidAmount: s.totalDebt } : s))
-    );
   };
 
   const handleToggleRole = async (staffId, roleName) => {
@@ -519,7 +506,6 @@ function Panel({ me, changeAccount }) {
     const uiToBackendRole = {
       müdür: 'MUDUR',
       öğretmen: 'OGRETMEN',
-      finans: 'FINANS',
       rehberlik: 'REHBERLIKCI',
       öğrenci: 'OGRENCI',
       veli: 'VELI',
@@ -529,7 +515,6 @@ function Panel({ me, changeAccount }) {
     const backendToUiRole = {
       MUDUR: 'müdür',
       OGRETMEN: 'öğretmen',
-      FINANS: 'finans',
       REHBERLIKCI: 'rehberlik',
       OGRENCI: 'öğrenci',
       VELI: 'veli',
@@ -582,7 +567,6 @@ function Panel({ me, changeAccount }) {
     const roleMap = {
       OGRETMEN: 'öğretmen',
       MUDUR: 'müdür',
-      FINANS: 'finans',
       VELI: 'veli',
       REHBERLIKCI: 'rehberlik',
       OGRENCI_KOCU: 'öğrenci koçu',
@@ -968,7 +952,7 @@ function Panel({ me, changeAccount }) {
                 <UserCheck className="w-4 h-4" /> Etüt Yoklama
               </button>
             )}
-            {(hasRole('finans') || isMudur) && (
+            {isMudur && (
               <button
                 onClick={() => setActiveTab('finances')}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'finances' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
@@ -1011,7 +995,7 @@ function Panel({ me, changeAccount }) {
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
             <h1 className="text-3xl font-bold">Genel Bakış</h1>
-            <div className="grid grid-cols-4 gap-6">
+            <div className="grid grid-cols-3 gap-6">
               <div className={`p-6 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <p className="text-xs text-slate-400 uppercase font-semibold">Toplam Öğrenci</p>
                 <h3 className="text-3xl font-bold mt-2">{students.length}</h3>
@@ -1023,12 +1007,6 @@ function Panel({ me, changeAccount }) {
               <div className={`p-6 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <p className="text-xs text-slate-400 uppercase font-semibold">Planlı Etüt</p>
                 <h3 className="text-3xl font-bold mt-2 text-amber-400">{studySessions.length}</h3>
-              </div>
-              <div className={`p-6 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                <p className="text-xs text-slate-400 uppercase font-semibold">Toplam Tahsilat</p>
-                <h3 className="text-3xl font-bold mt-2 text-emerald-500">
-                  {students.reduce((a, c) => a + c.paidAmount, 0).toLocaleString()} TL
-                </h3>
               </div>
             </div>
           </div>
@@ -1158,7 +1136,7 @@ function Panel({ me, changeAccount }) {
                         <td className="p-4">{student.grade}</td>
                         <td className="p-4 text-indigo-400">{student.targetUniversity}</td>
                         <td className="p-4">
-                          <span className="bg-emerald-500/10 text-emerald-500 px-3 py-1 rounded-full text-xs font-semibold">
+                          <span className={`px-3 py-1 rounded-full text-xs font-semibold ${student.status === 'Aktif' ? 'bg-emerald-500/10 text-emerald-500' : 'bg-slate-500/10 text-slate-400'}`}>
                             {student.status}
                           </span>
                         </td>
@@ -1169,12 +1147,12 @@ function Panel({ me, changeAccount }) {
                           >
                             <Eye className="w-4 h-4" />
                           </button>
-                          {isMudur && (
+                          {isMudur && student.status === 'Aktif' && (
                             <button
-                              onClick={() => handleDeleteStudent(student.id)}
+                              onClick={() => deactivateStudent(student)}
                               className="p-2 text-rose-500 hover:bg-rose-500/10 rounded-lg"
                             >
-                              <Trash2 className="w-4 h-4" />
+                              Pasifleştir
                             </button>
                           )}
                         </td>
@@ -1274,7 +1252,7 @@ function Panel({ me, changeAccount }) {
                     {studentSearchQuery && !hwTargetValue && (
                       <div className={`absolute left-0 right-0 mt-1 border rounded-xl shadow-2xl z-20 max-h-40 overflow-y-auto ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                         {students
-                          .filter((s) => s.name.toLowerCase().includes(studentSearchQuery.toLowerCase()))
+                          .filter((s) => s.status === 'Aktif' && s.name.toLowerCase().includes(studentSearchQuery.toLowerCase()))
                           .map((s) => (
                             <div
                               key={s.id}
@@ -1317,46 +1295,7 @@ function Panel({ me, changeAccount }) {
           </>
         )}
 
-        {activeTab === 'finances' && (hasRole('finans') || isMudur) && (
-          <div className="space-y-6">
-            <h1 className="text-3xl font-bold">Finans & Taksit Yönetimi</h1>
-            <div className={`border rounded-3xl overflow-hidden shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className={`border-b text-xs uppercase ${darkMode ? 'border-slate-800 text-slate-400 bg-slate-950' : 'border-slate-200 text-slate-500 bg-slate-50'}`}>
-                    <th className="p-4">Öğrenci</th>
-                    <th className="p-4">Sınıf / Şube</th>
-                    <th className="p-4">Borç</th>
-                    <th className="p-4">Ödenen</th>
-                    <th className="p-4 text-right">İşlem</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/30">
-                  {students.map((s) => (
-                    <tr key={s.id}>
-                      <td className="p-4 font-bold">{s.name}</td>
-                      <td className="p-4">{s.grade}</td>
-                      <td className="p-4">{s.totalDebt?.toLocaleString()} TL</td>
-                      <td className="p-4 text-emerald-500 font-semibold">{s.paidAmount?.toLocaleString()} TL</td>
-                      <td className="p-4 text-right">
-                        {s.paidAmount < s.totalDebt ? (
-                          <button
-                            onClick={() => handlePayInstallment(s.id)}
-                            className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-xl text-xs font-medium ml-auto flex items-center gap-1"
-                          >
-                            <DollarSign className="w-3.5 h-3.5" /> Ödeme Al
-                          </button>
-                        ) : (
-                          <span className="text-xs text-slate-500 font-semibold">Kapandı</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+        {activeTab === 'finances' && isMudur && <Finance students={students} />}
 
         {activeTab === 'staff' && isMudur && (
           <div className="space-y-6">
@@ -1408,7 +1347,6 @@ function Panel({ me, changeAccount }) {
                 >
                   <option value="OGRETMEN">Öğretmen</option>
                   <option value="MUDUR">Müdür</option>
-                  <option value="FINANS">Finans</option>
                   <option value="VELI">Veli</option>
                   <option value="REHBERLIKCI">Rehberlik</option>
                   <option value="OGRENCI_KOCU">Öğrenci Koçu</option>
@@ -1533,7 +1471,7 @@ function Panel({ me, changeAccount }) {
                 </button>
                 <h2 className="text-xl font-bold mb-4">{activeStaff.name} - Rolleri Düzenle</h2>
                 <div className="space-y-2">
-                  {['müdür', 'öğretmen', 'finans', 'rehberlik', 'öğrenci', 'veli'].map((role) => (
+                  {['müdür', 'öğretmen', 'rehberlik', 'öğrenci', 'veli'].map((role) => (
                     <label
                       key={role}
                       className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer ${activeStaff.roles.includes(role) ? 'border-indigo-600 bg-indigo-600/10 text-indigo-400' : 'border-slate-800 bg-slate-950 text-slate-400'}`}

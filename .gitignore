@@ -16,6 +16,8 @@ node_modules/
 frontend/dist/
 .vite/
 frontend/.env*
+!frontend/.env.example
+private_uploads/
 
 # OS / IDE
 .DS_Store
@@ -46,4 +48,3 @@ secrets.*
 credentials.json
 *.credentials.json
 *.log-*
-private_uploads/
