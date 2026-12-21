@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, String, Text, ForeignKey, Float, Boolean, Enum as SQLEnum
+from sqlalchemy import Uuid, ForeignKeyConstraint, Column, String, Text, ForeignKey, Float, Boolean, Enum as SQLEnum
 from sqlalchemy.orm import relationship
 import enum
 
@@ -15,8 +15,11 @@ class RiskLevel(str, enum.Enum):
 class StudentRiskLog(Base, TenantIsolatedMixin, TimestampMixin):
     __tablename__ = "student_risk_logs"
 
-    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    student_id = Column(String(36), ForeignKey("users.id"), nullable=False)
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "student_id"], ["users.tenant_id", "users.id"]),
+    )
+    id = Column(Uuid, primary_key=True, default=uuid.uuid4)
+    student_id = Column(Uuid, nullable=False)
     risk_level = Column(SQLEnum(RiskLevel), default=RiskLevel.LOW, nullable=False)
     reason = Column(Text, nullable=False) # Örn: "Son 3 sınavda %18 başarı düşüşü tespit edildi."
     is_resolved = Column(Boolean, default=False, nullable=False)

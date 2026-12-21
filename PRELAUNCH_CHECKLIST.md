@@ -5,8 +5,18 @@
 - [x] Uygulama `DATABASE_URL` ile `dershane_app` rolünde çalışıyor. Yönetici hesabı değişmedi. Rol tablo sahibi değil. Superuser, BYPASSRLS, şema oluşturma, rol ve veritabanı yönetimi yetkileri kapalı.
 - [x] `d621c30f842a` ile `users`, `student_profiles`, `tenants` ve diğer kurum tablolarında RLS zorunlu. İki mevcut etüt politikası korundu. Yönetim tablosu `alembic_version` uygulamaya kapalı.
 - [x] Girişte iki dar kapsamlı fonksiyon yalnızca kurum kimliği döndürüyor. Sahipleri `dershane_lookup` oturum açamaz, parola sütununu okuyamaz. Kayıt ilk INSERT öncesi kurum kimliğini oluşturur. Yetkili isteklerde imzalı token, aktif kullanıcı ve kurum eşleşmesi doğrulanır.
-- [x] 17 tabloda iki kurum ve boş bağlamla ham SQL testleri geçti. Dört hesaplı API testi gerçek tablolarda, dış işlemi geri alarak çalışıyor. Tek havuz bağlantısında commit ve rollback sonrası bağlam sıfırlanıyor.
+- [x] 18 tabloda iki kurum ve boş bağlamla ham SQL testleri geçti. Dört hesaplı API testi gerçek tablolarda, dış işlemi geri alarak çalışıyor. Tek havuz bağlantısında commit ve rollback sonrası bağlam sıfırlanıyor.
 - [x] Yöneticiyle upgrade, downgrade ve tekrar upgrade doğrulandı. Downgrade eski RLS durumuna döner ve çalışma rolünden uygulama tablolarının izinlerini geri alır. Eski uygulama sürümüne dönüşte bağlantıyı ayrıca planla.
+
+## Canlı öncesi beş kontrol
+
+- [x] Sözleşme ve manuel tahsilat yalnız müdüre açık. Ayrı finans rolü yok. Rehberlik risklerini müdür, rehberlikçi ve öğrenci koçu okuyabilir. Eksik risk tablosu `db45ec01a78f` ile eklendi ve RLS zorunlu.
+- [x] Müdür ekranı taksitleri PostgreSQL’den okuyor. Manuel tahsilat sonrası yeniden sorguluyor. Aynı taksit için ikinci kayıt reddediliyor.
+- [x] Öğrenci pasifleştirme yalnız müdüre açık. Geçmiş kayıtlar korunuyor. Pasif öğrenci giriş yapamıyor ve mevcut oturumu reddediliyor.
+- [x] IP başına dakika sınırı girişte 10, kayıtta 5. Her iki uç aynı 429 yanıtını veriyor.
+- [x] İstemci API adresi `VITE_API_BASE_URL` üzerinden tek noktada belirleniyor. Üretimde boşsa aynı origin kullanılıyor.
+- [ ] Birden çok worker veya sunucu kullanmadan önce ortak limit deposu kur. Proxy başlıklarını yalnız tanımlı güvenilir proxy adreslerinden kabul et.
+- [ ] Çevrim içi ödeme ve webhook 503 döndürüyor. Sağlayıcı imzası, kurum eşlemesi ve tekrarlanan bildirimleri güvenli işleme doğrulanana kadar kapalı tut.
 
 ## Staging ve üretim
 
@@ -19,7 +29,7 @@
 
 ## Yerel şema ve takvim doğrulaması
 
-- [x] PostgreSQL ile Alembic sürümü `d621c30f842a` üzerinde eşleşti. Yoklama ve notlar birebir etütlerde `study_sessions`, gruplarda `study_session_students` üzerinden okunuyor. Devamsızlık özeti aynı kayıtları kullanıyor.
+- [x] PostgreSQL ile Alembic sürümü `db45ec01a78f` üzerinde eşleşti. Yoklama ve notlar birebir etütlerde `study_sessions`, gruplarda `study_session_students` üzerinden okunuyor. Devamsızlık özeti aynı kayıtları kullanıyor.
 - [x] `teacher_availabilities`, `teacher_leaves` ve `tenant_holidays` alanları mevcut. Yeni tablo veya migration gerekmedi.
 - [ ] Türkiye tatil takvimini her eğitim yılı başında resmî takvimle karşılaştır. Dini bayramlarda tahmini tarihler olabilir. Yarım gün kontrolü İstanbul saatiyle 13.00’te başlar.
 - [ ] Haftalık kaydı olmayan öğretmenin saat kısıtı yoktur. İlk kayıtla birlikte yalnız tanımlı aralıklar kullanılabilir. Program içe aktarma eski aralıkları arşivler. Güncel takvimle çakışan geçmiş yoklamalar okunabilir, değiştirilemez.

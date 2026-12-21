@@ -1,6 +1,5 @@
 from datetime import date, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
 from decimal import Decimal
 from uuid import UUID
 from backend.app.finance.models import Contract, Installment, InstallmentStatus, PaymentMethod
@@ -64,38 +63,10 @@ class FinanceService:
         return contract
 
     @staticmethod
-    async def initiate_payment(db: AsyncSession, installment_id: UUID) -> dict:
-        result = await db.execute(select(Installment).where(Installment.id == installment_id))
-        installment = result.scalars().first()
-        
-        if not installment:
-            raise ValueError("Taksit bulunamadı.")
-        if installment.status == InstallmentStatus.PAID:
-            raise ValueError("Bu taksit zaten ödenmiş.")
-
-        mock_token = f"paytr_token_rnd_{str(installment.id)[:8]}"
-        
-        return {
-            "installment_id": installment.id,
-            "amount": float(installment.amount),
-            "payment_token": mock_token,
-            "gateway_url": "https://www.paytr.com/odeme/guvenli/asdasd"
-        }
-
-    @staticmethod
     async def mark_installment_as_paid(
-        db: AsyncSession, 
-        installment_id: UUID, 
-        provider_ref: str | None = None,
-        payment_method: PaymentMethod = PaymentMethod.CREDIT_CARD,
-        approved_by_id: UUID | None = None
+        db: AsyncSession, installment: Installment, payment_method: PaymentMethod,
+        approved_by_id: UUID, provider_ref: str | None = None,
     ) -> Installment:
-        result = await db.execute(select(Installment).where(Installment.id == installment_id))
-        installment = result.scalars().first()
-        
-        if not installment:
-            raise ValueError("Taksit bulunamadı.")
-
         installment.status = InstallmentStatus.PAID
         installment.paid_at = date.today()
         installment.payment_method = payment_method

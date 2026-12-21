@@ -1,110 +1,90 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
-from sqlalchemy.orm import selectinload
 from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
 from backend.app.database import get_db_session
-from backend.app.finance.schemas import (
-    ContractCreate, 
-    ContractResponse, 
-    PaymentWebhookPayload, 
-    InstallmentResponse, 
-    ManualPaymentRequest
-)
-from backend.app.finance.services import FinanceService
-from backend.app.finance.models import Contract
-from backend.app.dependencies import get_current_user
+from backend.app.dependencies import require_roles
+from backend.app.models import User, UserRole
+from backend.app.routers.parent import require_child
+from .models import Contract, Installment, InstallmentStatus, PaymentMethod
+from .schemas import ContractCreate, ContractResponse, ManualPaymentRequest
+from .services import FinanceService
 
 router = APIRouter(prefix="/api/v1/finance", tags=["Finance & Payments"])
+manager = require_roles([UserRole.MUDUR])
 
-@router.post("/contracts", response_model=ContractResponse, status_code=status.HTTP_201_CREATED)
-async def create_contract(
-    payload: ContractCreate,
-    db: AsyncSession = Depends(get_db_session),
-    current_user = Depends(get_current_user)
-):
-    """Öğrenci için sözleşme oluşturur ve otomatik taksit planını türetir."""
-    try:
-        tenant_id = getattr(current_user, "tenant_id", "default_tenant")
-        
-        # 1. Sözleşme ve taksitleri servis üzerinden oluşturuyoruz
-        contract = await FinanceService.create_contract_with_installments(
-            db=db,
-            tenant_id=tenant_id,
-            student_id=payload.student_id,
-            total_amount=payload.total_amount,
-            installment_count=payload.installment_count,
-            first_due_date=payload.first_due_date
-        )
-        
-        # 2. Oluşan sözleşmeyi taksitleriyle birlikte async olarak tekrar sorgulayıp yüklüyoruz
-        result = await db.execute(
-            select(Contract)
-            .options(selectinload(Contract.installments))
-            .where(Contract.id == contract.id)
-        )
-        loaded_contract = result.scalars().first()
-        
-        return loaded_contract
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+
+def contracts_for(tenant_id):
+    return select(Contract).where(
+        Contract.tenant_id == tenant_id, Contract.is_deleted.is_(False),
+    ).options(selectinload(Contract.installments.and_(
+        Installment.tenant_id == tenant_id, Installment.is_deleted.is_(False),
+    )))
+
+
+@router.get("/contracts", response_model=list[ContractResponse])
+async def list_contracts(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+    return (await db.scalars(contracts_for(user.tenant_id).order_by(Contract.created_at.desc()))).all()
+
+
+@router.post("/contracts", response_model=ContractResponse, status_code=201)
+async def create_contract(payload: ContractCreate, user: User = Depends(manager),
+                          db: AsyncSession = Depends(get_db_session)):
+    student = await db.scalar(select(User.id).where(
+        User.tenant_id == user.tenant_id, User.id == payload.student_id,
+        User.role == UserRole.OGRENCI, User.is_active.is_(True), User.is_deleted.is_(False),
+    ))
+    if not student:
+        raise HTTPException(404, "Aktif öğrenci bulunamadı.")
+    contract = await FinanceService.create_contract_with_installments(
+        db=db, tenant_id=user.tenant_id, **payload.model_dump(),
+    )
+    return await db.scalar(contracts_for(user.tenant_id).where(Contract.id == contract.id))
+
+
+def installments_for(tenant_id, installment_id):
+    return select(Installment, Contract.student_id).join(Contract).where(
+        Installment.id == installment_id, Installment.tenant_id == tenant_id,
+        Contract.tenant_id == tenant_id, Contract.is_deleted.is_(False), Installment.is_deleted.is_(False),
+    )
+
 
 @router.post("/pay-installment/{installment_id}")
 async def pay_installment(
-    installment_id: UUID,
-    db: AsyncSession = Depends(get_db_session),
-    current_user = Depends(get_current_user)
+    installment_id: UUID, db: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRENCI, UserRole.VELI])),
 ):
-    """Seçilen taksit için Iyzico/PayTR ödeme token'ı ve Iframe URL'si üretir."""
-    try:
-        payment_data = await FinanceService.initiate_payment(db=db, installment_id=installment_id)
-        return {"status": "success", "data": payment_data}
-    except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    row = (await db.execute(installments_for(user.tenant_id, installment_id))).one_or_none()
+    if not row:
+        raise HTTPException(404, "Taksit bulunamadı.")
+    if user.role == UserRole.OGRENCI and user.id != row.student_id:
+        raise HTTPException(403, "Bu taksite erişemezsiniz.")
+    if user.role == UserRole.VELI:
+        await require_child(db, user, row.student_id)
+    raise HTTPException(503, "Çevrim içi ödeme devre dışı.")
+
 
 @router.post("/installments/{installment_id}/manual-pay")
 async def manual_pay_installment(
-    installment_id: UUID,
-    payload: ManualPaymentRequest,
-    db: AsyncSession = Depends(get_db_session),
-    current_user = Depends(get_current_user)
+    installment_id: UUID, payload: ManualPaymentRequest,
+    user: User = Depends(manager), db: AsyncSession = Depends(get_db_session),
 ):
-    """Muhasebe tarafından elden (nakit), havale/EFT veya senet ile yapılan ödemeyi sisteme işler."""
-    try:
-        updated_installment = await FinanceService.mark_installment_as_paid(
-            db=db,
-            installment_id=installment_id,
-            provider_ref=payload.provider_ref,
-            payment_method=payload.payment_method,
-            approved_by_id=current_user.id
-        )
-        return {
-            "status": "success", 
-            "message": f"Taksit #{updated_installment.installment_number} ({payload.payment_method.value}) olarak başarıyla tahsil edildi.",
-            "installment_id": updated_installment.id
-        }
-    except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    if payload.payment_method == PaymentMethod.CREDIT_CARD:
+        raise HTTPException(400, "Kart ödemesi elle kaydedilemez.")
+    installment = await db.scalar(installments_for(user.tenant_id, installment_id).with_for_update(of=Installment))
+    if not installment:
+        raise HTTPException(404, "Taksit bulunamadı.")
+    if installment.status == InstallmentStatus.PAID:
+        raise HTTPException(409, "Bu taksit zaten tahsil edilmiş.")
+    await FinanceService.mark_installment_as_paid(
+        db, installment, approved_by_id=user.id, **payload.model_dump(),
+    )
+    return {"status": "success", "message": "Tahsilat kaydedildi.", "installment_id": installment.id}
+
 
 @router.post("/webhook/payment-callback")
-async def payment_webhook(
-    payload: PaymentWebhookPayload,
-    db: AsyncSession = Depends(get_db_session)
-):
-    """Ödeme sağlayıcısından (Iyzico/PayTR) gelen callback sonucunu işler ve taksiti kapatır."""
-    if payload.status != "SUCCESS":
-        raise HTTPException(status_code=400, detail="Ödeme başarısız veya onaylanmadı.")
-    
-    try:
-        updated_installment = await FinanceService.mark_installment_as_paid(
-            db=db,
-            installment_id=payload.installment_id,
-            provider_ref=payload.provider_ref
-        )
-        return {"status": "success", "message": f"Taksit #{updated_installment.installment_number} ödendi olarak işaretlendi."}
-    except ValueError as ve:
-        raise HTTPException(status_code=404, detail=str(ve))
+async def payment_webhook():
+    raise HTTPException(503, "Ödeme sağlayıcısı bildirimleri devre dışı.")

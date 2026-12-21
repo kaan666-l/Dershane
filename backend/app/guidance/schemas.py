@@ -1,13 +1,12 @@
-from pydantic import BaseModel
-from typing import List, Optional
+from pydantic import BaseModel, ConfigDict
+from uuid import UUID
 from backend.app.guidance.models import RiskLevel
 
 class RiskLogResponse(BaseModel):
-    id: str
-    student_id: str
+    id: UUID
+    student_id: UUID
     risk_level: RiskLevel
     reason: str
     is_resolved: bool
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

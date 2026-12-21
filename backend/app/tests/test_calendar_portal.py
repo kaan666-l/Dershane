@@ -305,3 +305,68 @@ async def test_invalid_pdf_never_creates_homework(portal, pdf_store):
         assert response.status_code == code
     assert (await api.get("/homeworks/")).json() == []
     assert not list(pdf_store.iterdir())
+
+
+async def test_finance_roles_and_payment_persistence(portal):
+    api, login, ids, conn = portal
+    assert (await conn.execute(text(
+        "SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user"
+    ))).one() == ("dershane_app", False, False)
+    base = "/api/v1/finance"
+    contracts = base + "/contracts"
+    payload = dict(student_id=ids[2], total_amount="99.00", installment_count=2, first_due_date="2030-01-12")
+    assert (await api.post(contracts, json=dict(payload, student_id=ids[5]))).status_code == 404
+    created = await api.post(contracts, json=payload)
+    assert created.status_code == 201
+    item = created.json()["installments"][0]["id"]
+    manual = base + "/installments/" + item + "/manual-pay"
+    online = base + "/pay-installment/" + item
+    cash = {"payment_method": "CASH"}
+    for index in (0, 2, 3, 6):
+        await login(index)
+        assert (await api.post(contracts, json=payload)).status_code == 403
+        assert (await api.get(contracts)).status_code == 403
+        assert (await api.post(manual, json=cash)).status_code == 403
+        assert (await api.post(online)).status_code == (503 if index in (2, 3) else 403)
+    await login(5)
+    assert (await api.get(contracts)).json() == []
+    assert (await api.post(manual, json=cash)).status_code == 404
+    api.headers.clear()
+    callback = dict(installment_id=item, status="SUCCESS", provider_ref="test")
+    assert (await api.post(base + "/webhook/payment-callback", json=callback)).status_code == 503
+    await login(1)
+    assert all(i["status"] == "UNPAID" for i in (await api.get(contracts)).json()[0]["installments"])
+    assert (await api.post(manual, json=cash)).status_code == 200
+    assert (await api.post(manual, json=cash)).status_code == 409
+    await login(1)
+    saved = (await api.get(contracts)).json()[0]["installments"]
+    assert [i["id"] for i in saved if i["status"] == "PAID" and i["paid_at"]] == [item]
+    await scope(conn, (await api.get("/users/me")).json()["tenant_id"])
+    assert await conn.scalar(text("""
+        SELECT count(*) FROM installments WHERE id=:i AND approved_by_id=:u
+        AND payment_method='CASH' AND status='PAID'
+    """), {"i": item, "u": ids[1]}) == 1
+
+
+async def test_guidance_role_access(portal):
+    api, login, ids, conn = portal
+    path = "/api/v1/guidance/risks"
+    tenant = (await api.get("/users/me")).json()["tenant_id"]
+    await scope(conn, tenant)
+    risk = uuid4()
+    await conn.execute(text("""
+        INSERT INTO student_risk_logs (id, tenant_id, student_id, risk_level, reason)
+        VALUES (:id, :tenant, :student, 'HIGH', 'Test')
+    """), dict(id=risk, tenant=tenant, student=ids[2]))
+    expected = [dict(id=str(risk), student_id=ids[2], risk_level="HIGH", reason="Test", is_resolved=False)]
+    assert (await api.get(path)).json() == expected
+    for index in (2, 3, 0):
+        await login(index)
+        assert (await api.get(path)).status_code == 403
+    await login(5)
+    assert (await api.get(path)).json() == []
+    for role in ("REHBERLIKCI", "OGRENCI_KOCU"):
+        await login(1)
+        assert (await api.patch("/users/" + ids[4] + "/role", json={"role": role})).status_code == 200
+        await login(4)
+        assert (await api.get(path)).json() == expected

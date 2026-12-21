@@ -241,6 +241,25 @@ async def create_user(
     return enriched
 
 
+@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def deactivate_student(
+    user_id: uuid.UUID,
+    current_user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    if user_id == current_user.id:
+        raise HTTPException(409, "Kendi hesabınızı pasifleştiremezsiniz.")
+    student = await db.scalar(select(User).where(
+        User.id == user_id, User.tenant_id == current_user.tenant_id, User.is_deleted.is_(False),
+    ).with_for_update())
+    if student is None:
+        raise HTTPException(404, "Öğrenci bulunamadı.")
+    if student.role != UserRole.OGRENCI:
+        raise HTTPException(409, "Yalnızca öğrenci hesapları pasifleştirilebilir.")
+    student.is_active = False
+    await db.commit()
+
+
 @router.patch("/{user_id}/role", response_model=UserOut)
 async def update_user_role(
     user_id: uuid.UUID,
