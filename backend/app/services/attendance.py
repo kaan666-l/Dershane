@@ -1,6 +1,5 @@
 from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import and_, func, select
@@ -11,8 +10,8 @@ from ..models.classroom import Classroom
 from ..models.user import StudentProfile
 from ..models.etut import StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member
 from ..schemas.attendance import AttendanceItem, AttendanceRow
+from .study_calendar import ISTANBUL, conflicts, require_available, slot
 
-ISTANBUL = ZoneInfo("Europe/Istanbul")
 LEGACY = {State.COMPLETED: "present", State.ABSENT: "absent"}
 
 
@@ -50,14 +49,15 @@ def roster_query(actor: User):
     return query
 
 
-def serialize(row, now):
+def serialize(row, now, reason=None):
     session, member, first, last, room, branch = row
     record = member or session
     return AttendanceRow(
         session_id=session.id, student_id=record.student_id,
         student_name=f"{first} {last}".strip(), classroom=room, class_branch=branch,
         subject=session.subject, start_datetime=session.start_datetime,
-        end_datetime=session.end_datetime, editable=session.start_datetime <= now,
+        end_datetime=session.end_datetime, editable=session.start_datetime <= now and not reason,
+        blocked_reason=reason,
         status=member.attendance_status if member else session.attendance_status or LEGACY.get(session.status),
         note=record.attendance_note,
     )
@@ -75,7 +75,8 @@ async def load(db: AsyncSession, actor: User, selection: date | UUID):
     if not rows and isinstance(selection, UUID):
         raise HTTPException(404, "Etüt bulunamadı.")
     now = datetime.now(timezone.utc)
-    return [serialize(row, now) for row in rows]
+    blocked = await conflicts(db, actor.tenant_id, {slot(row[0]) for row in rows})
+    return [serialize(row, now, blocked.get(slot(row[0]))) for row in rows]
 
 
 async def save(db: AsyncSession, actor: User, items: list[AttendanceItem]):
@@ -99,6 +100,7 @@ async def save(db: AsyncSession, actor: User, items: list[AttendanceItem]):
     if any(s.start_datetime > now for s, *_ in rows):
         raise HTTPException(400, "Başlamamış etüt için yoklama alınamaz.")
 
+    await require_available(db, actor.tenant_id, (row[0] for row in rows))
     for key, item in marks.items():
         session, member = lookup[key][:2]
         record = member or session

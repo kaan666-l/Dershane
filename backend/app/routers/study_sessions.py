@@ -29,6 +29,7 @@ from ..schemas.study import (
 )
 
 from ..services import attendance, study_assignment
+from ..services.study_calendar import require_available
 from ..schemas.attendance import AttendanceInput, AttendanceItem, AttendanceRow
 from ..services.notification_service import create_notification
 from ..models.notification import NotificationType
@@ -129,6 +130,7 @@ async def approve_study_session(
     if study_session.status != StudySessionStatus.PENDING:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Bu etüt şu an onaylanamaz. Mevcut durum: {study_session.status}")
 
+    await require_available(db, current_user.tenant_id, [study_session])
     study_session.status = StudySessionStatus.CONFIRMED
     
     # Tarih ve saat formatlama (Türkiye Saat Dilimi baz alınarak)
@@ -251,6 +253,7 @@ async def take_attendance(
     if study_session.start_datetime > datetime.now(timezone.utc):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Henüz saati gelmemiş bir etüdün yoklaması alınamaz.")
 
+    await require_available(db, current_user.tenant_id, [study_session])
     study_session.status = payload.status
     study_session.attendance_status = attendance.LEGACY[payload.status]
     return await commit_session(db, study_session, current_user.tenant_id)

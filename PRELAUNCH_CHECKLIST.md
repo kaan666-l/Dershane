@@ -9,6 +9,14 @@
 - [ ] İki kurumla giriş, kayıt, rol değişimi, veli bağı, birebir ve grup yoklaması, öğretmen yetkisi ve ardışık işlemlerde bağlantı havuzu izolasyonunu test et. Test tabloları canlı RLS doğrulamasının yerini tutmaz.
 - [ ] Yedekten geri yüklemeyi dene. Alembic current ile heads aynı sürümü göstermeli. Grup kayıtları varken eski birebir şemaya veri kayıpsız dönüş planını ayrıca doğrula.
 
+## Yerel şema ve takvim doğrulaması
+
+- [x] PostgreSQL ile Alembic sürümü `fb98e4a2173c` üzerinde eşleşti. Yoklama ve notlar birebir etütlerde `study_sessions`, gruplarda `study_session_students` üzerinden okunuyor. Devamsızlık özeti aynı kayıtları kullanıyor.
+- [x] `teacher_availabilities`, `teacher_leaves` ve `tenant_holidays` alanları mevcut. Yeni tablo veya migration gerekmedi.
+- [ ] Yerel bağlantıda `rolsuper` ve `rolbypassrls` açık. `users`, `student_profiles`, takvim ve bildirim tablolarında RLS kapalı. Canlıya çıkmadan önce ayrıcalıksız kullanıcı ile her kurum için hem izin verilen hem reddedilen istekleri doğrula. Geçici test tabloları RLS politikalarını kopyalamaz.
+- [ ] Türkiye tatil takvimini her eğitim yılı başında resmî takvimle karşılaştır. Dini bayramlarda tahmini tarihler olabilir. Yarım gün kontrolü İstanbul saatiyle 13.00’te başlar.
+- [ ] Haftalık kaydı olmayan öğretmenin saat kısıtı yoktur. İlk kayıtla birlikte yalnız tanımlı aralıklar kullanılabilir. Program içe aktarma eski aralıkları arşivler. Güncel takvimle çakışan geçmiş yoklamalar okunabilir, değiştirilemez.
+
 ## Kimlik bilgileri ve bildirimler
 
 - [ ] Önceki hata çıktısında görünen SMTP parolasını sağlayıcıda iptal et ve yenile. Eski ortak varsayılanlarla açılan hesapları parola sıfırlamaya yönlendir. Hassas değerleri yalnızca gizli yapılandırma üzerinden sağla.

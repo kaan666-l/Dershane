@@ -45,32 +45,34 @@ class SmtpConfig:
 # --- 2. YARDIMCI (PRIVATE) FONKSİYONLAR ---
 
 async def _resolve_smtp_config(db: AsyncSession, tenant_id: uuid.UUID) -> Optional[SmtpConfig]:
-    """
-    Önce kurumun (Tenant) özel SMTP ayarlarını kontrol eder. 
-    Eksiklik varsa sistem varsayılanlarına (.env) döner (Fallback).
-    Eğer geçerli bir şifre/kullanıcı adı bulunamazsa None döner.
-    """
+    """Only use the system credentials with the system SMTP host."""
     result = await db.execute(select(Tenant).where(Tenant.id == tenant_id))
     tenant = result.scalar_one_or_none()
+    custom = tenant and any((tenant.smtp_server, tenant.smtp_port, tenant.smtp_username,
+                             tenant.smtp_password, tenant.smtp_from_email))
+    if custom:
+        if not (tenant.smtp_server and tenant.smtp_username and tenant.smtp_password):
+            return None
+        return SmtpConfig(tenant.smtp_server, tenant.smtp_port or 587, tenant.smtp_username,
+                          tenant.smtp_password, tenant.smtp_from_email or tenant.smtp_username)
 
-    username = (tenant.smtp_username if tenant and tenant.smtp_username else None) or os.getenv("MAIL_USERNAME")
-    password = (tenant.smtp_password if tenant and tenant.smtp_password else None) or os.getenv("MAIL_PASSWORD")
-
+    username = os.getenv("MAIL_USERNAME")
+    password = os.getenv("MAIL_PASSWORD")
     if not username or not password:
         return None  # E-posta göndermek için yeterli yetki yok
 
     try:
-        port = (tenant.smtp_port if tenant else None) or int(os.getenv("MAIL_PORT", "587"))
+        port = int(os.getenv("MAIL_PORT", "587"))
     except ValueError:
         return None
     if not 1 <= port <= 65535:
         return None
     return SmtpConfig(
-        host=(tenant.smtp_server if tenant and tenant.smtp_server else None) or os.getenv("MAIL_SERVER", "smtp.gmail.com"),
+        host=os.getenv("MAIL_SERVER", "smtp.gmail.com"),
         port=port,
         username=username,
         password=password,
-        from_email=(tenant.smtp_from_email if tenant and tenant.smtp_from_email else None) or os.getenv("MAIL_FROM", username)
+        from_email=os.getenv("MAIL_FROM", username)
     )
 
 
@@ -92,7 +94,8 @@ async def _send_real_email(email: str, subject: str, message: str, config: SmtpC
             port=config.port,
             username=config.username,
             password=config.password,
-            start_tls=True,
+            use_tls=config.port == 465,
+            start_tls=config.port != 465,
         )
         logger.info("SMTP gönderimi tamamlandı.")
     except Exception:
@@ -193,6 +196,7 @@ async def mark_all_as_read(db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid
         .where(
             Notification.tenant_id == tenant_id,
             Notification.user_id == user_id,
+            Notification.is_deleted.is_(False),
             Notification.is_read.is_(False)
         )
         .values(is_read=True)

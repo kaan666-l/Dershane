@@ -17,7 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..database import get_db_session
 from ..dependencies import require_roles
 from ..models import User, UserRole
-from ..models.user import StudentParent
+from ..models.user import StudentParent, StudentProfile
+from .parent import require_child
 from ..models.homework import Homework, HomeworkSubmission, HomeworkStatus
 from ..services.notification_service import dispatch_notification
 from ..models.notification import NotificationType
@@ -72,23 +73,21 @@ async def create_homework(
     Öğretmen veya Müdür tarafından yeni bir ödev oluşturur. 
     İster `student_ids` ile bireysel, ister `classroom_id` ile tüm sınıfa atanabilir.
     """
-    target_student_ids = set()
-
-    # 1. Eğer sınıf ID'si verildiyse, o sınıftaki tüm öğrencileri bul
+    students = select(User.id).where(
+        User.tenant_id == current_user.tenant_id, User.role == UserRole.OGRENCI,
+        User.is_deleted.is_(False), User.is_active.is_(True),
+    )
+    target_student_ids = set(payload.student_ids or [])
+    if target_student_ids:
+        valid = await db.scalars(students.where(User.id.in_(target_student_ids)))
+        if set(valid) != target_student_ids:
+            raise HTTPException(404, "Aktif öğrenci bulunamadı.")
     if payload.classroom_id:
-        students_query = await db.execute(
-            select(User.id).where(
-                User.classroom_id == payload.classroom_id,
-                User.role == UserRole.OGRENCI,
-                User.is_active.is_(True)
-            )
+        members = students.join(StudentProfile, StudentProfile.user_id == User.id).where(
+            StudentProfile.tenant_id == current_user.tenant_id,
+            StudentProfile.is_deleted.is_(False), StudentProfile.classroom_id == payload.classroom_id,
         )
-        class_students = students_query.scalars().all()
-        target_student_ids.update(class_students)
-
-    # 2. Eğer doğrudan öğrenci ID'leri de verildiyse onları da ekle
-    if payload.student_ids:
-        target_student_ids.update(payload.student_ids)
+        target_student_ids.update(await db.scalars(members))
 
     if not target_student_ids:
         raise HTTPException(
@@ -135,7 +134,9 @@ async def update_homework_submission_status(
     Öğrenciye ve bağlı velilerine eş zamanlı bildirim / e-posta fırlatır.
     """
     result = await db.execute(
-        select(HomeworkSubmission).where(HomeworkSubmission.id == submission_id)
+        select(HomeworkSubmission).where(HomeworkSubmission.id == submission_id,
+                                         HomeworkSubmission.tenant_id == current_user.tenant_id,
+                                         HomeworkSubmission.is_deleted.is_(False))
     )
     submission = result.scalar_one_or_none()
 
@@ -149,12 +150,16 @@ async def update_homework_submission_status(
 
     # BİLDİRİM TETİKLEME: Eğer durum MISSING (Eksik/Yapılmadı) olarak işaretlendiyse
     if payload.status == HomeworkStatus.MISSING:
-        hw_query = await db.execute(select(Homework).where(Homework.id == submission.homework_id))
+        hw_query = await db.execute(select(Homework).where(
+            Homework.id == submission.homework_id, Homework.tenant_id == current_user.tenant_id,
+            Homework.is_deleted.is_(False)))
         homework = hw_query.scalar_one_or_none()
         homework_title = homework.title if homework else "Ödev"
 
         # 1. ÖĞRENCİNİN KENDİ BİLGİLERİNİ ÇEK
-        student_query = await db.execute(select(User).where(User.id == submission.student_id))
+        student_query = await db.execute(select(User).where(
+            User.id == submission.student_id, User.tenant_id == current_user.tenant_id,
+            User.role == UserRole.OGRENCI, User.is_active.is_(True), User.is_deleted.is_(False)))
         student = student_query.scalar_one_or_none()
 
         # 2. ÖĞRENCİYE BİLDİRİM & MAİL GÖNDER
@@ -177,7 +182,10 @@ async def update_homework_submission_status(
         parents_query = await db.execute(
             select(User)
             .join(StudentParent, StudentParent.parent_id == User.id)
-            .where(StudentParent.student_id == submission.student_id)
+            .where(StudentParent.student_id == submission.student_id,
+                   StudentParent.tenant_id == current_user.tenant_id, StudentParent.is_deleted.is_(False),
+                   User.tenant_id == current_user.tenant_id, User.role == UserRole.VELI,
+                   User.is_active.is_(True), User.is_deleted.is_(False))
         )
         parents = parents_query.scalars().all()
 
@@ -205,29 +213,23 @@ async def update_homework_submission_status(
 @router.get("/student/{student_id}", response_model=List[StudentHomeworkStatusOut])
 async def get_student_homeworks(
     student_id: uuid.UUID,
-    current_user: User = Depends(require_roles([UserRole.VELI, UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU])),
+    current_user: User = Depends(require_roles([UserRole.VELI, UserRole.MUDUR, UserRole.OGRETMEN,
+                                                UserRole.OGRENCI_KOCU, UserRole.OGRENCI])),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """
-    Velinin veya yetkilinin öğrencinin ödev durumlarını listeleyeceği uç nokta.
-    """
     if current_user.role == UserRole.VELI:
-        link_check = await db.execute(
-            select(StudentParent).where(
-                StudentParent.parent_id == current_user.id,
-                StudentParent.student_id == student_id,
-            )
-        )
-        if not link_check.scalar_one_or_none():
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Bu öğrencinin ödevlerini görüntüleme yetkiniz yok.",
-            )
+        await require_child(db, current_user, student_id)
+    if current_user.role == UserRole.OGRENCI and student_id != current_user.id:
+        raise HTTPException(403, "Yalnızca kendi ödevlerinizi görebilirsiniz.")
 
     stmt = (
         select(HomeworkSubmission, Homework)
         .join(Homework, HomeworkSubmission.homework_id == Homework.id)
-        .where(HomeworkSubmission.student_id == student_id)
+        .where(HomeworkSubmission.student_id == student_id,
+               HomeworkSubmission.tenant_id == current_user.tenant_id,
+               Homework.tenant_id == current_user.tenant_id,
+               HomeworkSubmission.is_deleted.is_(False), Homework.is_deleted.is_(False))
+        .order_by(Homework.due_date.desc())
     )
     result = await db.execute(stmt)
     rows = result.all()
@@ -254,7 +256,7 @@ async def get_all_homeworks(
     """
     Sistemdeki tüm ödevlerin listelendiği genel uç nokta.
     """
-    stmt = select(Homework).where(Homework.is_deleted == False)
+    stmt = select(Homework).where(Homework.tenant_id == current_user.tenant_id, Homework.is_deleted.is_(False))
     result = await db.execute(stmt)
     homeworks = result.scalars().all()
     

@@ -25,7 +25,7 @@ async def exercise_attendance():
     test_engine = create_async_engine(engine.url, poolclass=NullPool)
     async with test_engine.connect() as conn:
         for table in ("users", "classrooms", "student_profiles", "study_sessions", "study_session_students",
-                      "teacher_leaves", "tenant_holidays"):
+                      "teacher_leaves", "tenant_holidays", "teacher_availabilities"):
             await conn.execute(text(
                 f"CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)"
             ))
