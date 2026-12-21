@@ -2,9 +2,7 @@ from backend.app.routers import auth, availability, classrooms, holidays, homewo
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-# 🚀 Madde 11: Rate Limiting (SlowAPI) Importları
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
+from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
 from backend.app.middleware import TenantResolutionMiddleware
@@ -12,8 +10,6 @@ from backend.app.routers import users
 from backend.app.finance.router import router as finance_router
 from backend.app.guidance.router import router as guidance_router
 from backend.app.portal.router import router as portal_router
-# İstemci IP adresine göre takip eden limiter oluşturuyoruz
-limiter = Limiter(key_func=get_remote_address)
 
 app = FastAPI(
     title="Dershane SaaS API",
@@ -21,9 +17,13 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# 🚀 Rate Limiter'ı FastAPI'ye tanıtıyoruz
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.state.limiter = auth.limiter
+
+
+@app.exception_handler(RateLimitExceeded)
+async def rate_limited(request: Request, exc: RateLimitExceeded):
+    return JSONResponse(status_code=429, content={"detail": "Çok fazla istek. Lütfen daha sonra tekrar deneyin."})
+
 
 # 🛡️ Madde 18: GÜVENLİK HEADERS MIDDLEWARE
 # Gelen her isteğin yanıtına güvenlik başlıkları ekler (Clickjacking, XSS vb. koruması)
@@ -65,6 +65,6 @@ app.include_router(portal_router)
 
 # 🧱 Root endpoint'ine test amaçlı kota koyduk (Dakikada en fazla 10 istek)
 @app.get("/")
-@limiter.limit("10/minute")
+@auth.limiter.limit("10/minute")
 async def root(request: Request): # NOT: slowapi'nin çalışması için 'request: Request' parametresi zorunludur!
     return {"status": "ok", "message": "Dershane SaaS API zırhlı bir şekilde çalışıyor."}

@@ -1,6 +1,8 @@
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,12 +13,14 @@ from backend.app.models import Tenant, User, UserRole
 from backend.app.schemas import Token, UserLogin, UserRegister
 from backend.app.security import hash_password, verify_password
 
+limiter = Limiter(key_func=get_remote_address)
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
+@limiter.limit("5/minute")
 async def register_tenant(
-    data: UserRegister, db: AsyncSession = Depends(get_db_session)
+    request: Request, data: UserRegister, db: AsyncSession = Depends(get_db_session)
 ):
     # Allocate the tenant before the first INSERT. The unique index also handles concurrent signups.
     tenant_id = uuid4()
@@ -53,7 +57,8 @@ async def register_tenant(
 
 
 @router.post("/login", response_model=Token)
-async def login(data: UserLogin, db: AsyncSession = Depends(get_db_session)):
+@limiter.limit("10/minute")
+async def login(request: Request, data: UserLogin, db: AsyncSession = Depends(get_db_session)):
     email = data.email.strip().lower()
     code = (data.subdomain or "").strip().lower() or None
     candidates = (await db.scalars(

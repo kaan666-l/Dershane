@@ -4,16 +4,12 @@ from contextlib import asynccontextmanager
 from uuid import uuid4
 
 import httpx
-from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from backend.app import database, middleware
-from backend.app.portal import router as portal
-from backend.app.routers import (
-    auth, availability, classrooms, holidays, homework, notifications, parent, study_sessions, tenant as settings, users,
-)
+from backend.app.main import app
 from backend.app.security import hash_password
 
 
@@ -60,11 +56,11 @@ async def account_fixture(monkeypatch):
             VALUES (:id, :tenant, :student, :parent)
         """), dict(id=uuid4(), tenant=home, student=ids[2], parent=ids[3]))
         await scope(conn, None)
-        app = FastAPI()
-        app.add_middleware(middleware.TenantResolutionMiddleware)
-        for module in (auth, users, parent, study_sessions, availability, holidays, classrooms, notifications, settings, homework, portal):
-            app.include_router(module.router)
-        yield app, conn, [str(i) for i in ids], password, str(away), home
+        app.state.limiter.reset()
+        try:
+            yield app, conn, [str(i) for i in ids], password, str(away), home
+        finally:
+            app.state.limiter.reset()
 
 
 def test_attendance_across_accounts(monkeypatch):

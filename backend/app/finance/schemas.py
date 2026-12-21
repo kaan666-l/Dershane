@@ -30,11 +30,6 @@ class ContractResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-class PaymentWebhookPayload(BaseModel):
-    installment_id: UUID
-    provider_ref: str
-    status: str # "SUCCESS" veya "FAILED"
-
 class ManualPaymentRequest(BaseModel):
     payment_method: PaymentMethod  # CASH, BANK_TRANSFER, PROMISSORY_NOTE vb.
-    provider_ref: Optional[str] = None  # Dekont no veya makbuz no (opsiyonel)
+    provider_ref: Optional[str] = Field(None, max_length=255)  # Dekont no veya makbuz no (opsiyonel)

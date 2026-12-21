@@ -90,3 +90,60 @@ async def test_registration_and_scoped_lookup(monkeypatch):
             await conn.execute(text("UPDATE public.tenants SET is_active=false WHERE id=:id"), {"id": tenant})
             assert (await api.get("/users/me")).status_code == 401
             assert (await api.post("/auth/login", json=form)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_deactivate_student_preserves_history(monkeypatch):
+    async with account_fixture(monkeypatch) as (app, conn, ids, password, _, tenant):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as api:
+            async def sign_in(index):
+                return await api.post("/auth/login", json={"email": email_for(ids[index]), "password": password})
+
+            async def headers(index):
+                result = await sign_in(index)
+                assert result.status_code == 200
+                return {"Authorization": "Bearer " + result.json()["access_token"]}
+
+            manager, student = await headers(1), await headers(2)
+            path = "/users/" + ids[2]
+            for actor in (student, await headers(0), await headers(3)):
+                assert (await api.delete(path, headers=actor)).status_code == 403
+            assert (await api.delete(path, headers=await headers(5))).status_code == 404
+            assert (await api.delete("/users/" + ids[1], headers=manager)).status_code == 409
+            assert (await api.delete("/users/" + ids[0], headers=manager)).status_code == 409
+            assert (await api.get("/users/me", headers=student)).status_code == 200
+            assert (await api.delete(path, headers=manager)).status_code == 204
+            assert (await api.get("/users/me", headers=student)).status_code in (401, 403)
+            assert (await sign_in(2)).status_code in (401, 403)
+            users = (await api.get("/users/", headers=manager)).json()
+            assert not next(u for u in users if u["id"] == ids[2])["is_active"]
+            await scope(conn, tenant)
+            assert await conn.scalar(text("""
+                SELECT count(*) FROM student_parents WHERE student_id=:id AND tenant_id=:tenant
+            """), {"id": ids[2], "tenant": tenant}) == 1
+            assert await conn.scalar(text("""
+                SELECT count(*) FROM users WHERE tenant_id=:tenant AND role='MUDUR' AND is_active
+            """), {"tenant": tenant}) == 1
+
+
+@pytest.mark.asyncio
+async def test_auth_rate_limits(monkeypatch):
+    async with account_fixture(monkeypatch) as (app, _, ids, password, _, _):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as api:
+            login = {"email": email_for(ids[1]), "password": password}
+            for _ in range(10):
+                assert (await api.post("/auth/login", json=login)).status_code == 200
+            limited = await api.post("/auth/login", json=dict(login, email=email_for(uuid4())),
+                                     headers={"X-Forwarded-For": "192.0.2.10"})
+            assert limited.status_code == 429
+            assert limited.json() == {"detail": "Çok fazla istek. Lütfen daha sonra tekrar deneyin."}
+            assert (await api.post("/auth/login", json=login)).status_code == 429
+            for _ in range(5):
+                signup = dict(login, email=email_for(uuid4()), tenant_name="Test", first_name="New", last_name="Account",
+                              subdomain=uuid4().hex)
+                assert (await api.post("/auth/register", json=signup)).status_code == 201
+            result = await api.post("/auth/register", json=signup)
+            assert result.status_code == 429 and result.json() == limited.json()
+        transport = httpx.ASGITransport(app=app, client=("192.0.2.20", 443))
+        async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as other:
+            assert (await other.post("/auth/login", json=login)).status_code == 200
