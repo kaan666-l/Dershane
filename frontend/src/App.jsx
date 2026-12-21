@@ -1,3 +1,6 @@
+import api from './services/api';
+import Notifications from './pages/Notifications';
+import InstitutionSettings from './pages/InstitutionSettings';
 import StudyAssignment from './pages/StudyAssignment';
 import AttendanceHistory from './pages/AttendanceHistory';
 import { getChildren, getSchedule } from './services/studySessionService';
@@ -6,7 +9,7 @@ import { useState, useEffect } from 'react';
 import {
   Sun, Moon, LogIn, Users, CreditCard, LayoutDashboard, Plus, Trash2,
   Search, LogOut, Eye, X, BookOpen, UserCheck, UserCog, DollarSign,
-  FileText, User, Clock, Calendar
+  FileText, User, Clock, Calendar, Bell, Settings
 } from 'lucide-react';
 
 const API_BASE = 'http://localhost:8000';
@@ -113,10 +116,13 @@ function Panel({ me, changeAccount }) {
   const isTeacher = hasRole('öğretmen');
   const isStudent = hasRole('öğrenci');
   const isParent = hasRole('veli');
+  const canReadNotifications = isParent || isStudent || isMudur || isTeacher || me?.role === 'OGRENCI_KOCU';
   const attendanceUser = isMudur || isTeacher ? `${me.tenant_id}:${me.id}` : null;
   const scope = me ? `${me.tenant_id}:${me.id}` : '';
   const [activeTab, setActiveTab] = useState(() => {
     const saved = sessionStorage.getItem(`studyTab:${scope}`);
+    if (saved === 'notifications' && canReadNotifications) return saved;
+    if (saved === 'settings' && isMudur) return saved;
     if (isStudent || isParent) return ['attendance', 'studies'].includes(saved) ? saved : 'profile';
     return attendanceUser && ['studyAttendance', 'studies'].includes(saved) ? saved : 'dashboard';
   });
@@ -143,18 +149,27 @@ function Panel({ me, changeAccount }) {
   const [staffList, setStaffList] = useState([]);
 
   const [students, setStudents] = useState([]);
-  const [homeworks, setHomeworks] = useState([
-    {
-      id: 1,
-      title: 'Matematik İntegral Testi',
-      description: 'Limit ve İntegral fasikülü çözülecek.',
-      due_date: '2026-11-15 23:59',
-      targetType: 'grade',
-      targetValue: '12-A',
-      assignedBy: 'Ayşe Demir',
-      status: 'Bekliyor',
-    },
-  ]);
+  const [homeworks, setHomeworks] = useState([]);
+  const [portalData, setPortalData] = useState(null);
+  const studentId = isStudent ? me.id : childId;
+
+  useEffect(() => {
+    if (!studentId || !['homeworks', 'finance'].includes(activeTab)) return;
+    const controller = new AbortController();
+    const url = activeTab === 'homeworks' ? '/homeworks/student/' + studentId :
+      '/api/v1/portal/my-contracts?student_id=' + studentId;
+    setPortalData(null);
+    api.get(url, { signal: controller.signal }).then(({ data }) => {
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(data) || (activeTab === 'finance' && data.some(c => c.student_id !== studentId))) {
+        throw new Error('Öğrenci verisi eşleşmedi.');
+      }
+      setPortalData({ studentId, tab: activeTab, rows: data });
+    }).catch(() => {
+      if (!controller.signal.aborted) setPortalData({ studentId, tab: activeTab, error: true });
+    });
+    return () => controller.abort();
+  }, [studentId, activeTab]);
 
   const [studySessions, setStudySessions] = useState([]);
   const [scheduleVersion, setScheduleVersion] = useState(0);
@@ -185,6 +200,15 @@ function Panel({ me, changeAccount }) {
   const [newFirstName, setNewFirstName] = useState('');
   const [newLastName, setNewLastName] = useState('');
   const [newClassBranch, setNewClassBranch] = useState('');
+  const [classrooms, setClassrooms] = useState([]);
+  useEffect(() => {
+    if (!isMudur || activeTab !== 'students') return;
+    const controller = new AbortController();
+    api.get('/classrooms/', { signal: controller.signal }).then(({ data }) => {
+      if (!controller.signal.aborted) setClassrooms(data);
+    }).catch(() => { if (!controller.signal.aborted) setClassrooms(null); });
+    return () => controller.abort();
+  }, [isMudur, activeTab]);
   const [newPhone, setNewPhone] = useState('');
 
   const [newHwTitle, setNewHwTitle] = useState('');
@@ -228,8 +252,8 @@ function Panel({ me, changeAccount }) {
             firstName: s.first_name || 'İsimsiz',
             lastName: s.last_name || '',
             name: `${s.first_name || ''} ${s.last_name || ''}`.trim() || 'Öğrenci',
-            grade: s.class_branch || (s.grade_level ? `${s.grade_level}. Sınıf` : '12-A'),
-            phone: s.phone || '0555 000 0000',
+            grade: s.class_branch || (s.grade_level ? `${s.grade_level}. Sınıf` : '—'),
+            phone: s.phone || '—',
             status: s.is_active !== false ? 'Aktif' : 'Pasif',
             targetUniversity: s.target_university || 'Belirtilmemiş',
             targetDepartment: s.target_department || 'Belirtilmemiş',
@@ -289,6 +313,7 @@ function Panel({ me, changeAccount }) {
               id: u.id || u.user_id,
               name: fullName,
               email: u.email || '-',
+              active: u.is_active,
               roles: Array.from(new Set(incomingRoles)),
             });
           }
@@ -305,10 +330,10 @@ function Panel({ me, changeAccount }) {
   }, [isMudur]);
 
   // Ödev verilerini çekme
-useEffect(() => {
-    if (!isLoggedIn) return;
+  useEffect(() => {
+    if (!isLoggedIn || isParent || isStudent || me?.role === 'REHBERLIKCI') return;
 
-    authFetch(`${API_BASE}/homework/`, { method: 'GET' })
+    authFetch(`${API_BASE}/homeworks/`, { method: 'GET' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (Array.isArray(data) && data.length > 0) {
@@ -316,9 +341,9 @@ useEffect(() => {
             id: h.id,
             title: h.title || 'Başlıksız Ödev',
             description: h.description || 'Açıklama girilmedi',
-            due_date: h.due_date ? String(h.due_date).replace('T', ' ').slice(0, 16) : 'Belirtilmedi',
+            due_date: h.due_date ? new Date(h.due_date).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' }) : 'Belirtilmedi',
             targetType: h.target_type || (h.student_id ? 'student' : 'grade'),
-            targetValue: h.target_value || h.class_branch || h.student_name || '12-A',
+            targetValue: h.target_value || h.class_branch || h.student_name,
             assignedBy: h.assigned_by || h.teacher_name || 'Öğretmen',
             status: h.status || (h.is_completed ? 'Tamamlandı' : 'Bekliyor'),
           }));
@@ -327,7 +352,7 @@ useEffect(() => {
       })
       .catch((err) => console.log('Ödev listesi çekilemedi, mevcut liste korunuyor:', err));
 
-  }, [isLoggedIn]);
+  }, [isLoggedIn, isParent, isStudent, me?.role]);
   const handleLogin = async (e) => {
     e.preventDefault();
     if (signingIn) return;
@@ -376,8 +401,10 @@ useEffect(() => {
       first_name: cleanFirst,
       last_name: cleanLast || 'Öğrenci',
       role: 'OGRENCI',
-      phone: newPhone || '0555 000 0000',
-      grade_level: Number.isNaN(parsedGrade) ? 12 : parsedGrade,
+      phone: newPhone || null,
+      class_branch: newClassBranch.trim(),
+      classroom_id: new FormData(e.currentTarget).get('classroom_id') || null,
+      grade_level: Number.isNaN(parsedGrade) ? null : parsedGrade,
     };
 
     try {
@@ -393,14 +420,12 @@ useEffect(() => {
 
         setStudents((prev) => [
           {
-            id: added.id || Date.now(),
+            id: added.id,
             firstName: added.first_name || cleanFirst,
             lastName: added.last_name || cleanLast,
             name: `${added.first_name || cleanFirst} ${added.last_name || cleanLast}`.trim(),
-            grade:
-              newClassBranch ||
-              (added.grade_level ? `${added.grade_level}. Sınıf` : '12-A'),
-            phone: added.phone || newPhone || '0555 000 0000',
+            grade: added.class_branch || '—',
+            phone: added.phone || newPhone || '—',
             status: added.is_active === false ? 'Pasif' : 'Aktif',
             targetUniversity: 'Belirtilmemiş',
             targetDepartment: 'Belirtilmemiş',
@@ -436,49 +461,25 @@ useEffect(() => {
       return;
     }
 
-    const fallbackDueDate = newHwDueDate || '2026-11-20 23:59';
-    const localHw = {
-      id: Date.now(),
-      title: newHwTitle,
-      description: newHwDesc || 'Açıklama girilmedi',
-      due_date: fallbackDueDate,
-      targetType: hwTargetType,
-      targetValue: hwTargetValue,
-      assignedBy: email || 'Öğretmen',
-      status: 'Bekliyor',
-    };
-
+    const ids = hwTargetType === 'grade'
+      ? students.filter(s => s.status === 'Aktif' && s.grade === hwTargetValue.trim() && s.grade !== '—').map(s => s.id)
+      : [hwTargetValue];
+    if (!ids.length) {
+      alert('Bu sınıfta aktif öğrenci bulunamadı.');
+      return;
+    }
     try {
-      const res = await authFetch(`${API_BASE}/homework/`, {
-        method: 'POST',
-        body: JSON.stringify({
-          title: newHwTitle,
-          description: newHwDesc || 'Açıklama girilmedi',
-          due_date: fallbackDueDate,
-          target_type: hwTargetType,
-          target_value: hwTargetValue,
-        }),
+      const { data } = await api.post('/homeworks/', {
+        title: newHwTitle, description: newHwDesc, student_ids: ids,
+        due_date: newHwDueDate + ':00+03:00',
       });
-
-      if (res.ok) {
-        const created = await res.json();
-        setHomeworks((prev) => [
-          {
-            ...localHw,
-            id: created.id || localHw.id,
-            title: created.title || localHw.title,
-            description: created.description || localHw.description,
-            due_date: created.due_date
-              ? String(created.due_date).replace('T', ' ').slice(0, 16)
-              : localHw.due_date,
-          },
-          ...prev,
-        ]);
-      } else {
-        setHomeworks((prev) => [localHw, ...prev]);
-      }
+      setHomeworks(prev => [{
+        ...data, due_date: newHwDueDate.replace('T', ' '), targetType: hwTargetType,
+        targetValue: hwTargetType === 'grade' ? hwTargetValue : studentSearchQuery, assignedBy: currentUserName,
+      }, ...prev]);
     } catch {
-      setHomeworks((prev) => [localHw, ...prev]);
+      alert('Ödev kaydedilemedi. Öğrenciyi ve teslim tarihini kontrol edin.');
+      return;
     }
 
     setNewHwTitle('');
@@ -605,7 +606,7 @@ useEffect(() => {
 
         setStaffList((prev) => [
           {
-            id: created.id || Date.now(),
+            id: created.id,
             name: created.branch ? `${fullName} (${created.branch})` : fullName,
             email: created.email || newStaffEmail.trim(),
             roles: [mappedRole],
@@ -699,9 +700,18 @@ useEffect(() => {
     );
   }
 
+  const inboxButton = canReadNotifications && (
+    <button onClick={() => setActiveTab('notifications')}
+      className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'notifications' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:bg-slate-800'}`}>
+      <Bell className="w-4 h-4" /> Bildirimler
+    </button>
+  );
+
   // ÖĞRENCİ VEYA VELİ GÖRÜNÜMÜ
   if (isStudent || isParent) {
     const person = isStudent ? me : children?.find(c => c.id === childId);
+    const selected = portalData?.studentId === studentId && portalData.tab === activeTab ? portalData : null;
+    const contracts = activeTab === 'finance' ? selected?.rows : null;
     const studentProfile = {
       name: person ? [person.first_name, person.last_name].join(' ') : '',
       grade: person?.class_branch || person?.grade_level || '—',
@@ -709,8 +719,9 @@ useEffect(() => {
       status: person?.is_active === false ? 'Pasif' : 'Aktif',
       targetUniversity: person?.target_university || '—',
       targetDepartment: person?.target_department || '—',
-      totalDebt: person?.total_debt,
-      paidAmount: person?.paid_amount,
+      totalDebt: contracts?.reduce((sum, c) => sum + Number(c.total_amount), 0),
+      paidAmount: contracts?.flatMap(c => c.installments).filter(i => i.status === 'PAID')
+        .reduce((sum, i) => sum + Number(i.amount), 0),
     };
 
     return (
@@ -727,6 +738,7 @@ useEffect(() => {
               </div>
             </div>
             <nav className="space-y-2">
+              {inboxButton}
               <button
                 onClick={() => setActiveTab('profile')}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'profile' ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
@@ -771,7 +783,8 @@ useEffect(() => {
 
         <main className="flex-1 p-10 overflow-y-auto flex justify-center">
           <div className="w-full max-w-4xl space-y-6">
-            {isParent && (childError ? <p role="alert">Bağlı öğrenciler yüklenemedi.</p> :
+            {activeTab === 'notifications' && <Notifications dark={darkMode} />}
+            {isParent && activeTab !== 'notifications' && (childError ? <p role="alert">Bağlı öğrenciler yüklenemedi.</p> :
               !children ? <p>Öğrenciler yükleniyor…</p> :
               !children.length ? <p>Bu veliye bağlı öğrenci bulunamadı.</p> :
               <label className="flex items-center gap-3">Öğrenci
@@ -815,10 +828,15 @@ useEffect(() => {
             )}
 
             {activeTab === 'attendance' && person && (
-              <AttendanceHistory key={person.id} childId={childId} dark={darkMode} />
+              <AttendanceHistory key={person.id} studentId={person.id} childId={childId} dark={darkMode} />
             )}
 
-            {activeTab === 'homeworks' && (
+            {person && ['homeworks', 'finance'].includes(activeTab) && (
+              !selected ? <p>Öğrenci bilgileri yükleniyor…</p> :
+              selected.error ? <p role="alert">Öğrenci bilgileri alınamadı.</p> :
+              selected.rows.length === 0 && <p>{studentProfile.name} için {activeTab === 'finance' ? 'sözleşme' : 'ödev'} bulunamadı.</p>
+            )}
+            {activeTab === 'homeworks' && person && selected?.rows?.length > 0 && (
               <div className={`border rounded-3xl overflow-hidden shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <div className="p-6 border-b border-slate-800">
                   <h1 className="text-xl font-bold">Ödevler ve Teslim Süreleri</h1>
@@ -833,16 +851,16 @@ useEffect(() => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/30">
-                    {homeworks.map((hw) => (
-                      <tr key={hw.id}>
-                        <td className="p-4 font-bold">{hw.title}</td>
-                        <td className="p-4 text-slate-400">{hw.description}</td>
+                    {selected.rows.map((hw) => (
+                      <tr key={hw.submission_id}>
+                        <td className="p-4 font-bold">{hw.homework_title}</td>
+                        <td className="p-4 text-slate-400">{hw.homework_description}</td>
                         <td className="p-4 text-indigo-400 flex items-center gap-1.5">
-                          <Clock className="w-4 h-4" /> {hw.due_date}
+                          <Clock className="w-4 h-4" /> {new Date(hw.due_date).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}
                         </td>
                         <td className="p-4 text-right">
                           <span className="bg-amber-500/10 text-amber-500 px-3 py-1 rounded-full text-xs font-bold">
-                            {hw.status || 'Yapılmadı'}
+                            {{ COMPLETED: 'Tamamlandı', PENDING: 'Bekliyor', MISSING: 'Eksik' }[hw.status] || '—'}
                           </span>
                         </td>
                       </tr>
@@ -855,7 +873,7 @@ useEffect(() => {
             {activeTab === 'studies' && person && (
               <div className={`border rounded-3xl overflow-hidden shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <div className="p-6 border-b border-slate-800">
-                  <h1 className="text-xl font-bold">Planlanan Etüt Programı</h1>
+                  <h1 className="text-xl font-bold">Planlanan Etüt Programı · {studentProfile.name}</h1>
                   {scheduleError && <p role="alert">{scheduleError}</p>}
                 </div>
                 <table className="w-full text-left text-sm">
@@ -864,6 +882,7 @@ useEffect(() => {
                       <th className="p-4">Konu</th>
                       <th className="p-4">Ders</th>
                       <th className="p-4">Derslik</th>
+                      {isParent && <th className="p-4">Yoklama</th>}
                       <th className="p-4 text-right">Tarih / Saat</th>
                     </tr>
                   </thead>
@@ -873,6 +892,9 @@ useEffect(() => {
                         <td className="p-4 font-bold">{session.topic}</td>
                         <td className="p-4 text-slate-400">{session.subject}</td>
                         <td className="p-4 text-indigo-400">{session.classroomName}</td>
+                        {isParent && <td className="p-4">
+                          {{ present: 'Var', absent: 'Yok', late: 'Geç', excused: 'İzinli' }[session.attendance] || 'İşaretlenmedi'}
+                        </td>}
                         <td className="p-4 text-right text-emerald-400 font-semibold">{session.date}</td>
                       </tr>
                     ))}
@@ -881,7 +903,7 @@ useEffect(() => {
               </div>
             )}
 
-            {activeTab === 'finance' && isParent && person && (
+            {activeTab === 'finance' && isParent && person && contracts?.length > 0 && (
               <div className="grid grid-cols-3 gap-6">
                 <div className={`p-6 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                   <p className="text-xs font-semibold text-slate-400 uppercase">Toplam Tutar</p>
@@ -928,6 +950,11 @@ useEffect(() => {
             </div>
           </div>
           <nav className="space-y-2">
+            {inboxButton}
+            {isMudur && <button onClick={() => setActiveTab('settings')}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'settings' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:bg-slate-800'}`}>
+              <Settings className="w-4 h-4" /> Kurum ayarları
+            </button>}
             <button
               onClick={() => setActiveTab('dashboard')}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'dashboard' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
@@ -999,6 +1026,8 @@ useEffect(() => {
       </aside>
 
       <main className="flex-1 p-10 overflow-y-auto">
+        {activeTab === 'notifications' && canReadNotifications && <Notifications dark={darkMode} />}
+        {activeTab === 'settings' && isMudur && <InstitutionSettings dark={darkMode} students={students} staff={staffList} />}
         {activeTab === 'studyAttendance' && attendanceUser && (
           <StudyAttendance userId={attendanceUser} dark={darkMode} teacher={isTeacher} />
         )}
@@ -1044,7 +1073,7 @@ useEffect(() => {
               </div>
             </div>
 
-            <form
+            {isMudur && <form
               onSubmit={handleAddStudent}
               className={`p-6 rounded-3xl border grid grid-cols-3 gap-4 items-end shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
             >
@@ -1071,11 +1100,19 @@ useEffect(() => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Sınıf / Şube (Branch)</label>
+                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Kayıtlı derslik</label>
+                <select name="classroom_id" className={`w-full rounded-xl border px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-300'}`}>
+                  <option value="">Derslik seçilmedi</option>
+                  {classrooms?.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
+                </select>
+                {!classrooms && <p role="alert">Derslikler alınamadı.</p>}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Sınıf / Şube</label>
                 <input
                   type="text"
                   placeholder="Örn: 12-A"
-                  value={newClassBranch}
+                  maxLength={20} value={newClassBranch}
                   onChange={(e) => setNewClassBranch(e.target.value)}
                   required
                   className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
@@ -1117,7 +1154,7 @@ useEffect(() => {
               >
                 <Plus className="w-4 h-4" /> Öğrenci Ekle
               </button>
-            </form>
+            </form>}
 
             <div className={`border rounded-3xl overflow-hidden shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
               <table className="w-full text-left text-sm">
@@ -1208,10 +1245,9 @@ useEffect(() => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Son Teslim Tarihi (due_date)</label>
+                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Son Teslim Tarihi (TSİ)</label>
                 <input
-                  type="text"
-                  placeholder="Örn: 2026-11-15 23:59"
+                  type="datetime-local"
                   value={newHwDueDate}
                   onChange={(e) => setNewHwDueDate(e.target.value)}
                   required
@@ -1258,7 +1294,7 @@ useEffect(() => {
                       }}
                       className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
                     />
-                    {studentSearchQuery && (
+                    {studentSearchQuery && !hwTargetValue && (
                       <div className={`absolute left-0 right-0 mt-1 border rounded-xl shadow-2xl z-20 max-h-40 overflow-y-auto ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                         {students
                           .filter((s) => s.name.toLowerCase().includes(studentSearchQuery.toLowerCase()))
@@ -1266,7 +1302,7 @@ useEffect(() => {
                             <div
                               key={s.id}
                               onClick={() => {
-                                setHwTargetValue(s.name);
+                                setHwTargetValue(s.id);
                                 setStudentSearchQuery(s.name);
                               }}
                               className={`p-3 cursor-pointer text-sm font-medium ${darkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}
@@ -1306,7 +1342,7 @@ useEffect(() => {
                       <td className="p-4 text-slate-400">{hw.description}</td>
                       <td className="p-4">
                         <span className="bg-indigo-500/10 text-indigo-400 px-3 py-1 rounded-full text-xs font-semibold">
-                          {hw.targetType === 'grade' ? `Sınıf: ${hw.targetValue}` : `Öğrenci: ${hw.targetValue}`}
+                          {!hw.targetValue ? '—' : hw.targetType === 'grade' ? `Sınıf: ${hw.targetValue}` : `Öğrenci: ${hw.targetValue}`}
                         </span>
                       </td>
                       <td className="p-4 text-indigo-400">{hw.due_date}</td>

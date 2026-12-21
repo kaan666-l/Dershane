@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CalendarPlus, UserCheck } from 'lucide-react';
-import { assignStudy, getAssignmentOptions } from '../services/studySessionService';
+import { assignStudy, checkAvailability, getAssignmentOptions } from '../services/studySessionService';
 
 const fullName = person => [person.first_name, person.last_name].join(' ');
 const modes = [['single', 'Birebir'], ['group', 'Grup'], ['class', 'Sınıf']];
@@ -25,6 +25,30 @@ export default function StudyAssignment({ dark, schedule, onCreated, openAttenda
   }, []);
 
   const { teachers = [], students = [], rooms = [] } = options || {};
+  const [teacher, setTeacher] = useState('');
+  const [day, setDay] = useState(today);
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const [checked, setChecked] = useState(null);
+  const teacherId = teacher || (teachers.length === 1 ? teachers[0].id : '');
+  const from = day + 'T' + start + ':00+03:00';
+  const to = day + 'T' + end + ':00+03:00';
+  const slot = teacherId && day && start && end && start < end ? [teacherId, from, to].join('/') : '';
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    setChecked(null);
+    if (!slot) return;
+    const controller = new AbortController();
+    const params = { teacher_id: teacherId, start_datetime: from, end_datetime: to };
+    checkAvailability(params, controller.signal).then(reason => {
+      if (!controller.signal.aborted) setChecked({ slot, reason });
+    }).catch(() => {
+      if (!controller.signal.aborted) setChecked({ slot, failed: true });
+    });
+    return () => controller.abort();
+  }, [slot, teacherId, from, to, retry]);
+
   const branches = [...new Set(students.map(s => s.class_branch).filter(Boolean))].sort();
   const classes = [
     ...branches.map(name => ({ key: 'branch:' + name, name, data: { class_branch: name },
@@ -35,7 +59,7 @@ export default function StudyAssignment({ dark, schedule, onCreated, openAttenda
   const selected = classes.find(c => c.key === target);
   const list = mode === 'class' ? selected?.members || [] : students;
   const count = mode === 'class' ? list.length : ids.length;
-  const ready = count > 0 && count <= 500 && (mode !== 'group' || count >= 2);
+  const ready = checked?.slot === slot && !checked.failed && !checked.reason && count > 0 && count <= 500 && (mode !== 'group' || count >= 2);
   const surface = dark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200';
   const field = `block mt-1 w-full rounded-xl border p-3 text-sm ${surface}`;
 
@@ -43,22 +67,16 @@ export default function StudyAssignment({ dark, schedule, onCreated, openAttenda
     event.preventDefault();
     if (saving || !ready) return;
     const form = new FormData(event.currentTarget);
-    const day = form.get('day');
     setError('');
     setCreated(null);
-    if (form.get('end') <= form.get('start')) {
-      setError('Bitiş saati başlangıçtan sonra olmalı.');
-      return;
-    }
     const recipients = mode === 'class' ? selected.data :
       mode === 'group' ? { student_ids: ids } : { student_id: ids[0] };
     setSaving(true);
     try {
       const result = await assignStudy({
-        ...recipients, teacher_id: form.get('teacher'), classroom_id: form.get('room') || null,
+        ...recipients, teacher_id: teacherId, classroom_id: form.get('room') || null,
         subject: form.get('subject').trim(), notes: form.get('topic').trim() || null,
-        start_datetime: day + 'T' + form.get('start') + ':00+03:00',
-        end_datetime: day + 'T' + form.get('end') + ':00+03:00',
+        start_datetime: from, end_datetime: to,
       });
       setCreated({ ...result, day });
       setTarget('');
@@ -77,12 +95,12 @@ export default function StudyAssignment({ dark, schedule, onCreated, openAttenda
     <section className="mx-auto max-w-5xl space-y-6">
       <h1 className="text-3xl font-bold">Etüt & Derslik Yönetimi</h1>
       {!options && !error && <p>Seçenekler yükleniyor…</p>}
-      {options && <form onSubmit={submit} className={`rounded-2xl border p-6 ${surface}`}>
+      {options && <form onChange={() => { setError(''); setCreated(null); }} onSubmit={submit} className={`rounded-2xl border p-6 ${surface}`}>
         <fieldset disabled={saving} className="grid gap-5">
           <div className="grid gap-4 md:grid-cols-2">
             <label>Ders<input className={field} name="subject" required minLength={2} maxLength={200} placeholder="Matematik" /></label>
             <label>Konu<input className={field} name="topic" maxLength={500} placeholder="Türev soru çözümü" /></label>
-            <label>Öğretmen<select className={field} name="teacher" required>
+            <label>Öğretmen<select className={field} name="teacher" required value={teacherId} onChange={e => setTeacher(e.target.value)}>
               {teachers.length !== 1 && <option value="">Öğretmen seçin</option>}
               {teachers.map(t => <option key={t.id} value={t.id}>{fullName(t)}</option>)}
             </select></label>
@@ -92,10 +110,17 @@ export default function StudyAssignment({ dark, schedule, onCreated, openAttenda
             </select></label>
           </div>
           <div className="grid gap-4 md:grid-cols-3">
-            <label>Tarih<input className={field} name="day" type="date" defaultValue={today()} required /></label>
-            <label>Başlangıç (TSİ)<input className={field} name="start" type="time" required /></label>
-            <label>Bitiş (TSİ)<input className={field} name="end" type="time" required /></label>
+            <label>Tarih<input className={field} name="day" type="date" value={day} onChange={e => setDay(e.target.value)} required /></label>
+            <label>Başlangıç (TSİ)<input className={field} name="start" type="time" value={start} onChange={e => setStart(e.target.value)} required /></label>
+            <label>Bitiş (TSİ)<input className={field} name="end" type="time" value={end} onChange={e => setEnd(e.target.value)} required /></label>
           </div>
+          {start && end && start >= end && <p role="alert">Bitiş başlangıçtan sonra olmalı.</p>}
+          {slot && <div aria-live="polite" className="rounded-xl bg-slate-500/10 p-3 text-sm">
+            {checked?.slot !== slot ? 'Takvim kontrol ediliyor…' : checked.failed ?
+              <button type="button" onClick={() => setRetry(v => v + 1)}>Takvim alınamadı. Tekrar dene</button> :
+              checked.reason ? <span className="text-rose-500">{checked.reason}</span> :
+              'Müsaitlik, tatil ve izin engeli yok. Diğer etütlerle çakışmalar kayıt sırasında kontrol edilir.'}
+          </div>}
           <div className="flex flex-wrap gap-2">
             {modes.map(([value, text]) => <button key={value} type="button" aria-pressed={mode === value}
               className={`rounded-xl px-5 py-2 font-medium ${mode === value ? 'bg-indigo-600 text-white' : 'bg-slate-500/10'}`}

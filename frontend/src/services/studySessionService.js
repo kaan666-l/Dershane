@@ -21,6 +21,11 @@ export async function getAssignmentOptions(signal) {
   return data;
 }
 
+export async function checkAvailability(params, signal) {
+  const { data } = await api.get('/availability/check', { params, signal });
+  return data.blocked_reason;
+}
+
 export async function assignStudy(payload) {
   const { data } = await api.post('/study-sessions/assign', payload);
   return data;
@@ -41,11 +46,13 @@ export async function getAttendanceReport(childId, signal) {
 export async function getSchedule(signal, childId) {
   const url = childId ? `/parent/child-sessions/${childId}` : '/study-sessions/schedule';
   const response = await api.get(url, { signal });
+  if (childId && response.data?.student_id !== childId) throw new Error('Öğrenci eşleşmedi.');
   const data = childId ? response.data.sessions.filter(row => !['PENDING', 'CANCELLED'].includes(row.status)) : response.data;
   const zone = { timeZone: 'Europe/Istanbul' };
   return data.map(row => ({
     id: row.id || row.session_id,
     subject: row.subject,
+    attendance: row.attendance_status,
     topic: row.notes || row.title || 'Etüt',
     classroomName: row.classroom_name || 'Derslik belirtilmedi',
     day: new Date(row.start_datetime).toLocaleDateString('sv-SE', zone),
