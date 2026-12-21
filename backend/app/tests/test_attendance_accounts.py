@@ -10,7 +10,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from backend.app import database, middleware
-from backend.app.routers import auth, parent, study_sessions, users
+from backend.app.portal import router as portal
+from backend.app.routers import (
+    auth, availability, classrooms, holidays, homework, notifications, parent, study_sessions, tenant as settings, users,
+)
 from backend.app.security import hash_password
 
 
@@ -20,7 +23,9 @@ async def account_fixture(monkeypatch):
     engine = create_async_engine(database.engine.url, poolclass=NullPool, hide_parameters=True)
     async with engine.connect() as conn:
         for table in ("tenants", "users", "student_profiles", "teacher_profiles", "student_parents",
-                      "study_sessions", "study_session_students", "classrooms", "tenant_holidays", "teacher_leaves"):
+                      "study_sessions", "study_session_students", "classrooms", "teacher_leaves",
+                      "tenant_holidays", "teacher_availabilities", "notifications", "device_tokens",
+                      "contracts", "installments", "homeworks", "homework_submissions"):
             await conn.execute(text(
                 f"CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)"
             ))
@@ -50,7 +55,7 @@ async def account_fixture(monkeypatch):
         await conn.commit()
         app = FastAPI()
         app.add_middleware(middleware.TenantResolutionMiddleware)
-        for module in (auth, users, parent, study_sessions):
+        for module in (auth, users, parent, study_sessions, availability, holidays, classrooms, notifications, settings, homework, portal):
             app.include_router(module.router)
         yield app, conn, [str(i) for i in ids], password, str(away)
 

@@ -7,10 +7,10 @@ from sqlalchemy.exc import IntegrityError
 from ..models import User, UserRole
 from ..models.classroom import Classroom
 from ..models.etut import StudySession as Session, StudySessionStudent as Member, StudySessionStatus as State
-from ..models.holiday import TeacherLeave, TenantHoliday
 from ..models.user import StudentProfile
 from ..schemas.study import StudyAssignment
-from .attendance import ISTANBUL, member_join, participant_id
+from .attendance import member_join, participant_id
+from .study_calendar import ISTANBUL, require_available
 
 WEEKLY_LIMIT = 10
 
@@ -64,14 +64,7 @@ async def validate_slot(db, tenant, payload, ids):
         if capacity < len(ids):
             raise HTTPException(409, "Derslik kapasitesi yetersiz.")
         conflicts.append(Session.classroom_id == payload.classroom_id)
-    for model, conditions, message in [
-        (TenantHoliday, [], "Kurum tatilinde etüt atanamaz."),
-        (TeacherLeave, [TeacherLeave.teacher_id == payload.teacher_id], "Öğretmen izinli."),
-    ]:
-        if await db.scalar(select(model.id).where(
-            model.tenant_id == tenant, model.is_deleted.is_(False), *conditions,
-            model.start_datetime < end, model.end_datetime > start).limit(1)):
-            raise HTTPException(400, message)
+    await require_available(db, tenant, [payload])
     scope = [Session.tenant_id == tenant, Session.is_deleted.is_(False), Session.status != State.CANCELLED]
     if await db.scalar(select(Session.id).outerjoin(Member, member_join).where(
         *scope, Session.start_datetime < end, Session.end_datetime > start, or_(*conflicts)).limit(1)):

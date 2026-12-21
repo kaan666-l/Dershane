@@ -9,12 +9,13 @@ import uuid
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db_session
 from ..dependencies import CurrentUser, require_roles
+from ..models.classroom import Classroom
 from ..models import User, UserRole, StudentParent, StudentProfile, TeacherProfile
 from ..security import get_password_hash
 
@@ -34,7 +35,9 @@ class UserOut(BaseModel):
     role: UserRole
     is_active: bool
     branch: Optional[str] = None        # Öğretmen ise branşı
-    grade_level: Optional[int] = None   # Öğrenci ise sınıf seviyesi
+    grade_level: Optional[int] = None
+    class_branch: Optional[str] = None
+    classroom_id: Optional[uuid.UUID] = None
 
 
 class UserCreate(BaseModel):
@@ -47,7 +50,8 @@ class UserCreate(BaseModel):
     tc_no: Optional[str] = None
     phone: Optional[str] = None
     branch: Optional[str] = None        # Öğretmen için branş (Örn: "Matematik")
-    grade_level: Optional[int] = None   # Öğrenci için sınıf seviyesi (Örn: 12)
+    grade_level: Optional[int] = None
+    class_branch: Optional[str] = Field(default=None, max_length=20)
     classroom_id: Optional[uuid.UUID] = None
 
 
@@ -101,8 +105,12 @@ async def enrich_user_response(user: User, db: AsyncSession) -> dict:
             )
         )
         profile = result.scalar_one_or_none()
-        if profile and getattr(profile, "grade_level", None) is not None:
-            user_dict["grade_level"] = profile.grade_level
+        if profile:
+            user_dict["class_branch"] = profile.class_branch
+            user_dict["classroom_id"] = profile.classroom_id
+            grade = (profile.class_branch or "").split("-")[0].strip()
+            if grade.isdecimal():
+                user_dict["grade_level"] = int(grade)
 
     return user_dict
 
@@ -182,6 +190,12 @@ async def create_user(
             detail="Bu e-posta adresine sahip bir kullanıcı zaten mevcut.",
         )
 
+    if user_in.classroom_id and not await db.scalar(select(Classroom.id).where(
+        Classroom.tenant_id == current_user.tenant_id, Classroom.id == user_in.classroom_id,
+        Classroom.is_deleted.is_(False),
+    )):
+        raise HTTPException(404, "Derslik bulunamadı.")
+
     # 2) Şifreyi hash'le
     hashed_password = get_password_hash(user_in.password)
 
@@ -207,6 +221,7 @@ async def create_user(
             tenant_id=current_user.tenant_id,
             user_id=new_user.id,
             classroom_id=user_in.classroom_id,
+            class_branch=(user_in.class_branch or "").strip() or (str(user_in.grade_level) if user_in.grade_level else None),
         )
         db.add(student_profile)
 
@@ -284,31 +299,35 @@ async def link_parent_to_student(
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.REHBERLIKCI])),
     db: AsyncSession = Depends(get_db_session),
 ):
-    student = await db.get(User, request.student_id)
+    student = await db.scalar(select(User).where(
+        User.id == request.student_id, User.tenant_id == current_user.tenant_id,
+        User.is_active.is_(True), User.is_deleted.is_(False),
+    ))
     if not student or student.role != UserRole.OGRENCI:
         raise HTTPException(status_code=404, detail="Geçerli bir öğrenci bulunamadı.")
 
-    parent = await db.get(User, request.parent_id)
+    parent = await db.scalar(select(User).where(
+        User.id == request.parent_id, User.tenant_id == current_user.tenant_id,
+        User.is_active.is_(True), User.is_deleted.is_(False),
+    ))
     if not parent or parent.role != UserRole.VELI:
         raise HTTPException(status_code=404, detail="Geçerli bir veli bulunamadı.")
 
-    if student.tenant_id != current_user.tenant_id or parent.tenant_id != current_user.tenant_id:
-        raise HTTPException(status_code=403, detail="Kullanıcılar farklı kurumlara ait.")
-
     query = select(StudentParent).where(
+        StudentParent.tenant_id == current_user.tenant_id,
         StudentParent.student_id == request.student_id,
         StudentParent.parent_id == request.parent_id
     )
-    result = await db.execute(query)
-    if result.scalars().first():
-        raise HTTPException(status_code=400, detail="Bu veli zaten bu öğrenciye bağlı.")
-
-    new_link = StudentParent(
-        tenant_id=current_user.tenant_id,
-        student_id=request.student_id,
-        parent_id=request.parent_id
-    )
-    db.add(new_link)
+    link = await db.scalar(query.with_for_update())
+    if link:
+        if not link.is_deleted:
+            raise HTTPException(400, "Bu veli zaten bu öğrenciye bağlı.")
+        link.is_deleted = False
+        link.deleted_at = None
+    else:
+        db.add(StudentParent(
+            tenant_id=current_user.tenant_id, student_id=student.id, parent_id=parent.id,
+        ))
     await db.commit()
 
     return {"message": "Veli, öğrenciye başarıyla bağlandı."}

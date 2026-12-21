@@ -11,8 +11,9 @@ import uuid
 from typing import List
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, ConfigDict
 
@@ -50,15 +51,16 @@ class DeviceTokenCreate(BaseModel):
 @router.get("/", response_model=List[NotificationOut])
 async def get_my_notifications(
     unread_only: bool = False,
-    limit: int = 50,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.OGRENCI, UserRole.VELI])),
     db: AsyncSession = Depends(get_db_session),
 ):
     """Giriş yapan kullanıcının bildirimlerini listeler."""
     query = select(Notification).where(
         Notification.tenant_id == current_user.tenant_id,
-        Notification.user_id == current_user.id
-    ).order_by(Notification.created_at.desc()).limit(limit)
+        Notification.user_id == current_user.id, Notification.is_deleted.is_(False),
+    ).order_by(Notification.created_at.desc(), Notification.id).offset(offset).limit(limit)
 
     if unread_only:
         query = query.where(Notification.is_read.is_(False))
@@ -79,7 +81,8 @@ async def register_device_token(
     giriş yapan kullanıcıyla eşleştirerek veritabanına kaydeder/günceller.
     """
     result = await db.execute(
-        select(DeviceToken).where(DeviceToken.fcm_token == payload.fcm_token)
+        select(DeviceToken).where(DeviceToken.tenant_id == current_user.tenant_id,
+                                  DeviceToken.fcm_token == payload.fcm_token)
     )
     existing_token = result.scalar_one_or_none()
 
@@ -97,9 +100,12 @@ async def register_device_token(
     )
     
     db.add(new_token)
-    await db.commit()
-
-    return {"status": "success", "message": "Cihaz token'ı başarıyla kaydedildi. Push bildirimler aktif!"}
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "Cihaz kaydedilemedi.") from exc
+    return {"status": "success", "message": "Cihaz kaydedildi."}
 
 
 @router.patch("/{notification_id}/read", status_code=status.HTTP_200_OK)
@@ -114,7 +120,7 @@ async def mark_notification_read(
             select(Notification).where(
                 Notification.id == notification_id,
                 Notification.tenant_id == current_user.tenant_id,
-                Notification.user_id == current_user.id
+                Notification.user_id == current_user.id, Notification.is_deleted.is_(False),
             )
         )
     ).scalar_one_or_none()

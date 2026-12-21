@@ -30,3 +30,4 @@ class AttendanceRow(BaseModel):
     status: Mark | None
     note: str | None
     editable: bool
+    blocked_reason: str | None = None

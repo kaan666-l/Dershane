@@ -7,31 +7,32 @@ Müdürün kurum tatillerini ve öğretmen izinlerini yönettiği uç noktalar.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.database import get_db_session
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.models.holiday import TenantHoliday, TeacherLeave
+from ..services.study_calendar import check_teacher, retire
 
 router = APIRouter(prefix="/holidays", tags=["Holidays & Leaves"])
 
-# İstek Şemaları (İstersen schemas altına da taşıyabilirsin)
+
 class TenantHolidayCreate(BaseModel):
-    name: str
-    start_datetime: datetime
-    end_datetime: datetime
+    name: str = Field(min_length=1, max_length=150, pattern=r"\S")
+    start_datetime: AwareDatetime
+    end_datetime: AwareDatetime
 
 class TeacherLeaveCreate(BaseModel):
     teacher_id: uuid.UUID
-    reason: Optional[str] = None
-    start_datetime: datetime
-    end_datetime: datetime
+    reason: Optional[str] = Field(default=None, max_length=255)
+    start_datetime: AwareDatetime
+    end_datetime: AwareDatetime
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
@@ -65,6 +66,7 @@ async def create_teacher_leave(
     if payload.start_datetime >= payload.end_datetime:
         raise HTTPException(status_code=400, detail="Başlangıç zamanı bitiş zamanından sonra olamaz.")
 
+    await check_teacher(db, current_user.tenant_id, payload.teacher_id, lock=True)
     leave = TeacherLeave(
         tenant_id=current_user.tenant_id,
         teacher_id=payload.teacher_id,
@@ -75,3 +77,30 @@ async def create_teacher_leave(
     db.add(leave)
     await db.commit()
     return {"message": "Öğretmen izin kaydı başarıyla oluşturuldu."}
+
+
+@router.get("/")
+async def calendar_entries(actor: User = Depends(require_roles([UserRole.MUDUR])),
+                           db: AsyncSession = Depends(get_db_session)):
+    result = {}
+    for key, model, columns in (
+        ("holidays", TenantHoliday, [TenantHoliday.name]),
+        ("leaves", TeacherLeave, [TeacherLeave.teacher_id, TeacherLeave.reason]),
+    ):
+        query = select(model.id, model.start_datetime, model.end_datetime, *columns).where(
+            model.tenant_id == actor.tenant_id, model.is_deleted.is_(False),
+        ).order_by(model.start_datetime.desc())
+        result[key] = (await db.execute(query)).mappings().all()
+    return result
+
+
+@router.delete("/{holiday_id}", status_code=204)
+async def remove_holiday(holiday_id: uuid.UUID, actor: User = Depends(require_roles([UserRole.MUDUR])),
+                         db: AsyncSession = Depends(get_db_session)):
+    await retire(db, TenantHoliday, actor.tenant_id, holiday_id)
+
+
+@router.delete("/teacher-leaves/{leave_id}", status_code=204)
+async def remove_leave(leave_id: uuid.UUID, actor: User = Depends(require_roles([UserRole.MUDUR])),
+                       db: AsyncSession = Depends(get_db_session)):
+    await retire(db, TeacherLeave, actor.tenant_id, leave_id)

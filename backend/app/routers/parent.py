@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.database import get_db_session
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
-from backend.app.models.user import StudentParent
+from backend.app.models.user import StudentParent, StudentProfile
 from backend.app.models.classroom import Classroom
 from backend.app.models.etut import StudySession, StudySessionStudent
 from backend.app.services.attendance import LEGACY, member_join, participant_id
@@ -30,6 +30,12 @@ def linked_children(parent):
     )
 
 
+async def require_child(db, parent, student_id):
+    child = await db.scalar(linked_children(parent).with_only_columns(User.id).where(User.id == student_id))
+    if not child:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Öğrenci bu veliye bağlı değil.")
+
+
 router = APIRouter(prefix="/parent", tags=["Parent Portal"])
 
 
@@ -40,6 +46,10 @@ class ChildOut(BaseModel):
     first_name: str
     last_name: str
     email: str
+    is_active: bool
+    class_branch: str | None
+    target_university: str | None
+    target_department: str | None
 
 
 @router.get("/my-children", response_model=list[ChildOut])
@@ -51,7 +61,14 @@ async def get_my_children(
     Sisteme giriş yapan velinin, `StudentParent` bağıyla kendisine bağlanmış 
     olan çocuklarını (öğrencilerini) listeler.
     """
-    return (await db.scalars(linked_children(current_user).order_by(User.first_name, User.id))).all()
+    query = linked_children(current_user).outerjoin(StudentProfile, and_(
+        StudentProfile.user_id == User.id, StudentProfile.tenant_id == current_user.tenant_id,
+        StudentProfile.is_deleted.is_(False),
+    )).with_only_columns(
+        User.id, User.first_name, User.last_name, User.email, User.is_active,
+        StudentProfile.class_branch, StudentProfile.target_university, StudentProfile.target_department,
+    ).order_by(User.first_name, User.id)
+    return (await db.execute(query)).mappings().all()
 
 
 @router.get("/child-sessions/{student_id}")
@@ -64,9 +81,7 @@ async def get_child_study_sessions(
     Velinin, sadece kendi çocuğuna (student_id) ait olan etüt seanslarını 
     görmesini sağlar.
     """
-    child = await db.scalar(linked_children(current_user).with_only_columns(User.id).where(User.id == student_id))
-    if not child:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Öğrenci bu veliye bağlı değil.")
+    await require_child(db, current_user, student_id)
 
     sessions_stmt = (
         select(StudySession, Classroom.name, StudySessionStudent.attendance_status).select_from(StudySession)

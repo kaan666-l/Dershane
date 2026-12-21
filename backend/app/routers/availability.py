@@ -10,26 +10,27 @@ from __future__ import annotations
 
 import io
 import uuid
-from datetime import time
+from datetime import datetime, time, timezone
 import pandas as pd
 import pdfplumber
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.database import get_db_session
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.models.etut import TeacherAvailability
+from ..services.study_calendar import check_teacher, conflicts, retire
 
 router = APIRouter(prefix="/availability", tags=["Teacher Availability"])
 
 
 class AvailabilityCreate(BaseModel):
     teacher_id: uuid.UUID
-    day_of_week: int  # 0 = Pazartesi, 1 = Salı, ..., 6 = Pazar
+    day_of_week: int = Field(ge=0, le=6)  # 0 = Pazartesi, 1 = Salı, ..., 6 = Pazar
     start_time: time
     end_time: time
 
@@ -45,6 +46,40 @@ class AvailabilityOut(BaseModel):
     end_time: time
 
 
+@router.get("/", response_model=list[AvailabilityOut])
+async def list_availability(
+    teacher_id: uuid.UUID,
+    actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    if actor.role == UserRole.OGRETMEN and actor.id != teacher_id:
+        raise HTTPException(403, "Yalnızca kendi programınızı görebilirsiniz.")
+    return (await db.scalars(select(TeacherAvailability).where(
+        TeacherAvailability.tenant_id == actor.tenant_id, TeacherAvailability.teacher_id == teacher_id,
+        TeacherAvailability.is_deleted.is_(False),
+    ).order_by(TeacherAvailability.day_of_week, TeacherAvailability.start_time))).all()
+
+
+@router.get("/check")
+async def check_slot(
+    teacher_id: uuid.UUID, start_datetime: AwareDatetime, end_datetime: AwareDatetime,
+    actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    if actor.role == UserRole.OGRETMEN and actor.id != teacher_id:
+        raise HTTPException(403, "Yalnızca kendi programınızı kontrol edebilirsiniz.")
+    await check_teacher(db, actor.tenant_id, teacher_id)
+    key = (teacher_id, start_datetime, end_datetime)
+    blocked = await conflicts(db, actor.tenant_id, {key})
+    return {"blocked_reason": blocked.get(key)}
+
+
+@router.delete("/{record_id}", status_code=204)
+async def remove_availability(record_id: uuid.UUID, actor: User = Depends(require_roles([UserRole.MUDUR])),
+                              db: AsyncSession = Depends(get_db_session)):
+    await retire(db, TeacherAvailability, actor.tenant_id, record_id)
+
+
 @router.post("/", response_model=AvailabilityOut, status_code=status.HTTP_201_CREATED)
 async def create_teacher_availability(
     payload: AvailabilityCreate,
@@ -53,21 +88,16 @@ async def create_teacher_availability(
 ) -> TeacherAvailability:
     """Müdür, kurumundaki bir öğretmen için haftanın belirli bir günü müsaitlik aralığı ekler."""
     
-    teacher = (
-        await db.execute(
-            select(User).where(
-                User.id == payload.teacher_id,
-                User.tenant_id == current_user.tenant_id,
-                User.role == UserRole.OGRETMEN,
-            )
-        )
-    ).scalar_one_or_none()
-
-    if not teacher:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Öğretmen bulunamadı veya bu kurumda geçerli bir öğretmen değil.",
-        )
+    if (payload.start_time.tzinfo or payload.end_time.tzinfo or payload.end_time <= payload.start_time):
+        raise HTTPException(422, "Müsaitlik saatlerini TSİ ile ve artan sırada girin.")
+    await check_teacher(db, current_user.tenant_id, payload.teacher_id, lock=True)
+    if await db.scalar(select(TeacherAvailability.id).where(
+        TeacherAvailability.tenant_id == current_user.tenant_id,
+        TeacherAvailability.teacher_id == payload.teacher_id,
+        TeacherAvailability.is_deleted.is_(False), TeacherAvailability.day_of_week == payload.day_of_week,
+        TeacherAvailability.start_time < payload.end_time, TeacherAvailability.end_time > payload.start_time,
+    ).limit(1)):
+        raise HTTPException(409, "Bu saatlerde zaten müsaitlik kaydı var.")
 
     new_availability = TeacherAvailability(
         tenant_id=current_user.tenant_id,
@@ -93,34 +123,20 @@ async def upload_teacher_availability_document(
 ):
     """
     Müdürün yüklediği ders programından (dolu saatler) yola çıkarak, 
-    kurum çalışma saatleri (08:00 - 18:00) arasındaki boş saatleri 
+    kurum çalışma saatleri (08:00 - 19:00) arasındaki boş saatleri
     öğretmenin müsaitliği olarak otomatik türetir ve kaydeder.
     """
-    filename = file.filename.lower()
+    filename = (file.filename or "").lower()
     if not filename.endswith(('.xlsx', '.xls', '.pdf')):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, 
             detail="Lütfen geçerli bir Excel (.xlsx, .xls) veya PDF (.pdf) dosyası yükleyin."
         )
 
-    # Öğretmen kontrolü
-    teacher = (
-        await db.execute(
-            select(User).where(
-                User.id == teacher_id,
-                User.tenant_id == current_user.tenant_id,
-                User.role == UserRole.OGRETMEN,
-            )
-        )
-    ).scalar_one_or_none()
-
-    if not teacher:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Öğretmen bulunamadı veya bu kurumda geçerli bir öğretmen değil.",
-        )
-
-    contents = await file.read()
+    await check_teacher(db, current_user.tenant_id, teacher_id, lock=True)
+    contents = await file.read(5 * 1024 * 1024 + 1)
+    if len(contents) > 5 * 1024 * 1024:
+        raise HTTPException(413, "Dosya en fazla 5 MB olabilir.")
     busy_records = []
 
     try:
@@ -135,6 +151,8 @@ async def upload_teacher_availability_document(
                         detail=f"Excel dosyasında eksik zorunlu sütun: '{col}'"
                     )
             for _, row in df.iterrows():
+                if not float(row["day_of_week"]).is_integer():
+                    raise HTTPException(400, "Gün bir tam sayı olmalı.")
                 busy_records.append({
                     "day_of_week": int(row["day_of_week"]),
                     "start_time": pd.to_datetime(str(row["start_time"])).time(),
@@ -180,8 +198,14 @@ async def upload_teacher_availability_document(
 
         # Günlere göre (0-6) dolu saatleri grupla
         days_busy = {i: [] for i in range(7)}
+        if not busy_records:
+            raise HTTPException(400, "Program boş.")
         for b in busy_records:
-            days_busy[b["day_of_week"]].append((b["start_time"], b["end_time"]))
+            start, end = b["start_time"], b["end_time"]
+            if b["day_of_week"] not in days_busy or start >= end:
+                raise HTTPException(400, "Gün 0–6 arasında ve bitiş başlangıçtan sonra olmalı.")
+            if start < WORK_END and end > WORK_START:
+                days_busy[b["day_of_week"]].append((max(start, WORK_START), min(end, WORK_END)))
 
         free_records = []
         for day, intervals in days_busy.items():
@@ -209,6 +233,13 @@ async def upload_teacher_availability_document(
                 })
 
         # --- 4) TÜRETİLEN BOŞ SAATLERİ VERİTABANINA KAYDET ---
+        if not free_records:
+            raise HTTPException(400, "Boş aralık bulunamadı. Mevcut program korunuyor.")
+        # A second import must not keep obsolete free slots.
+        await db.execute(update(TeacherAvailability).where(
+            TeacherAvailability.tenant_id == current_user.tenant_id,
+            TeacherAvailability.teacher_id == teacher_id, TeacherAvailability.is_deleted.is_(False),
+        ).values(is_deleted=True, deleted_at=datetime.now(timezone.utc)))
         added_count = 0
         for rec in free_records:
             new_availability = TeacherAvailability(
@@ -224,11 +255,8 @@ async def upload_teacher_availability_document(
         await db.commit()
         return {"message": f"Ders programı analiz edildi. Dolu saatler hariç tutularak {added_count} adet boş müsaitlik zaman dilimi başarıyla türetilip kaydedildi."}
 
-    except HTTPException as he:
-        raise he
-    except Exception as e:
+    except HTTPException:
+        raise
+    except Exception as exc:
         await db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, 
-            detail=f"Ders programı işlenirken hata oluştu: {str(e)}"
-        )
+        raise HTTPException(400, "Program okunamadı. Dosya biçimini ve saatleri kontrol edin.") from exc
