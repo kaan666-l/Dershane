@@ -10,19 +10,19 @@ from openpyxl import Workbook
 from sqlalchemy import text
 
 from backend.app.services.study_calendar import ISTANBUL
-from backend.app.tests.test_attendance_accounts import account_fixture
+from backend.app.tests.test_attendance_accounts import account_fixture, email_for, scope
 
 pytestmark = pytest.mark.asyncio
 
 
 @pytest_asyncio.fixture
 async def portal(monkeypatch):
-    async with account_fixture(monkeypatch) as (app, conn, ids, password, _):
+    async with account_fixture(monkeypatch) as (app, conn, ids, password, _, _):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as api:
             async def login(index):
                 api.headers.pop("Authorization", None)
                 response = await api.post("/auth/login", json={
-                    "email": f"account{index}@example.com", "password": password,
+                    "email": email_for(ids[index]), "password": password,
                 })
                 assert response.status_code == 200
                 api.headers["Authorization"] = "Bearer " + response.json()["access_token"]
@@ -130,12 +130,12 @@ async def test_inbox_settings_and_children(portal):
     assert {c["id"] for c in (await api.get("/parent/my-children")).json()} == {ids[2], ids[6]}
     assert (await api.get(url)).status_code == 403
     assert (await api.post("/classrooms/", json=classroom)).status_code == 403
+    await scope(conn, (await api.get("/users/me")).json()["tenant_id"])
     for index in [3, 3, 1]:
         await conn.execute(text("""
-            INSERT INTO pg_temp.notifications (id, tenant_id, user_id, title, message, type, is_read)
-            SELECT :nid, tenant_id, id, 'Test', 'Test', 'SYSTEM', false FROM pg_temp.users WHERE id=:uid
+            INSERT INTO public.notifications (id, tenant_id, user_id, title, message, type, is_read)
+            SELECT :nid, tenant_id, id, 'Test', 'Test', 'SYSTEM', false FROM public.users WHERE id=:uid
         """), {"nid": uuid4(), "uid": ids[index]})
-    await conn.commit()
     inbox = "/notifications/"
     rows = (await api.get(inbox)).json()
     assert len(rows) == 2
@@ -151,11 +151,11 @@ async def test_inbox_settings_and_children(portal):
 async def test_parent_switches_students(portal):
     api, login, ids, conn = portal
     assert (await api.post("/users/link-parent", json=dict(student_id=ids[6], parent_id=ids[3]))).status_code == 201
+    await scope(conn, (await api.get("/users/me")).json()["tenant_id"])
     await conn.execute(text("""
-        INSERT INTO pg_temp.contracts (id, tenant_id, student_id, total_amount, installment_count)
-        SELECT :id, tenant_id, id, 100, 1 FROM pg_temp.users WHERE id=:student
+        INSERT INTO public.contracts (id, tenant_id, student_id, total_amount, installment_count)
+        SELECT :id, tenant_id, id, 100, 1 FROM public.users WHERE id=:student
     """), {"id": uuid4(), "student": ids[6]})
-    await conn.commit()
     hw = dict(title="Test", description="Test", due_date="2026-09-01T10:00:00+03:00")
     assert (await api.post("/homeworks/", json=dict(hw, student_ids=[ids[6]]))).status_code == 201
     assert (await api.post("/homeworks/", json=dict(hw, student_ids=[ids[5]]))).status_code == 404

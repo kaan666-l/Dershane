@@ -8,30 +8,20 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from dotenv import load_dotenv
 
-from backend.app.database import Base
-import backend.app.models
-# Finans (veya diğer yeni eklediğin) modellerin buraya import edildiğinden emin olalım:
-try:
-    from backend.app.finance import models as finance_models  # Modül yoluna göre burayı ayarlayabilirsin
-except ImportError:
-    pass
-
-# Proje ana dizinini ekle
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
-
-# .env dosyasını yükle
 load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
 
 from backend.app.database import Base
 import backend.app.models
+import backend.app.finance.models
 
 config = context.config
 
-database_url = os.getenv("DATABASE_URL")
+database_url = os.getenv("MIGRATION_DATABASE_URL") or os.getenv("DATABASE_URL")
 if database_url:
-    config.set_main_option("sqlalchemy.url", database_url)
+    config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 
 fileConfig(config.config_file_name)
 target_metadata = Base.metadata
@@ -56,7 +46,7 @@ async def run_async_migrations() -> None:
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
+        poolclass=pool.NullPool, hide_parameters=True,
     )
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

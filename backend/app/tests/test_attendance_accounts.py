@@ -17,47 +17,54 @@ from backend.app.routers import (
 from backend.app.security import hash_password
 
 
+async def scope(conn, tenant):
+    await conn.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
+                       {"tenant": str(tenant) if tenant else ""})
+
+
+def email_for(user_id):
+    return f"account-{user_id}@example.com"
+
+
 @asynccontextmanager
 async def account_fixture(monkeypatch):
-    # Temporary copies disappear with this connection, including committed test data.
+    # Use the real policies, constraints and grants. Request commits release savepoints;
+    # closing the connection rolls back the outer transaction and all synthetic data.
     engine = create_async_engine(database.engine.url, poolclass=NullPool, hide_parameters=True)
     async with engine.connect() as conn:
-        for table in ("tenants", "users", "student_profiles", "teacher_profiles", "student_parents",
-                      "study_sessions", "study_session_students", "classrooms", "teacher_leaves",
-                      "tenant_holidays", "teacher_availabilities", "notifications", "device_tokens",
-                      "contracts", "installments", "homeworks", "homework_submissions"):
-            await conn.execute(text(
-                f"CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)"
-            ))
-        factory = async_sessionmaker(conn, expire_on_commit=False, autoflush=False)
+        await conn.begin()
+        factory = async_sessionmaker(conn, expire_on_commit=False, autoflush=False,
+                                     join_transaction_mode="create_savepoint")
         monkeypatch.setattr(database, "AsyncSessionLocal", factory)
         monkeypatch.setattr(middleware, "AsyncSessionLocal", factory)
         home, away = uuid4(), uuid4()
         for tenant in (home, away):
+            await scope(conn, tenant)
             await conn.execute(text("""
-                INSERT INTO pg_temp.tenants(id, name, subdomain) VALUES (:id, 'Fixture', :name)
+                INSERT INTO public.tenants(id, name, subdomain) VALUES (:id, 'Fixture', :name)
             """), dict(id=tenant, name=tenant.hex))
         roles = ["OGRETMEN", "MUDUR", "OGRENCI", "VELI", "OGRETMEN", "MUDUR", "OGRENCI", "OGRENCI"]
         ids = [uuid4() for _ in roles]
         password = uuid4().hex
         digest = hash_password(password)
         for index, role in enumerate(roles):
+            await scope(conn, away if index == 5 else home)
             await conn.execute(text("""
-                INSERT INTO pg_temp.users
+                INSERT INTO public.users
                     (id, tenant_id, first_name, last_name, email, password_hash, role, is_active)
                 VALUES (:id, :tenant, :name, 'Test', :email, :digest, :role, true)
             """), dict(id=ids[index], tenant=away if index == 5 else home, name=f"Account {index}",
-                       email=f"account{index}@example.com", digest=digest, role=role))
+                       email=email_for(ids[index]), digest=digest, role=role))
         await conn.execute(text("""
-            INSERT INTO pg_temp.student_parents(id, tenant_id, student_id, parent_id)
+            INSERT INTO public.student_parents(id, tenant_id, student_id, parent_id)
             VALUES (:id, :tenant, :student, :parent)
         """), dict(id=uuid4(), tenant=home, student=ids[2], parent=ids[3]))
-        await conn.commit()
+        await scope(conn, None)
         app = FastAPI()
         app.add_middleware(middleware.TenantResolutionMiddleware)
         for module in (auth, users, parent, study_sessions, availability, holidays, classrooms, notifications, settings, homework, portal):
             app.include_router(module.router)
-        yield app, conn, [str(i) for i in ids], password, str(away)
+        yield app, conn, [str(i) for i in ids], password, str(away), home
 
 
 def test_attendance_across_accounts(monkeypatch):
@@ -65,12 +72,12 @@ def test_attendance_across_accounts(monkeypatch):
 
 
 async def check_accounts(monkeypatch):
-    async with account_fixture(monkeypatch) as (app, conn, ids, password, away):
+    async with account_fixture(monkeypatch) as (app, conn, ids, password, away, home):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as api:
             async def login(index):
                 api.headers.pop("Authorization", None)
                 login_result = await api.post("/auth/login", json={
-                    "email": f"account{index}@example.com", "password": password,
+                    "email": email_for(ids[index]), "password": password,
                 })
                 assert login_result.status_code == 200
                 api.headers["Authorization"] = "Bearer " + login_result.json()["access_token"]
@@ -95,13 +102,13 @@ async def check_accounts(monkeypatch):
                 payload = dict(student_id=ids[2], status=mark, note=f"Not {n}")
                 assert (await api.put(f"{path}/{sid}/attendance", json=payload)).status_code == 200
                 table, column = ("study_sessions", "id") if n < 2 else ("study_session_students", "session_id")
+                await scope(conn, home)
                 saved = (await conn.execute(text(
-                    f"SELECT attendance_status, attendance_note FROM pg_temp.{table} "
+                    f"SELECT attendance_status, attendance_note FROM public.{table} "
                     f"WHERE {column}=:id AND student_id=:student"
                 ), dict(id=sid, student=ids[2]))).one()
                 assert tuple(saved) == (mark, f"Not {n}")
-                assert not await conn.scalar(text("SELECT nullif(current_setting('app.current_tenant_id', true),'')"))
-                await conn.commit()
+                await scope(conn, None)
 
             roster = f"{path}/{created[2]}/attendance"
             assert await login(1) == "MUDUR"

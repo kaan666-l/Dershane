@@ -1,9 +1,12 @@
+from uuid import uuid4
+
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.jwt import create_access_token
-from backend.app.database import current_tenant_id_ctx, get_db_session
+from backend.app.database import bind_tenant, get_db_session
 from backend.app.models import Tenant, User, UserRole
 from backend.app.schemas import Token, UserLogin, UserRegister
 from backend.app.security import hash_password, verify_password
@@ -15,24 +18,18 @@ router = APIRouter(prefix="/auth", tags=["Auth"])
 async def register_tenant(
     data: UserRegister, db: AsyncSession = Depends(get_db_session)
 ):
-    # Subdomain benzersizlik kontrolü
-    existing = await db.execute(
-        select(Tenant).where(
-            Tenant.subdomain == data.subdomain.lower().strip()
-        )
-    )
-    if existing.scalar_one_or_none():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Bu subdomain başka bir dershane tarafından kullanılıyor.",
-        )
-
-    # 1. Yeni Tenant oluştur
-    new_tenant = Tenant(
-        name=data.tenant_name, subdomain=data.subdomain.lower().strip()
-    )
+    # Allocate the tenant before the first INSERT. The unique index also handles concurrent signups.
+    tenant_id = uuid4()
+    await bind_tenant(db, tenant_id)
+    new_tenant = Tenant(id=tenant_id, name=data.tenant_name, subdomain=data.subdomain.lower().strip())
     db.add(new_tenant)
-    await db.flush()  # Tenant ID üretimi için
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        if exc.orig.sqlstate == "23505":
+            raise HTTPException(400, "Bu subdomain başka bir dershane tarafından kullanılıyor.") from exc
+        raise
 
     # 2. Kurum Müdürü (Admin) kullanıcısını oluştur
     new_user = User(
@@ -57,36 +54,29 @@ async def register_tenant(
 
 @router.post("/login", response_model=Token)
 async def login(data: UserLogin, db: AsyncSession = Depends(get_db_session)):
-    tenant_id = current_tenant_id_ctx.get()
-    
-    # The login route runs before a verified tenant context exists.
+    email = data.email.strip().lower()
+    code = (data.subdomain or "").strip().lower() or None
+    candidates = (await db.scalars(
+        text("SELECT * FROM public.login_tenants(:email, :code)"), {"email": email, "code": code},
+    )).all()
+    if len(candidates) > 1:
+        raise HTTPException(400, "Giriş için kurum kodunu da belirtin.")
+    if not candidates:
+        raise HTTPException(401, "E-posta veya şifre hatalı.")
+    tenant_id = candidates[0]
+    await bind_tenant(db, tenant_id)
     stmt = select(User).join(Tenant, Tenant.id == User.tenant_id).where(
-        User.email == data.email.strip().lower(), User.is_deleted.is_(False),
+        User.tenant_id == tenant_id, User.email == email, User.is_deleted.is_(False),
         Tenant.is_active.is_(True), Tenant.is_deleted.is_(False),
     )
-    if tenant_id:
-        stmt = stmt.where(User.tenant_id == tenant_id)
-    if data.subdomain:
-        stmt = stmt.where(Tenant.subdomain == data.subdomain.strip().lower())
-    matches = (await db.scalars(stmt.limit(2))).all()
-    if len(matches) > 1:
-        raise HTTPException(400, "Giriş için kurum kodunu da belirtin.")
-    user = matches[0] if matches else None
+    if code:
+        stmt = stmt.where(Tenant.subdomain == code)
+    user = await db.scalar(stmt)
 
     if not user or not verify_password(user.password_hash, data.password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="E-posta veya şifre hatalı.",
-        )
-
-    # 2. Eğer context'te tenant yoksa (Localhost testlerinde vb.), kullanıcının kendi tenant_id'sini baz al
-    if not tenant_id:
-        tenant_id = user.tenant_id
-
-    if not tenant_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Giriş yapabilmek için ilgili dershane subdomain'i üzerinden istek atmalısınız.",
         )
 
     if not user.is_active:

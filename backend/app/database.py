@@ -90,9 +90,9 @@ AsyncSessionLocal = async_sessionmaker(
 def set_transaction_tenant(session, transaction, connection):
     """SET LOCAL expires on commit, including commits made inside a route."""
     tenant = session.info.get("request_tenant")
-    if tenant is not None and not transaction.nested:
+    if not transaction.nested:
         connection.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
-                           {"tenant": str(tenant)})
+                           {"tenant": str(tenant) if tenant is not None else ""})
 
 
 @event.listens_for(Session, "do_orm_execute")
@@ -117,6 +117,18 @@ def validate_request_writes(session, flush_context, instances):
             continue
         if row.tenant_id != tenant or (row not in session.new and inspect(row).attrs.tenant_id.history.has_changes()):
             raise ValueError("Kurum dışı kayıt değiştirilemez.")
+
+
+async def bind_tenant(db: AsyncSession, tenant_id: uuid.UUID) -> None:
+    """Pin one tenant to this session, including an already open login transaction."""
+    existing = db.info.get("request_tenant")
+    if existing is not None and existing != tenant_id:
+        raise ValueError("Kurum bağlamı değiştirilemez.")
+    if existing is None:
+        db.info["request_tenant"] = tenant_id
+        if db.in_transaction():
+            await db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
+                             {"tenant": str(tenant_id)})
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
