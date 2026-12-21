@@ -1,12 +1,14 @@
 from collections import defaultdict
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 import holidays
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
+from ..models.etut import ClassSchedule as Lesson, StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member
+from ..models.user import StudentProfile
 from ..models import TeacherAvailability, TeacherLeave, TenantHoliday, User, UserRole
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
@@ -17,9 +19,10 @@ def official_days(year, category):
     return holidays.TR(years=year, categories=category, language="tr", expand=False)
 
 
-async def check_teacher(db, tenant, teacher_id, lock=False):
+async def check_teacher(db, tenant, teacher_id, lock=False, allow_coach=True):
+    roles = [UserRole.OGRETMEN, UserRole.OGRENCI_KOCU] if allow_coach else [UserRole.OGRETMEN]
     query = select(User.id).where(
-        User.tenant_id == tenant, User.id == teacher_id, User.role == UserRole.OGRETMEN,
+        User.tenant_id == tenant, User.id == teacher_id, User.role.in_(roles),
         User.is_active.is_(True), User.is_deleted.is_(False),
     )
     if not await db.scalar(query.with_for_update() if lock else query):
@@ -59,21 +62,7 @@ async def conflicts(db, tenant, slots):
     teachers = {teacher for teacher, _, _ in slots}
     first = min(start for _, start, _ in slots)
     last = max(end for _, _, end in slots)
-    windows, leaves = defaultdict(list), defaultdict(list)
-    for row in await db.scalars(select(TeacherAvailability).where(
-        TeacherAvailability.tenant_id == tenant, TeacherAvailability.teacher_id.in_(teachers),
-        TeacherAvailability.is_deleted.is_(False),
-    ).order_by(TeacherAvailability.start_time)):
-        windows[row.teacher_id].append((row.day_of_week, row.start_time, row.end_time))
-
-    def overlapping(model):
-        return select(model).where(model.tenant_id == tenant, model.is_deleted.is_(False),
-                                   model.start_datetime < last, model.end_datetime > first)
-
-    closed = [(r.start_datetime, r.end_datetime, f"Kurum tatili · {r.name}")
-              for r in await db.scalars(overlapping(TenantHoliday))]
-    for row in await db.scalars(overlapping(TeacherLeave).where(TeacherLeave.teacher_id.in_(teachers))):
-        leaves[row.teacher_id].append((row.start_datetime, row.end_datetime, "Öğretmen izinli."))
+    windows, closed, leaves = await calendar_data(db, tenant, teachers, first, last)
     result = {}
     for teacher, start, end in slots:
         reason = conflict(start, end, closed + leaves[teacher], windows[teacher])
@@ -101,3 +90,85 @@ async def retire(db, model, tenant, row_id):
     row.is_deleted = True
     row.deleted_at = datetime.now(timezone.utc)
     await db.commit()
+
+
+async def calendar_data(db, tenant, teachers, first, last):
+    windows, leaves = defaultdict(list), defaultdict(list)
+    for row in await db.scalars(select(TeacherAvailability).where(
+        TeacherAvailability.tenant_id == tenant, TeacherAvailability.teacher_id.in_(teachers),
+        TeacherAvailability.is_deleted.is_(False),
+    ).order_by(TeacherAvailability.start_time)):
+        windows[row.teacher_id].append((row.day_of_week, row.start_time, row.end_time))
+
+    def overlapping(model):
+        return select(model).where(model.tenant_id == tenant, model.is_deleted.is_(False),
+                                   model.start_datetime < last, model.end_datetime > first)
+
+    closed = [(r.start_datetime, r.end_datetime, f"Kurum tatili · {r.name}")
+              for r in await db.scalars(overlapping(TenantHoliday))]
+    for row in await db.scalars(overlapping(TeacherLeave).where(TeacherLeave.teacher_id.in_(teachers))):
+        leaves[row.teacher_id].append((row.start_datetime, row.end_datetime, "Öğretmen izinli."))
+    return windows, closed, leaves
+
+
+async def lesson_conflict(db, tenant, teacher, start, end, rooms):
+    local = start.astimezone(ISTANBUL)
+    return await db.scalar(select(Lesson.id).where(
+        Lesson.tenant_id == tenant, Lesson.day_of_week == local.weekday(),
+        or_(Lesson.teacher_id == teacher, Lesson.classroom_id.in_(rooms)),
+        Lesson.start_time < end.astimezone(ISTANBUL).time(), Lesson.end_time > local.time(),
+    ).limit(1))
+
+
+async def openings(db, tenant, teacher, day, days, room=None, student=None):
+    """Subtract busy intervals from the same weekly windows used at booking."""
+    first = datetime.combine(day, time.min, ISTANBUL)
+    last = first + timedelta(days=days)
+    windows, closed, leaves = await calendar_data(db, tenant, {teacher}, first, last)
+    intervals = [(l, r) for l, r, _ in closed + leaves[teacher]]
+    rooms = [room] if room else []
+    conditions = [Session.teacher_id == teacher]
+    if room:
+        conditions.append(Session.classroom_id == room)
+    if student:
+        rooms.extend(await db.scalars(select(StudentProfile.classroom_id).where(
+            StudentProfile.tenant_id == tenant, StudentProfile.user_id == student,
+            StudentProfile.is_deleted.is_(False))))
+        groups = select(Member.session_id).where(Member.tenant_id == tenant, Member.student_id == student)
+        conditions.extend([Session.student_id == student, Session.id.in_(groups)])
+    intervals.extend(await db.execute(select(Session.start_datetime, Session.end_datetime).where(
+        Session.tenant_id == tenant, Session.is_deleted.is_(False), Session.status != State.CANCELLED,
+        Session.start_datetime < last, Session.end_datetime > first, or_(*conditions))))
+    lessons = (await db.scalars(select(Lesson).where(
+        Lesson.tenant_id == tenant, or_(Lesson.teacher_id == teacher, Lesson.classroom_id.in_(rooms))))).all()
+    result = []
+    weekly = defaultdict(list)
+    for weekday, left, right in windows[teacher]:
+        ranges = weekly[weekday]
+        if ranges and ranges[-1][1] >= left:
+            ranges[-1] = (ranges[-1][0], max(right, ranges[-1][1]))
+        else:
+            ranges.append((left, right))
+    for index in range(days):
+        date = day + timedelta(days=index)
+        if date in official_days(date.year, "public"):
+            continue
+        midnight = datetime.combine(date, time.min, ISTANBUL)
+        limit = time(13) if date in official_days(date.year, "half_day") else time(23, 59)
+        if student:
+            midnight = max(midnight, datetime.now(ISTANBUL).replace(second=0, microsecond=0) + timedelta(minutes=1))
+        busy = intervals + [(datetime.combine(date, r.start_time, ISTANBUL),
+                             datetime.combine(date, r.end_time, ISTANBUL))
+                            for r in lessons if r.day_of_week == date.weekday()]
+        hours = weekly[date.weekday()] if windows[teacher] else [(time.min, limit)]
+        for left, right in hours:
+            cursor = max(midnight, datetime.combine(date, left, ISTANBUL))
+            finish = datetime.combine(date, min(right, limit), ISTANBUL)
+            for start, end in sorted(busy) + [(finish, finish)]:
+                if start > cursor and cursor < finish:
+                    result.append(dict(day=date, start=cursor.strftime("%H:%M"),
+                                       end=min(start, finish).astimezone(ISTANBUL).strftime("%H:%M")))
+                cursor = max(cursor, end.astimezone(ISTANBUL))
+                if cursor >= finish:
+                    break
+    return result

@@ -13,8 +13,9 @@ from openpyxl import Workbook
 from pypdfium2 import PdfDocument
 from sqlalchemy import text
 
+from backend.app.academics.payroll_service import PayrollService
 from backend.app.services import homework_files
-from backend.app.services.study_calendar import ISTANBUL
+from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import account_fixture, email_for, scope
 
 pytestmark = pytest.mark.asyncio
@@ -53,6 +54,8 @@ async def test_calendar_and_attendance(portal):
     adjacent = dict(window, start_time="09:30", end_time="10:00")
     assert (await api.post("/availability/", json=adjacent)).status_code == 201
     assert (await api.get("/availability/check", params=slot)).json()["blocked_reason"] is None
+    free = await api.get("/availability/openings", params=dict(**teacher, day="2024-06-03"))
+    assert free.json() == [dict(day="2024-06-03", start="09:00", end="10:00")]
     result = await api.post(assign, json=request)
     assert result.status_code == 201
     roster = "/study-sessions/" + result.json()["id"] + "/attendance"
@@ -252,7 +255,7 @@ async def test_homework_files(portal, pdf_store):
     saved = (await api.put(delivery, files=answer)).json()
     invalid = {"file": ("a.pdf", b"not a PDF", "application/pdf")}
     assert (await api.put(delivery, files=invalid)).status_code == 415
-    assert saved["status"] == "COMPLETED" and saved["submitted_at"]
+    assert saved["status"] == "PENDING" and saved["submitted_at"]
     assert (await api.get(delivery)).content == answer["file"][1]
     assert (await api.get("/homeworks/student/" + ids[2])).json()[0]["delivery"] == saved["delivery"]
     await login(6)
@@ -276,7 +279,10 @@ async def test_homework_files(portal, pdf_store):
     rows = (await api.get(roster)).json()
     assert [r["student_id"] for r in rows if r["submitted_at"]] == [ids[2]]
     assert (await api.get(delivery)).content == answer["file"][1]
-    assert (await api.patch(submission, json={"status": "PENDING"})).status_code == 200
+    assert next(r for r in rows if r["student_id"] == ids[2])["status"] == "PENDING"
+    assert (await api.patch(submission, json={"status": "COMPLETED"})).status_code == 200
+    reviewed = (await api.get(roster)).json()
+    assert next(r for r in reviewed if r["student_id"] == ids[2])["status"] == "COMPLETED"
     assert (await api.put(attachment, files=invalid)).status_code == 415
     assert (await api.get(attachment)).content == sheet["file"][1]
     assert (await api.put(attachment, files=answer)).status_code == 200
@@ -370,3 +376,161 @@ async def test_guidance_role_access(portal):
         assert (await api.patch("/users/" + ids[4] + "/role", json={"role": role})).status_code == 200
         await login(4)
         assert (await api.get(path)).json() == expected
+
+
+async def test_weekly_lessons_and_linked_children(portal):
+    api, login, ids, conn = portal
+    tenant = (await api.get("/users/me")).json()["tenant_id"]
+    room = (await api.post("/classrooms/", json={"name": "12-A", "capacity": 18})).json()["id"]
+    await scope(conn, tenant)
+    await conn.execute(text("INSERT INTO student_profiles (user_id,tenant_id,classroom_id) VALUES (:u,:t,:r)"),
+                       dict(u=ids[2], t=tenant, r=room))
+    await conn.execute(text("INSERT INTO student_parents(id,tenant_id,student_id,parent_id) VALUES (:i,:t,:u,:p)"),
+                       dict(i=uuid4(), u=ids[6], p=ids[3], t=tenant))
+    await scope(conn, None)
+    path = "/class-schedules/"
+    lesson = dict(teacher_id=ids[0], classroom_id=room, day_of_week=0, start_time="09:30",
+                  end_time="10:30", subject="Fen")
+    window = dict(teacher_id=ids[0], day_of_week=0, start_time="09:00", end_time="12:00")
+    assert (await api.post("/availability/", json=window)).status_code == 201
+    day = "2024-06-03"
+    leave = dict(teacher_id=ids[0], **interval(day, "11:00", "11:30"))
+    assert (await api.post("/holidays/teacher-leaves", json=leave)).status_code == 201
+    assert (await api.post("/holidays/", json=dict(name="Kurum", **interval(day, "11:30", "12:00")))).status_code == 201
+    await login(0)
+    assert (await api.post(path, json=dict(lesson, teacher_id=ids[4]))).status_code == 403
+    created = await api.post(path, json=lesson)
+    assert created.status_code == 201
+    detail = path + created.json()["id"]
+    assert (await api.post(path, json=lesson)).status_code == 409
+    assert (await api.get(path)).json()[0]["subject"] == "Fen"
+    study = dict(teacher_id=ids[0], student_id=ids[2], subject="Fizik", **interval(day))
+    assert (await api.post("/study-sessions/assign", json=study)).status_code == 400
+    study.update(interval(day, "10:30", "10:45"))
+    assert (await api.post("/study-sessions/assign", json=study)).status_code == 201
+    params = dict(day=day, teacher_id=ids[0])
+    slots = (await api.get("/availability/openings", params=params)).json()
+    assert [(s["start"], s["end"]) for s in slots] == [("09:00", "09:30"), ("10:45", "11:00")]
+    assert (await api.get("/availability/openings", params=dict(params, day="2024-04-23"))).json() == []
+    await login(4)
+    assert (await api.delete(detail)).status_code == 404
+    await login(2)
+    assert (await api.get("/users/me")).json()["classroom_name"] == "12-A"
+    assert (await api.get(path)).json()[0]["classroom_id"] == room
+    assert (await api.get(path, params={"classroom_id": str(uuid4())})).status_code == 403
+    assert (await api.post(path, json=lesson)).status_code == 403
+    assert ids[0] in [r["id"] for r in (await api.get("/availability/teachers")).json()]
+    await login(3)
+    for child, count in ((2, 1), (6, 0), (2, 1)):
+        assert len((await api.get(path, params={"student_id": ids[child]})).json()) == count
+    assert (await api.get(path, params={"student_id": ids[7]})).status_code == 403
+    await login(5)
+    assert (await api.get(path)).json() == []
+    assert (await api.delete(detail)).status_code == 404
+    assert (await api.post(path, json=lesson)).status_code == 404
+    await login(1)
+    assert (await api.delete(detail)).status_code == 204
+
+
+async def test_guidance_read_only_student_list(portal):
+    api, login, ids, _ = portal
+    assert (await api.patch(f"/users/{ids[4]}/role", json={"role": "REHBERLIKCI"})).status_code == 200
+    await login(4)
+    assert (await api.get("/users/me")).json()["tenant_name"] == "Fixture"
+    assert {u["id"] for u in (await api.get("/users/")).json()} == {ids[2], ids[6], ids[7]}
+    assert (await api.get("/users/?role=MUDUR")).status_code == 403
+    assert (await api.delete(f"/users/{ids[2]}")).status_code == 403
+    assert (await api.patch(f"/users/{ids[2]}/role", json={"role": "MUDUR"})).status_code == 403
+    assert (await api.post(f"/api/v1/finance/installments/{uuid4()}/manual-pay")).status_code == 403
+
+
+async def test_coach_meeting_and_attendance(portal):
+    api, login, ids, conn = portal
+    assert (await api.patch(f"/users/{ids[4]}/role", json={"role": "OGRENCI_KOCU"})).status_code == 200
+    window = dict(teacher_id=ids[4], day_of_week=0, start_time="09:00", end_time="12:00")
+    assert (await api.post("/availability/", json=window)).status_code == 201
+    await login(4)
+    base = "/study-sessions"
+    options = (await api.get(base + "/assignment-options")).json()
+    assert [t["id"] for t in options["teachers"]] == [ids[4]]
+    day = "2024-06-03"
+    meeting = dict(teacher_id=ids[4], student_id=ids[2], subject="Koçluk", **interval(day))
+    for change, code in [({"teacher_id": ids[0]}, 403), ({"student_id": ids[5]}, 404),
+                         (interval(day, "08:00", "09:00"), 400)]:
+        assert (await api.post(base + "/assign", json={**meeting, **change})).status_code == code
+    created = await api.post(base + "/assign", json=meeting)
+    assert created.status_code == 201
+    assert (await api.post(base + "/assign", json=meeting)).status_code == 400
+    slots = await api.get("/availability/openings", params=dict(day=day, teacher_id=ids[4]))
+    assert slots.json() == [dict(day=day, start="10:00", end="12:00")]
+    roster = base + "/" + created.json()["id"] + "/attendance"
+    mark = dict(student_id=ids[2], status="absent", note="Görüşme")
+    assert (await api.put(roster, json=mark)).status_code == 200
+    assert (await api.get(roster)).json()[0]["note"] == "Görüşme"
+    await login(0)
+    assert (await api.get(roster)).status_code == 404
+    await login(2)
+    assert (await api.get(base + "/schedule")).json()[0]["is_coaching"]
+    history = (await api.get(base + "/reports/attendance")).json()
+    assert history["absent_count"] == 1 and history["records"][0]["subject"] == "Koçluk"
+    await login(4)
+    assert (await api.put(roster, json=dict(mark, status="present"))).status_code == 200
+    tenant = (await api.get("/users/me")).json()["tenant_id"]
+    await scope(conn, tenant)
+    payroll = await PayrollService.calculate_teacher_payroll(conn, tenant, ids[4], 1)
+    assert payroll["completed_lessons_count"] == 0
+
+
+async def test_public_institution_prefix_and_permissions(portal):
+    api, _, _, conn = portal
+    api.headers.clear()
+    for name in ["Kar", "Kir", "Kar kapalı", "K%_"]:
+        tenant = uuid4()
+        await scope(conn, tenant)
+        await conn.execute(text("INSERT INTO tenants (id,name,subdomain,is_active) VALUES (:id,:name,:code,:active)"),
+                           dict(id=tenant, name=name, code=tenant.hex, active="kapalı" not in name))
+    await scope(conn, None)
+    check = await conn.execute(text("""
+        SELECT r.rolname, r.rolcanlogin, r.rolsuper, r.rolbypassrls, p.prosecdef, p.proconfig,
+               has_function_privilege(current_user,p.oid,'EXECUTE'),
+               EXISTS (SELECT FROM aclexplode(p.proacl) a WHERE a.grantee=0)
+        FROM pg_proc p JOIN pg_roles r ON p.proowner=r.oid
+        WHERE p.oid='public.search_institutions(text)'::regprocedure
+    """))
+    assert tuple(check.one()) == ("dershane_lookup", False, False, False, True,
+                                  ["search_path=pg_catalog, pg_temp"], True, False)
+    for i in range(30):
+        prefix = ["k", "KA", "k%_", "k_"][i % 4]
+        rows = (await api.get("/auth/institutions", params={"q": prefix})).json()
+        assert len(rows) <= 10 and all(set(r) == {"code", "name"} for r in rows)
+        names = {r["name"] for r in rows}
+        assert "Kar kapalı" not in names
+        assert ({"Kar", "Kir", "K%_"} & names) == [{"Kar", "Kir", "K%_"}, {"Kar"}, {"K%_"}, set()][i % 4]
+    assert (await api.get("/auth/institutions?q=k")).status_code == 429
+
+
+async def test_booking_uses_real_slots_and_coach_approval(portal):
+    api, login, ids, _ = portal
+    assert (await api.patch(f"/users/{ids[4]}/role", json={"role": "OGRENCI_KOCU"})).status_code == 200
+    day = datetime.now(ISTANBUL).date() + timedelta(days=1)
+    while day in official_days(day.year, "public"):
+        day += timedelta(days=1)
+    teacher = dict(teacher_id=ids[0])
+    window = dict(**teacher, day_of_week=day.weekday(), start_time="09:00", end_time="10:00")
+    assert (await api.post("/availability/", json=window)).status_code == 201
+    await login(2)
+    path = "/study-sessions"
+    params = dict(**teacher, day=day.isoformat())
+    assert (await api.get("/availability/openings", params=params)).json()[0]["start"] == "09:00"
+    result = await api.post(path + "/book", json=dict(**teacher, subject="Fizik", **interval(day)))
+    assert result.status_code == 201 and result.json()["status"] == "PENDING"
+    assert (await api.get("/availability/openings", params=params)).json() == []
+    assert (await api.get(path + "/requests")).status_code == 403
+    await login(4)
+    pending = (await api.get(path + "/requests")).json()
+    assert [r["id"] for r in pending] == [result.json()["id"]]
+    response = await api.patch(path + "/" + pending[0]["id"] + "/approve")
+    assert response.status_code == 200 and response.json()["status"] == "CONFIRMED"
+    assert (await api.get(path + "/requests")).json() == []
+    await login(2)
+    assert (await api.get(path + "/schedule")).json()[0]["id"] == pending[0]["id"]

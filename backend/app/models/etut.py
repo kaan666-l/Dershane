@@ -14,6 +14,7 @@ from datetime import datetime, time
 from typing import Optional
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
@@ -31,6 +32,23 @@ from sqlalchemy.dialects.postgresql import ExcludeConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base, TenantIsolatedMixin, TimestampMixin
+
+
+class ClassSchedule(TenantIsolatedMixin, Base):
+    __tablename__ = "class_schedules"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    classroom_id: Mapped[uuid.UUID]
+    teacher_id: Mapped[uuid.UUID]
+    subject: Mapped[str] = mapped_column(String(200))
+    day_of_week: Mapped[int] = mapped_column(SmallInteger)
+    start_time: Mapped[time] = mapped_column(Time)
+    end_time: Mapped[time] = mapped_column(Time)
+
+    __table_args__ = (
+        CheckConstraint("day_of_week BETWEEN 0 AND 6 AND start_time < end_time"),
+        ForeignKeyConstraint(["tenant_id", "classroom_id"], ["classrooms.tenant_id", "classrooms.id"]),
+        ForeignKeyConstraint(["tenant_id", "teacher_id"], ["users.tenant_id", "users.id"]),
+    )
 
 
 class TeacherAvailability(TimestampMixin, TenantIsolatedMixin, Base):
@@ -93,6 +111,7 @@ class StudySession(TimestampMixin, TenantIsolatedMixin, Base):
     group_member_id: Mapped[Optional[uuid.UUID]] = mapped_column(PGUUID(as_uuid=True))
     classroom_id: Mapped[Optional[uuid.UUID]] = mapped_column(PGUUID(as_uuid=True), nullable=True)
     
+    is_coaching: Mapped[bool] = mapped_column(Boolean, server_default="false", default=False)
     subject: Mapped[str] = mapped_column(String(200), nullable=False)
     start_datetime: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     end_datetime: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

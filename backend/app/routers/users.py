@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..database import get_db_session
 from ..dependencies import CurrentUser, require_roles
 from ..models.classroom import Classroom
-from ..models import User, UserRole, StudentParent, StudentProfile, TeacherProfile
+from ..models import Tenant, User, UserRole, StudentParent, StudentProfile, TeacherProfile
 from ..security import get_password_hash
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -28,6 +28,8 @@ class UserOut(BaseModel):
 
     id: uuid.UUID
     tenant_id: uuid.UUID
+    tenant_name: str | None = None
+    classroom_name: str | None = None
     first_name: str
     last_name: str
     email: str
@@ -118,7 +120,7 @@ async def enrich_user_response(user: User, db: AsyncSession) -> dict:
 @router.get("/", response_model=List[UserOut])
 async def list_users(
     role: Optional[UserRole] = None,
-    current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRENCI_KOCU, UserRole.OGRETMEN])),
+    current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRENCI_KOCU, UserRole.OGRETMEN, UserRole.REHBERLIKCI])),
     db: AsyncSession = Depends(get_db_session),
 ):
     """
@@ -129,6 +131,11 @@ async def list_users(
         User.is_deleted == False
     )
 
+    if current_user.role == UserRole.REHBERLIKCI:
+        if role not in (None, UserRole.OGRENCI):
+            raise HTTPException(403, "Yalnız öğrenci listesine erişebilirsiniz.")
+        role = UserRole.OGRENCI
+        stmt = stmt.where(User.is_active.is_(True))
     if role:
         stmt = stmt.where(User.role == role)
 
@@ -150,6 +157,12 @@ async def read_current_user(
 ):
     """Giriş yapan kullanıcının kendi bilgilerini branş ve seviye bilgisiyle birlikte döner."""
     enriched = await enrich_user_response(current_user, db)
+    if enriched.get("classroom_id"):
+        enriched["classroom_name"] = await db.scalar(select(Classroom.name).where(
+            Classroom.id == enriched["classroom_id"], Classroom.tenant_id == current_user.tenant_id,
+            Classroom.is_deleted.is_(False)))
+    enriched["tenant_name"] = await db.scalar(select(Tenant.name).where(
+        Tenant.id == current_user.tenant_id, Tenant.is_deleted.is_(False)))
     return enriched
 
 

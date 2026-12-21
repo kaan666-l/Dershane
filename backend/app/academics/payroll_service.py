@@ -18,6 +18,7 @@ class PayrollService:
             select(StudySession).where(
                 StudySession.tenant_id == tenant_id,
                 StudySession.teacher_id == teacher_id,
+                StudySession.is_coaching.is_(False),
                 StudySession.status == StudySessionStatus.COMPLETED
             )
         )

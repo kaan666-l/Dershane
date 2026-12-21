@@ -1,4 +1,4 @@
-from backend.app.routers import auth, availability, classrooms, holidays, homework, notifications, parent, study_sessions, tenant
+from backend.app.routers import auth, availability, class_schedules, classrooms, holidays, homework, notifications, parent, study_sessions, tenant
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -56,6 +56,7 @@ app.include_router(availability.router)
 app.include_router(holidays.router)
 app.include_router(notifications.router)
 app.include_router(classrooms.router)
+app.include_router(class_schedules.router)
 app.include_router(parent.router)
 app.include_router(homework.router)
 app.include_router(tenant.router)

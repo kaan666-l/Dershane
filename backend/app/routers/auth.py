@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy import select, text
@@ -100,3 +100,13 @@ async def login(request: Request, data: UserLogin, db: AsyncSession = Depends(ge
         token_type="bearer",
         subdomain=tenant.subdomain if tenant else "",
     )
+
+
+@router.get("/institutions")
+@limiter.limit("30/minute")
+async def search_institutions(
+    request: Request, q: str = Query(min_length=1, max_length=100),
+    db: AsyncSession = Depends(get_db_session),
+):
+    result = await db.execute(text("SELECT code, name FROM public.search_institutions(:prefix)"), {"prefix": q})
+    return result.mappings().all()
