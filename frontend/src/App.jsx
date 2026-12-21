@@ -661,7 +661,7 @@ function Panel({ me, changeAccount }) {
           <form onSubmit={handleLogin} className="space-y-4">
             <InstitutionSearch code={subdomain} onChange={setSubdomain} dark={darkMode} />
             <div>
-              <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">E-posta</label>
+              <label className="block text-xs font-semibold uppercase mb-1 opacity-75">E-posta</label>
               <input
                 type="email"
                 value={email}
@@ -672,7 +672,7 @@ function Panel({ me, changeAccount }) {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Şifre</label>
+              <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Şifre</label>
               <input
                 type="password"
                 value={password}
@@ -751,20 +751,20 @@ function Panel({ me, changeAccount }) {
                   </div>
                   <div>
                     <h2 className="text-xl font-bold">{studentProfile.name}</h2>
-                    <p className="text-sm text-slate-400">
+                    <p className="text-sm opacity-80">
                       Sınıf/Şube: {studentProfile.grade} • Durum:{' '}
-                      <span className="text-emerald-500 font-semibold">{studentProfile.status}</span>
+                      <span className="text-emerald-700 in-[.scheme-dark]:text-emerald-300 font-semibold">{studentProfile.status}</span>
                     </p>
                   </div>
                 </div>
                 <div className="grid sm:grid-cols-2 gap-4 pt-6 text-sm">
                   <div className={`p-4 rounded-2xl border ${darkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-                    <span className="text-xs text-slate-400 uppercase">Öğrenci Telefon</span>
+                    <span className="text-xs opacity-75 uppercase">Öğrenci Telefon</span>
                     <p className="font-bold mt-1">{studentProfile.phone}</p>
                   </div>
                   <div className={`p-4 rounded-2xl border ${darkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-                    <span className="text-xs text-slate-400 uppercase">Hedef Üniversite / Bölüm</span>
-                    <p className="font-bold mt-1 text-emerald-500">
+                    <span className="text-xs opacity-75 uppercase">Hedef Üniversite / Bölüm</span>
+                    <p className="font-bold mt-1 text-emerald-700 in-[.scheme-dark]:text-emerald-300">
                       {studentProfile.targetUniversity} - {studentProfile.targetDepartment}
                     </p>
                   </div>
@@ -796,7 +796,7 @@ function Panel({ me, changeAccount }) {
                   {scheduleError && <p role="alert">{scheduleError}</p>}
                 </div>
                 <table className="w-full text-left text-sm">
-                  <thead>
+                  <thead className="max-sm:sr-only">
                     <tr className={`border-b text-xs uppercase ${darkMode ? 'border-slate-800 text-slate-400 bg-slate-950' : 'border-slate-200 text-slate-500 bg-slate-50'}`}>
                       <th className="p-4">Konu</th>
                       <th className="p-4">Ders</th>
@@ -805,18 +805,19 @@ function Panel({ me, changeAccount }) {
                       <th className="p-4 text-right">Tarih / Saat</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/30">
+                  <tbody className="divide-y divide-slate-500/20">
                     {scheduleLoading && <tr><td className="p-5" colSpan={isParent ? 5 : 4}>Program yükleniyor…</td></tr>}
                     {!scheduleLoading && !studySessions.length && !scheduleError && <tr><td colSpan={isParent ? 5 : 4} className="p-5">Henüz onaylı etüt veya görüşme yok.</td></tr>}
                     {studySessions.map((session) => (
-                      <tr key={session.id}>
-                        <td className="p-4 font-bold">{session.topic}</td>
-                        <td className="p-4 text-slate-400">{session.subject}</td>
-                        <td className="p-4 text-indigo-400">{session.classroomName}</td>
-                        {isParent && <td className="p-4">
+                      <tr key={session.id} className="max-sm:grid max-sm:grid-cols-2 max-sm:gap-1.5 max-sm:p-4">
+                        <td className="sm:p-4 max-sm:col-span-2 break-words font-semibold">{session.topic}</td>
+                        <td className="sm:p-4 max-sm:col-span-2 break-words">{session.subject}</td>
+                        <td className="sm:p-4 text-sm opacity-75 max-sm:col-span-2">{session.classroomName}</td>
+                        {isParent && <td className="sm:p-4">
+                          <span className="sm:hidden">Yoklama · </span>
                           {{ present: 'Var', absent: 'Yok', late: 'Geç', excused: 'İzinli' }[session.attendance] || 'İşaretlenmedi'}
                         </td>}
-                        <td className="p-4 text-right text-emerald-400 font-semibold">{session.date}</td>
+                        <td className="sm:p-4 sm:text-right text-indigo-700 in-[.scheme-dark]:text-indigo-300 font-semibold">{session.date}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -827,20 +828,20 @@ function Panel({ me, changeAccount }) {
             {activeTab === 'finance' && isParent && person && contracts?.length > 0 && (
               <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-6">
                 <div className={`p-6 rounded-2xl border shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                  <p className="text-xs font-semibold text-slate-400 uppercase">Toplam Tutar</p>
-                  <h3 className="text-3xl font-bold mt-2 text-indigo-500">
+                  <p className="text-xs font-semibold opacity-75 uppercase">Toplam Tutar</p>
+                  <h3 className="text-3xl font-bold mt-2 text-indigo-700 in-[.scheme-dark]:text-indigo-300">
                     {studentProfile.totalDebt?.toLocaleString() ?? '—'} TL
                   </h3>
                 </div>
                 <div className={`p-6 rounded-2xl border shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                  <p className="text-xs font-semibold text-slate-400 uppercase">Ödenen</p>
-                  <h3 className="text-3xl font-bold mt-2 text-emerald-500">
+                  <p className="text-xs font-semibold opacity-75 uppercase">Ödenen</p>
+                  <h3 className="text-3xl font-bold mt-2 text-emerald-700 in-[.scheme-dark]:text-emerald-300">
                     {studentProfile.paidAmount?.toLocaleString() ?? '—'} TL
                   </h3>
                 </div>
                 <div className={`p-6 rounded-2xl border shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                  <p className="text-xs font-semibold text-slate-400 uppercase">Kalan Borç</p>
-                  <h3 className="text-3xl font-bold mt-2 text-amber-500">
+                  <p className="text-xs font-semibold opacity-75 uppercase">Kalan Borç</p>
+                  <h3 className="text-3xl font-bold mt-2 text-amber-700 in-[.scheme-dark]:text-amber-300">
                     {studentProfile.totalDebt == null || studentProfile.paidAmount == null ? '—' : (studentProfile.totalDebt - studentProfile.paidAmount).toLocaleString()} TL
                   </h3>
                 </div>
@@ -892,11 +893,11 @@ function Panel({ me, changeAccount }) {
             <div className="flex flex-wrap gap-3 justify-between items-center">
               <h1 className="text-3xl font-bold">Öğrenci Yönetimi</h1>
               {studentError && <p role="alert">{studentError}</p>}
-              <div className="relative max-w-full">
+              <div className="relative w-full sm:w-auto">
                 <Search className="absolute left-3.5 top-3 w-4 h-4 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="İsim, sınıf veya telefon ile ara..."
+                  aria-label="Öğrenci ara" placeholder="İsim, sınıf veya telefon ara"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className={`pl-10 pr-4 py-2.5 rounded-xl border text-sm focus:outline-none w-full sm:w-80 ${darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200'}`}
@@ -909,7 +910,7 @@ function Panel({ me, changeAccount }) {
               className={`p-6 rounded-2xl border grid sm:grid-cols-2 xl:grid-cols-3 gap-4 items-end shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
             >
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Ad (First Name)</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Ad</label>
                 <input
                   type="text"
                   placeholder="Örn: Ayşe"
@@ -920,7 +921,7 @@ function Panel({ me, changeAccount }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Soyad (Last Name)</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Soyad</label>
                 <input
                   type="text"
                   placeholder="Örn: Demir"
@@ -931,7 +932,7 @@ function Panel({ me, changeAccount }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Kayıtlı derslik</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Kayıtlı derslik</label>
                 <select name="classroom_id" className={`w-full rounded-xl border px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-300'}`}>
                   <option value="">Derslik seçilmedi</option>
                   {classrooms?.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
@@ -939,7 +940,7 @@ function Panel({ me, changeAccount }) {
                 {!classrooms && <p role="alert">Derslikler alınamadı.</p>}
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Sınıf / Şube</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Sınıf / Şube</label>
                 <input
                   type="text"
                   placeholder="Örn: 12-A"
@@ -950,7 +951,7 @@ function Panel({ me, changeAccount }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Telefon</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Telefon</label>
                 <input
                   type="text"
                   placeholder="0555 000 0000"
@@ -960,7 +961,7 @@ function Panel({ me, changeAccount }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">E-posta</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">E-posta</label>
                 <input
                   type="email"
                   placeholder="ornek@example.com"
@@ -970,7 +971,7 @@ function Panel({ me, changeAccount }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Şifre</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Şifre</label>
                 <input
                   type="password"
                   required autoComplete="new-password"
@@ -989,7 +990,7 @@ function Panel({ me, changeAccount }) {
 
             <div className={`border rounded-2xl overflow-x-auto shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
               <table className="w-full text-left text-sm">
-                <thead>
+                <thead className="max-sm:sr-only">
                   <tr className={`border-b text-xs uppercase ${darkMode ? 'border-slate-800 text-slate-400 bg-slate-950' : 'border-slate-200 text-slate-500 bg-slate-50'}`}>
                     <th className="p-4">Ad Soyad</th>
                     <th className="p-4">Sınıf / Şube</th>
@@ -998,7 +999,7 @@ function Panel({ me, changeAccount }) {
                     <th className="p-4 text-right">İşlemler</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/30">
+                <tbody className="divide-y divide-slate-500/20">
                   {filteredStudents.length === 0 ? (
                     <tr>
                       <td colSpan="5" className="p-8 text-center text-slate-500">
@@ -1007,26 +1008,28 @@ function Panel({ me, changeAccount }) {
                     </tr>
                   ) : (
                     filteredStudents.map((student) => (
-                      <tr key={student.id}>
-                        <td className="p-4 font-bold">{student.name}</td>
-                        <td className="p-4">{student.grade}</td>
-                        <td className="p-4 text-indigo-400">{student.targetUniversity}</td>
-                        <td className="p-4">
-                          <span className={`px-3 py-1 rounded-full text-xs font-semibold ${student.status === 'Aktif' ? 'bg-emerald-500/10 text-emerald-500' : 'bg-slate-500/10 text-slate-400'}`}>
+                      <tr key={student.id} className="max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:items-center max-sm:gap-2 max-sm:p-4">
+                        <td className="sm:p-4 font-bold break-words">{student.name}</td>
+                        <td className="sm:p-4 max-sm:row-start-2">{student.grade}</td>
+                        <td className="sm:p-4 opacity-75 max-sm:col-span-2 max-sm:text-xs">
+                          <span className="sm:hidden">Hedef üniversite · </span>{student.targetUniversity}
+                        </td>
+                        <td className="sm:p-4 max-sm:col-start-2 max-sm:row-start-1 max-sm:text-right">
+                          <span className={`px-3 py-1 rounded-full text-xs font-semibold ${student.status === 'Aktif' ? 'bg-emerald-500/10 text-emerald-700 in-[.scheme-dark]:text-emerald-300' : 'bg-slate-500/10'}`}>
                             {student.status}
                           </span>
                         </td>
-                        <td className="p-4 text-right flex justify-end gap-2">
-                          <button
+                        <td className="sm:p-4 max-sm:col-start-2 max-sm:row-start-2 flex justify-end gap-2">
+                          <button aria-label={student.name + ' bilgileri'}
                             onClick={() => setSelectedStudentForModal(student)}
-                            className="p-2 text-indigo-400 hover:bg-indigo-500/10 rounded-lg"
+                            className="p-2 text-indigo-700 in-[.scheme-dark]:text-indigo-300 hover:bg-indigo-500/10 rounded-lg"
                           >
                             <Eye className="w-4 h-4" />
                           </button>
                           {isMudur && student.status === 'Aktif' && (
                             <button
                               onClick={() => deactivateStudent(student)}
-                              className="p-2 text-rose-500 hover:bg-rose-500/10 rounded-lg"
+                              className="p-2 text-rose-700 in-[.scheme-dark]:text-rose-300 hover:bg-rose-500/10 rounded-lg"
                             >
                               Pasifleştir
                             </button>
@@ -1055,7 +1058,7 @@ function Panel({ me, changeAccount }) {
               className={`p-6 rounded-2xl border grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-end shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
             >
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Ödev Başlığı</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Ödev Başlığı</label>
                 <input
                   type="text"
                   placeholder="Örn: Paragraf Denemesi"
@@ -1066,7 +1069,7 @@ function Panel({ me, changeAccount }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Açıklama</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Açıklama</label>
                 <input
                   type="text"
                   placeholder="Örn: Sayfa 50-70 arası"
@@ -1076,7 +1079,7 @@ function Panel({ me, changeAccount }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Son Teslim Tarihi (TSİ)</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Son Teslim Tarihi (TSİ)</label>
                 <input
                   type="datetime-local"
                   value={newHwDueDate}
@@ -1086,7 +1089,7 @@ function Panel({ me, changeAccount }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Atama Türü</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Atama Türü</label>
                 <select
                   value={hwTargetType}
                   onChange={(e) => {
@@ -1101,7 +1104,7 @@ function Panel({ me, changeAccount }) {
               </div>
 
               <div className="relative md:col-span-2">
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">
                   {hwTargetType === 'grade' ? 'Sınıf Adı (örn: 12-A)' : 'Öğrenci İsmi Yazarak Seç'}
                 </label>
                 {hwTargetType === 'grade' ? (
@@ -1182,7 +1185,7 @@ function Panel({ me, changeAccount }) {
               className={`p-6 rounded-2xl border grid sm:grid-cols-2 xl:grid-cols-3 gap-4 items-end shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
             >
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Ad</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Ad</label>
                 <input
                   type="text"
                   placeholder="Örn: Zeynep"
@@ -1193,7 +1196,7 @@ function Panel({ me, changeAccount }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Soyad</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Soyad</label>
                 <input
                   type="text"
                   placeholder="Örn: Kaya"
@@ -1204,7 +1207,7 @@ function Panel({ me, changeAccount }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">E-posta</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">E-posta</label>
                 <input
                   type="email"
                   placeholder="ornek@example.com"
@@ -1215,7 +1218,7 @@ function Panel({ me, changeAccount }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Rol</label>
+                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Rol</label>
                 <select
                   value={newStaffRole}
                   onChange={(e) => setNewStaffRole(e.target.value)}

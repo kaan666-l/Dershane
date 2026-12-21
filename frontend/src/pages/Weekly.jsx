@@ -69,12 +69,12 @@ export default function Weekly({ me, childId, dark }) {
     {message && <p role="status" className="rounded-xl p-3 bg-indigo-500/10">{message}</p>}
     {!data ? <p>Program yükleniyor…</p> : data.error ?
       <button onClick={() => setVersion(v => v + 1)}>Program alınamadı. Tekrar dene</button> : <>
-      {manage && <div className="flex flex-wrap gap-3 items-start">
+      {manage && <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-start">
         <select aria-label="Sınıf filtresi" className="rounded-xl p-3 bg-slate-500/10 text-sm" value={room} onChange={e => setRoom(e.target.value)}>
           <option value="">Tüm sınıflar</option>
           {data.rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
         </select>
-        <details className={'flex-1 min-w-56 rounded-xl border p-3 ' + card}>
+        <details className={'flex-1 min-w-0 rounded-xl border p-3 ' + card}>
           <summary className="cursor-pointer font-semibold text-sm">Haftalık ders ekle</summary>
           {!data.rooms.length || !data.teachers.length ? <p className="pt-3 text-sm">Önce kurumda bir öğretmen ve derslik tanımlanmalı.</p> :
             <form className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 text-sm" onSubmit={e => update(e)}>
@@ -106,7 +106,7 @@ export default function Weekly({ me, childId, dark }) {
               {rows.map(r => <div key={r.id} className="flex flex-wrap gap-x-4 gap-y-1 text-sm items-center">
                 <span className="tabular-nums font-semibold">{r.start_time.slice(0, 5)} – {r.end_time.slice(0, 5)}</span>
                 <strong>{r.subject}</strong><span>{r.classroom} · {r.teacher}</span>
-                {manage && <button className="ml-auto text-rose-500 text-xs" disabled={busy} onClick={e => update(e, r.id)}>Kaldır</button>}
+                {manage && <button className="ml-auto text-rose-700 in-[.scheme-dark]:text-rose-300 text-xs" disabled={busy} onClick={e => update(e, r.id)}>Kaldır</button>}
               </div>)}
               {teaching && <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
                 Boş saatler {slots.length ? slots.map(s => <span key={s.start} className="rounded-lg bg-emerald-500/15 px-2.5 py-1.5 tabular-nums">{s.start} – {s.end}</span>) : 'yok'}

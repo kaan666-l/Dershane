@@ -3,8 +3,8 @@ import { bySubject, parseAttendance } from '../services/attendanceReport';
 import { getAttendanceReport } from '../services/studySessionService';
 
 const statuses = {
-  present: ['Var', 'text-emerald-500'], late: ['Geç', 'text-amber-500'],
-  absent: ['Yok', 'text-rose-500'], excused: ['İzinli', 'text-indigo-500'],
+  present: ['Var', 'text-emerald-700 in-[.scheme-dark]:text-emerald-300'], late: ['Geç', 'text-amber-700 in-[.scheme-dark]:text-amber-300'],
+  absent: ['Yok', 'text-rose-700 in-[.scheme-dark]:text-rose-300'], excused: ['İzinli', 'text-indigo-700 in-[.scheme-dark]:text-indigo-300'],
 };
 
 export default function AttendanceHistory({ childId, studentId, dark }) {
@@ -46,7 +46,7 @@ export default function AttendanceHistory({ childId, studentId, dark }) {
               </tr></thead>
               <tbody>{bySubject(records).map(group => <tr key={group.subject} className="border-t border-slate-500/15">
                 <th scope="row" className="p-3 text-left">{group.subject}</th>
-                {Object.keys(statuses).map(key => <td key={key} className={key === 'absent' ? 'p-3 font-bold text-rose-500' : 'p-3'}>{group[key]}</td>)}
+                {Object.keys(statuses).map(key => <td key={key} className={key === 'absent' ? 'p-3 font-bold text-rose-700 in-[.scheme-dark]:text-rose-300' : 'p-3'}>{group[key]}</td>)}
               </tr>)}</tbody>
             </table>
           </div>
