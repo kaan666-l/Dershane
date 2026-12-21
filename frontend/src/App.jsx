@@ -1,4 +1,5 @@
 import api from './services/api';
+import { HomeworkList, PdfInput, StudentHomeworks } from './pages/Homework';
 import Notifications from './pages/Notifications';
 import InstitutionSettings from './pages/InstitutionSettings';
 import StudyAssignment from './pages/StudyAssignment';
@@ -9,7 +10,7 @@ import { useState, useEffect } from 'react';
 import {
   Sun, Moon, LogIn, Users, CreditCard, LayoutDashboard, Plus, Trash2,
   Search, LogOut, Eye, X, BookOpen, UserCheck, UserCog, DollarSign,
-  FileText, User, Clock, Calendar, Bell, Settings
+  FileText, User, Calendar, Bell, Settings
 } from 'lucide-react';
 
 const API_BASE = 'http://localhost:8000';
@@ -121,6 +122,7 @@ function Panel({ me, changeAccount }) {
   const scope = me ? `${me.tenant_id}:${me.id}` : '';
   const [activeTab, setActiveTab] = useState(() => {
     const saved = sessionStorage.getItem(`studyTab:${scope}`);
+    if (saved === 'homeworks' && (isStudent || isParent || isTeacher || isMudur)) return saved;
     if (saved === 'notifications' && canReadNotifications) return saved;
     if (saved === 'settings' && isMudur) return saved;
     if (isStudent || isParent) return ['attendance', 'studies'].includes(saved) ? saved : 'profile';
@@ -211,6 +213,10 @@ function Panel({ me, changeAccount }) {
   }, [isMudur, activeTab]);
   const [newPhone, setNewPhone] = useState('');
 
+  const [hwFile, setHwFile] = useState(null);
+  const [hwSaving, setHwSaving] = useState(false);
+  const [hwError, setHwError] = useState('');
+  const [hwLoading, setHwLoading] = useState(false);
   const [newHwTitle, setNewHwTitle] = useState('');
   const [newHwDesc, setNewHwDesc] = useState('');
   const [newHwDueDate, setNewHwDueDate] = useState('');
@@ -329,30 +335,22 @@ function Panel({ me, changeAccount }) {
       });
   }, [isMudur]);
 
-  // Ödev verilerini çekme
   useEffect(() => {
-    if (!isLoggedIn || isParent || isStudent || me?.role === 'REHBERLIKCI') return;
+    if (!isMudur && !isTeacher && me?.role !== 'OGRENCI_KOCU') return;
+    if (!['homeworks', 'dashboard'].includes(activeTab)) return;
+    const controller = new AbortController();
+    setHwLoading(true);
+    setHwError('');
+    api.get('/homeworks/', { signal: controller.signal }).then(({ data }) => {
+      if (!controller.signal.aborted) setHomeworks(data);
+    }).catch(() => {
+      if (!controller.signal.aborted) setHwError('Ödevler alınamadı. Sayfayı yenileyip tekrar deneyin.');
+    }).finally(() => {
+      if (!controller.signal.aborted) setHwLoading(false);
+    });
+    return () => controller.abort();
+  }, [isMudur, isTeacher, me?.role, activeTab]);
 
-    authFetch(`${API_BASE}/homeworks/`, { method: 'GET' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
-          const formattedHw = data.map((h) => ({
-            id: h.id,
-            title: h.title || 'Başlıksız Ödev',
-            description: h.description || 'Açıklama girilmedi',
-            due_date: h.due_date ? new Date(h.due_date).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' }) : 'Belirtilmedi',
-            targetType: h.target_type || (h.student_id ? 'student' : 'grade'),
-            targetValue: h.target_value || h.class_branch || h.student_name,
-            assignedBy: h.assigned_by || h.teacher_name || 'Öğretmen',
-            status: h.status || (h.is_completed ? 'Tamamlandı' : 'Bekliyor'),
-          }));
-          setHomeworks(formattedHw);
-        }
-      })
-      .catch((err) => console.log('Ödev listesi çekilemedi, mevcut liste korunuyor:', err));
-
-  }, [isLoggedIn, isParent, isStudent, me?.role]);
   const handleLogin = async (e) => {
     e.preventDefault();
     if (signingIn) return;
@@ -468,20 +466,26 @@ function Panel({ me, changeAccount }) {
       alert('Bu sınıfta aktif öğrenci bulunamadı.');
       return;
     }
+    if (hwSaving) return;
+    setHwSaving(true);
     try {
-      const { data } = await api.post('/homeworks/', {
+      const payload = {
         title: newHwTitle, description: newHwDesc, student_ids: ids,
         due_date: newHwDueDate + ':00+03:00',
-      });
-      setHomeworks(prev => [{
-        ...data, due_date: newHwDueDate.replace('T', ' '), targetType: hwTargetType,
-        targetValue: hwTargetType === 'grade' ? hwTargetValue : studentSearchQuery, assignedBy: currentUserName,
-      }, ...prev]);
-    } catch {
-      alert('Ödev kaydedilemedi. Öğrenciyi ve teslim tarihini kontrol edin.');
+      };
+      const { data } = hwFile
+        ? await api.postForm('/homeworks/with-attachment', { payload: JSON.stringify(payload), file: hwFile })
+        : await api.post('/homeworks/', payload);
+      setHomeworks(prev => [data, ...prev.filter(hw => hw.id !== data.id)]);
+    } catch (error) {
+      const detail = error.response?.data?.detail;
+      alert(typeof detail === 'string' ? detail : 'Ödev kaydedilemedi. Öğrenciyi ve teslim tarihini kontrol edin.');
       return;
+    } finally {
+      setHwSaving(false);
     }
 
+    setHwFile(null);
     setNewHwTitle('');
     setNewHwDesc('');
     setNewHwDueDate('');
@@ -837,37 +841,10 @@ function Panel({ me, changeAccount }) {
               selected.rows.length === 0 && <p>{studentProfile.name} için {activeTab === 'finance' ? 'sözleşme' : 'ödev'} bulunamadı.</p>
             )}
             {activeTab === 'homeworks' && person && selected?.rows?.length > 0 && (
-              <div className={`border rounded-3xl overflow-hidden shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                <div className="p-6 border-b border-slate-800">
-                  <h1 className="text-xl font-bold">Ödevler ve Teslim Süreleri</h1>
-                </div>
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className={`border-b text-xs uppercase ${darkMode ? 'border-slate-800 text-slate-400 bg-slate-950' : 'border-slate-200 text-slate-500 bg-slate-50'}`}>
-                      <th className="p-4">Başlık</th>
-                      <th className="p-4">Açıklama</th>
-                      <th className="p-4">Son Teslim Tarihi</th>
-                      <th className="p-4 text-right">Durum</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/30">
-                    {selected.rows.map((hw) => (
-                      <tr key={hw.submission_id}>
-                        <td className="p-4 font-bold">{hw.homework_title}</td>
-                        <td className="p-4 text-slate-400">{hw.homework_description}</td>
-                        <td className="p-4 text-indigo-400 flex items-center gap-1.5">
-                          <Clock className="w-4 h-4" /> {new Date(hw.due_date).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}
-                        </td>
-                        <td className="p-4 text-right">
-                          <span className="bg-amber-500/10 text-amber-500 px-3 py-1 rounded-full text-xs font-bold">
-                            {{ COMPLETED: 'Tamamlandı', PENDING: 'Bekliyor', MISSING: 'Eksik' }[hw.status] || '—'}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <StudentHomeworks key={studentId} rows={selected.rows} onSubmit={isStudent ? result =>
+                setPortalData(prev => prev?.studentId === studentId && prev.tab === 'homeworks'
+                  ? { ...prev, rows: prev.rows.map(row => row.submission_id === result.submission_id
+                    ? { ...row, ...result } : row) } : prev) : undefined} />
             )}
 
             {activeTab === 'studies' && person && (
@@ -1221,10 +1198,10 @@ function Panel({ me, changeAccount }) {
 
             <form
               onSubmit={handleAddHomework}
-              className={`p-6 rounded-3xl border grid grid-cols-4 gap-4 items-end shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
+              className={`p-6 rounded-3xl border grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-end shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
             >
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Ödev Başlığı (Title)</label>
+                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Ödev Başlığı</label>
                 <input
                   type="text"
                   placeholder="Örn: Paragraf Denemesi"
@@ -1235,7 +1212,7 @@ function Panel({ me, changeAccount }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Açıklama (Description)</label>
+                <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Açıklama</label>
                 <input
                   type="text"
                   placeholder="Örn: Sayfa 50-70 arası"
@@ -1269,7 +1246,7 @@ function Panel({ me, changeAccount }) {
                 </select>
               </div>
 
-              <div className="relative col-span-3">
+              <div className="relative md:col-span-2">
                 <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">
                   {hwTargetType === 'grade' ? 'Sınıf Adı (örn: 12-A)' : 'Öğrenci İsmi Yazarak Seç'}
                 </label>
@@ -1316,42 +1293,19 @@ function Panel({ me, changeAccount }) {
                 )}
               </div>
 
-              <button
-                type="submit"
-                className="bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2.5 px-4 rounded-xl shadow-lg flex items-center justify-center gap-2"
-              >
-                <Plus className="w-4 h-4" /> Ödev Ata
+              <div className="md:col-span-2 space-y-1">
+                <p className="text-xs font-semibold uppercase text-slate-400">Ödev eki (isteğe bağlı)</p>
+                <PdfInput file={hwFile} disabled={hwSaving} onChange={setHwFile} />
+              </div>
+              <button type="submit" disabled={hwSaving || hwLoading}
+                className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium py-2.5 px-4 rounded-xl flex items-center justify-center gap-2">
+                <Plus className="w-4 h-4" /> {hwSaving ? 'Kaydediliyor…' : 'Ödev Ata'}
               </button>
             </form>
-
-            <div className={`border rounded-3xl overflow-hidden shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className={`border-b text-xs uppercase ${darkMode ? 'border-slate-800 text-slate-400 bg-slate-950' : 'border-slate-200 text-slate-500 bg-slate-50'}`}>
-                    <th className="p-4">Başlık</th>
-                    <th className="p-4">Açıklama</th>
-                    <th className="p-4">Hedef</th>
-                    <th className="p-4">Son Teslim (due_date)</th>
-                    <th className="p-4 text-right">Atayan</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/30">
-                  {homeworks.map((hw) => (
-                    <tr key={hw.id}>
-                      <td className="p-4 font-bold">{hw.title}</td>
-                      <td className="p-4 text-slate-400">{hw.description}</td>
-                      <td className="p-4">
-                        <span className="bg-indigo-500/10 text-indigo-400 px-3 py-1 rounded-full text-xs font-semibold">
-                          {!hw.targetValue ? '—' : hw.targetType === 'grade' ? `Sınıf: ${hw.targetValue}` : `Öğrenci: ${hw.targetValue}`}
-                        </span>
-                      </td>
-                      <td className="p-4 text-indigo-400">{hw.due_date}</td>
-                      <td className="p-4 text-right text-xs text-slate-400">{hw.assignedBy}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            {hwError && <p role="alert">{hwError}</p>}
+            {hwLoading ? <p>Ödevler yükleniyor…</p> : !hwError && !homeworks.length && <p>Henüz ödev atanmadı.</p>}
+            <HomeworkList homeworks={homeworks} me={me}
+              onChange={updated => setHomeworks(prev => prev.map(hw => hw.id === updated.id ? updated : hw))} />
           </div>
         )}
 
