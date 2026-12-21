@@ -1,14 +1,19 @@
 """Exercise calendar and portal workflows against connection-local PostgreSQL tables."""
 import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from datetime import datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 import pytest_asyncio
 from openpyxl import Workbook
+from pypdfium2 import PdfDocument
 from sqlalchemy import text
 
+from backend.app.services import homework_files
 from backend.app.services.study_calendar import ISTANBUL
 from backend.app.tests.test_attendance_accounts import account_fixture, email_for, scope
 
@@ -194,3 +199,109 @@ async def test_classroom_assignment_and_in_app_delivery(portal, monkeypatch):
         await login(index)
         inbox = (await api.get("/notifications/")).json()
         assert [row["type"] for row in inbox] == ([] if index == 6 else ["HOMEWORK_MISSING"])
+
+
+@pytest.fixture
+def pdf_store(monkeypatch):
+    with TemporaryDirectory() as folder:
+        path = Path(folder)
+        monkeypatch.setattr(homework_files, "ROOT", path)
+        yield path
+
+
+def pdf_file(name="Sınav.pdf", pages=1):
+    data = io.BytesIO()
+    doc = PdfDocument.new()
+    try:
+        for _ in range(pages):
+            doc.new_page(width=400, height=600).close()
+        doc.save(data)
+    finally:
+        doc.close()
+    return {"file": (name, data.getvalue(), "application/pdf")}
+
+
+async def test_homework_files(portal, pdf_store):
+    api, login, ids, conn = portal
+    assert (await conn.execute(text(
+        "SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user"
+    ))).one() == ("dershane_app", False, False)
+    await login(0)
+    payload = dict(title="Matematik", description="Test", due_date="2030-04-05T18:00:00+03:00",
+                   student_ids=[ids[2], ids[6]])
+    sheet, answer = pdf_file(), pdf_file("Çözüm.pdf", 2)
+    result = await api.post("/homeworks/with-attachment", data={"payload": json.dumps(payload)}, files=sheet)
+    assert result.status_code == 201
+    hw = result.json()
+    assert hw["attachment"] == {"name": "Sınav.pdf", "size": len(sheet["file"][1])}
+    base = "/homeworks/" + hw["id"]
+    attachment, roster = base + "/attachment", base + "/submissions"
+    rows = (await api.get(roster)).json()
+    assert len(rows) == 2 and all(r["status"] == "PENDING" and not r["delivery"] for r in rows)
+    sid = next(r["submission_id"] for r in rows if r["student_id"] == ids[2])
+    submission = "/homeworks/submissions/" + sid
+    delivery = submission + "/file"
+    await login(2)
+    assert (await api.get(roster)).status_code == 403
+    assert (await api.put(attachment, files=answer)).status_code == 403
+    downloaded = await api.get(attachment)
+    assert downloaded.content == sheet["file"][1]
+    assert "no-store" in downloaded.headers["cache-control"]
+    assert downloaded.headers["content-type"] == "application/pdf"
+    assert (await api.put(delivery, files=sheet)).status_code == 200
+    saved = (await api.put(delivery, files=answer)).json()
+    invalid = {"file": ("a.pdf", b"not a PDF", "application/pdf")}
+    assert (await api.put(delivery, files=invalid)).status_code == 415
+    assert saved["status"] == "COMPLETED" and saved["submitted_at"]
+    assert (await api.get(delivery)).content == answer["file"][1]
+    assert (await api.get("/homeworks/student/" + ids[2])).json()[0]["delivery"] == saved["delivery"]
+    await login(6)
+    assert (await api.get(delivery)).status_code == 404
+    assert (await api.put(delivery, files=sheet)).status_code == 404
+    await login(7)
+    assert (await api.get(attachment)).status_code == 404
+    await login(3)
+    assert (await api.get(attachment)).content == sheet["file"][1]
+    assert (await api.get(delivery)).content == answer["file"][1]
+    assert (await api.put(delivery, files=sheet)).status_code == 403
+    other = next(r["submission_id"] for r in rows if r["student_id"] == ids[6])
+    assert (await api.get("/homeworks/submissions/" + other + "/file")).status_code == 403
+    await login(5)
+    for url in (roster, attachment, delivery):
+        assert (await api.get(url)).status_code == 404
+    assert (await api.delete(attachment)).status_code == 404
+    await login(4)
+    assert (await api.put(attachment, files=answer)).status_code == 404
+    await login(0)
+    rows = (await api.get(roster)).json()
+    assert [r["student_id"] for r in rows if r["submitted_at"]] == [ids[2]]
+    assert (await api.get(delivery)).content == answer["file"][1]
+    assert (await api.patch(submission, json={"status": "PENDING"})).status_code == 200
+    assert (await api.put(attachment, files=invalid)).status_code == 415
+    assert (await api.get(attachment)).content == sheet["file"][1]
+    assert (await api.put(attachment, files=answer)).status_code == 200
+    assert (await api.get(attachment)).content == answer["file"][1]
+    await login(1)
+    assert (await api.get(delivery)).content == answer["file"][1]
+    assert (await api.delete(attachment)).json()["attachment"] is None
+    assert (await api.get(attachment)).status_code == 404
+    files = list(pdf_store.glob("*/*"))
+    assert len(files) == 1 and UUID(files[0].name).version == 4
+    api.headers.clear()
+    assert (await api.get(delivery)).status_code in (401, 403)
+
+
+async def test_invalid_pdf_never_creates_homework(portal, pdf_store):
+    api, _, ids, _ = portal
+    form = {"payload": json.dumps(dict(title="Test", description="", due_date="2030-04-05T18:00:00Z",
+                                       student_ids=[ids[2]]))}
+    _, data, mime = pdf_file()["file"]
+    for name, content, kind, code in [
+        ("../a.pdf", data, mime, 400), ("..\\a.pdf", data, mime, 400),
+        ("a.exe", data, mime, 400), ("a.pdf", data, "text/plain", 415),
+        ("a.pdf", b"not a PDF", mime, 415), ("a.pdf", data * (10485760 // len(data) + 1), mime, 413),
+    ]:
+        response = await api.post("/homeworks/with-attachment", data=form, files={"file": (name, content, kind)})
+        assert response.status_code == code
+    assert (await api.get("/homeworks/")).json() == []
+    assert not list(pdf_store.iterdir())

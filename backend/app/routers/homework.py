@@ -6,11 +6,11 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Form, UploadFile
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,7 +18,8 @@ from ..database import get_db_session
 from ..dependencies import require_roles
 from ..models import User, UserRole
 from ..models.user import StudentParent, StudentProfile
-from .parent import require_child
+from .parent import linked_children, require_child
+from ..services.homework_files import commit_file, download
 from ..models.homework import Homework, HomeworkSubmission, HomeworkStatus
 from ..services.notification_service import dispatch_notification
 from ..models.notification import NotificationType
@@ -39,6 +40,11 @@ class HomeworkSubmissionUpdate(BaseModel):
     status: HomeworkStatus  # Öğretmen yapmayanları MISSING olarak işaretler
 
 
+class FileInfo(BaseModel):
+    name: str
+    size: int
+
+
 class HomeworkOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -48,6 +54,7 @@ class HomeworkOut(BaseModel):
     description: str
     due_date: datetime
     created_at: datetime
+    attachment: FileInfo | None
 
 
 class StudentHomeworkStatusOut(BaseModel):
@@ -57,6 +64,9 @@ class StudentHomeworkStatusOut(BaseModel):
     homework_id: uuid.UUID
     homework_title: str
     homework_description: str
+    attachment: FileInfo | None
+    delivery: FileInfo | None
+    submitted_at: datetime | None
     due_date: datetime
     status: HomeworkStatus
 
@@ -73,6 +83,10 @@ async def create_homework(
     Öğretmen veya Müdür tarafından yeni bir ödev oluşturur. 
     İster `student_ids` ile bireysel, ister `classroom_id` ile tüm sınıfa atanabilir.
     """
+    return await _create(payload, current_user, db)
+
+
+async def _create(payload, current_user, db, file=None):
     students = select(User.id).where(
         User.tenant_id == current_user.tenant_id, User.role == UserRole.OGRENCI,
         User.is_deleted.is_(False), User.is_active.is_(True),
@@ -116,8 +130,10 @@ async def create_homework(
         )
         db.add(submission)
 
-    await db.commit()
-    await db.refresh(homework)
+    if file is not None:
+        await commit_file(db, homework, file)
+    else:
+        await db.commit()
     return homework
 
 
@@ -133,19 +149,7 @@ async def update_homework_submission_status(
     Öğretmenin ödev kontrolünde sadece yapmayanları (MISSING) işaretlemesi için uç nokta.
     Öğrenciye ve bağlı velilerine eş zamanlı bildirim / e-posta fırlatır.
     """
-    result = await db.execute(
-        select(HomeworkSubmission).where(HomeworkSubmission.id == submission_id,
-                                         HomeworkSubmission.tenant_id == current_user.tenant_id,
-                                         HomeworkSubmission.is_deleted.is_(False))
-    )
-    submission = result.scalar_one_or_none()
-
-    if not submission:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Ödev takip kaydı bulunamadı.",
-        )
-
+    submission = await _submission(db, current_user, submission_id, edit=True)
     submission.status = payload.status
 
     # BİLDİRİM TETİKLEME: Eğer durum MISSING (Eksik/Yapılmadı) olarak işaretlendiyse
@@ -223,12 +227,8 @@ async def get_student_homeworks(
         raise HTTPException(403, "Yalnızca kendi ödevlerinizi görebilirsiniz.")
 
     stmt = (
-        select(HomeworkSubmission, Homework)
-        .join(Homework, HomeworkSubmission.homework_id == Homework.id)
-        .where(HomeworkSubmission.student_id == student_id,
-               HomeworkSubmission.tenant_id == current_user.tenant_id,
-               Homework.tenant_id == current_user.tenant_id,
-               HomeworkSubmission.is_deleted.is_(False), Homework.is_deleted.is_(False))
+        _assignments(current_user).add_columns(Homework)
+        .where(HomeworkSubmission.student_id == student_id)
         .order_by(Homework.due_date.desc())
     )
     result = await db.execute(stmt)
@@ -237,12 +237,12 @@ async def get_student_homeworks(
     response_list = []
     for sub, hw in rows:
         response_list.append({
-            "submission_id": sub.id,
+            **_delivery(sub),
             "homework_id": hw.id,
             "homework_title": hw.title,
             "homework_description": hw.description,
             "due_date": hw.due_date,
-            "status": sub.status,
+            "attachment": hw.attachment,
         })
         
     return response_list
@@ -257,7 +257,120 @@ async def get_all_homeworks(
     Sistemdeki tüm ödevlerin listelendiği genel uç nokta.
     """
     stmt = select(Homework).where(Homework.tenant_id == current_user.tenant_id, Homework.is_deleted.is_(False))
-    result = await db.execute(stmt)
+    result = await db.execute(stmt.order_by(Homework.created_at.desc()))
     homeworks = result.scalars().all()
     
     return homeworks
+
+
+staff = require_roles([UserRole.OGRETMEN, UserRole.MUDUR])
+readers = require_roles([UserRole.OGRETMEN, UserRole.MUDUR, UserRole.OGRENCI, UserRole.VELI])
+
+
+@router.post("/with-attachment", response_model=HomeworkOut, status_code=201)
+async def create_attached_homework(
+    file: UploadFile, payload: str = Form(...),
+    user: User = Depends(staff), db: AsyncSession = Depends(get_db_session),
+):
+    try:
+        homework = HomeworkCreate.model_validate_json(payload)
+    except ValidationError:
+        raise HTTPException(422, "Ödev bilgilerini ve teslim tarihini kontrol edin.") from None
+    return await _create(homework, user, db, file)
+
+
+def _assignments(user):
+    return select(HomeworkSubmission).join(Homework, Homework.id == HomeworkSubmission.homework_id).where(
+        Homework.tenant_id == user.tenant_id, Homework.is_deleted.is_(False),
+        HomeworkSubmission.tenant_id == user.tenant_id, HomeworkSubmission.is_deleted.is_(False),
+    )
+
+
+async def _homework(db, user, homework_id, *, edit=False):
+    stmt = select(Homework).where(Homework.id == homework_id, Homework.tenant_id == user.tenant_id,
+                                  Homework.is_deleted.is_(False))
+    if edit:
+        if user.role == UserRole.OGRETMEN:
+            stmt = stmt.where(Homework.teacher_id == user.id)
+        stmt = stmt.with_for_update()
+    elif user.role in (UserRole.OGRENCI, UserRole.VELI):
+        students = (linked_children(user).with_only_columns(User.id) if user.role == UserRole.VELI
+                    else [user.id])
+        stmt = stmt.where(select(HomeworkSubmission.id).where(
+            HomeworkSubmission.tenant_id == user.tenant_id, HomeworkSubmission.is_deleted.is_(False),
+            HomeworkSubmission.homework_id == Homework.id, HomeworkSubmission.student_id.in_(students),
+        ).exists())
+    homework = await db.scalar(stmt)
+    if not homework:
+        raise HTTPException(404, "Ödev bulunamadı.")
+    return homework
+
+
+@router.get("/{homework_id}/attachment")
+async def get_attachment(homework_id: uuid.UUID, user: User = Depends(readers),
+                         db: AsyncSession = Depends(get_db_session)):
+    return download(await _homework(db, user, homework_id))
+
+
+@router.put("/{homework_id}/attachment", response_model=HomeworkOut)
+async def replace_attachment(homework_id: uuid.UUID, file: UploadFile, user: User = Depends(staff),
+                             db: AsyncSession = Depends(get_db_session)):
+    homework = await _homework(db, user, homework_id, edit=True)
+    await commit_file(db, homework, file)
+    return homework
+
+
+@router.delete("/{homework_id}/attachment", response_model=HomeworkOut)
+async def remove_attachment(homework_id: uuid.UUID, user: User = Depends(staff),
+                            db: AsyncSession = Depends(get_db_session)):
+    homework = await _homework(db, user, homework_id, edit=True)
+    await commit_file(db, homework, None)
+    return homework
+
+
+def _delivery(row):
+    return dict(submission_id=row.id, status=row.status, submitted_at=row.submitted_at, delivery=row.attachment)
+
+
+@router.get("/{homework_id}/submissions")
+async def list_submissions(homework_id: uuid.UUID, user: User = Depends(staff),
+                           db: AsyncSession = Depends(get_db_session)):
+    await _homework(db, user, homework_id)
+    stmt = (_assignments(user).add_columns(User.first_name, User.last_name)
+            .join(User, User.id == HomeworkSubmission.student_id)
+            .where(HomeworkSubmission.homework_id == homework_id, User.tenant_id == user.tenant_id,
+                   User.is_deleted.is_(False), User.role == UserRole.OGRENCI)
+            .order_by(User.last_name, User.first_name))
+    return [dict(**_delivery(row), student_id=row.student_id, student_name=f"{first} {last}")
+            for row, first, last in await db.execute(stmt)]
+
+
+async def _submission(db, user, submission_id, *, edit=False):
+    stmt = _assignments(user).where(HomeworkSubmission.id == submission_id)
+    if user.role == UserRole.OGRENCI:
+        stmt = stmt.where(HomeworkSubmission.student_id == user.id)
+    if edit:
+        stmt = stmt.with_for_update(of=HomeworkSubmission)
+    submission = await db.scalar(stmt)
+    if not submission:
+        raise HTTPException(404, "Teslim bulunamadı.")
+    if user.role == UserRole.VELI:
+        await require_child(db, user, submission.student_id)
+    return submission
+
+
+@router.get("/submissions/{submission_id}/file")
+async def get_delivery(submission_id: uuid.UUID, user: User = Depends(readers),
+                       db: AsyncSession = Depends(get_db_session)):
+    return download(await _submission(db, user, submission_id))
+
+
+@router.put("/submissions/{submission_id}/file")
+async def submit_pdf(submission_id: uuid.UUID, file: UploadFile,
+                     user: User = Depends(require_roles([UserRole.OGRENCI])),
+                     db: AsyncSession = Depends(get_db_session)):
+    submission = await _submission(db, user, submission_id, edit=True)
+    submission.status = HomeworkStatus.COMPLETED
+    submission.submitted_at = datetime.now(timezone.utc)
+    await commit_file(db, submission, file)
+    return _delivery(submission)

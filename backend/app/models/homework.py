@@ -33,7 +33,19 @@ class HomeworkStatus(str, enum.Enum):
     MISSING = "MISSING"       # Yapılmadı / Süresi geçti (Veliye bildirim tetikler)
 
 
-class Homework(TimestampMixin, TenantIsolatedMixin, Base):
+class HomeworkFile:
+    file_id: Mapped[Optional[uuid.UUID]] = mapped_column(PGUUID(as_uuid=True))
+    file_name: Mapped[Optional[str]] = mapped_column(String(160))
+    file_size: Mapped[Optional[int]]
+
+    @property
+    def attachment(self):
+        if self.file_id:
+            return {"name": self.file_name, "size": self.file_size}
+        return None
+
+
+class Homework(HomeworkFile, TimestampMixin, TenantIsolatedMixin, Base):
     """Öğretmen tarafından verilen ödevin temel bilgileri."""
 
     __tablename__ = "homeworks"
@@ -59,7 +71,7 @@ class Homework(TimestampMixin, TenantIsolatedMixin, Base):
     )
 
 
-class HomeworkSubmission(TimestampMixin, TenantIsolatedMixin, Base):
+class HomeworkSubmission(HomeworkFile, TimestampMixin, TenantIsolatedMixin, Base):
     """Öğrencinin ödev durum takibi (Exception-based kayıt tutulur)."""
 
     __tablename__ = "homework_submissions"
@@ -72,6 +84,7 @@ class HomeworkSubmission(TimestampMixin, TenantIsolatedMixin, Base):
     )
     student_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
     
+    submitted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     status: Mapped[HomeworkStatus] = mapped_column(
         SAEnum(HomeworkStatus, name="homework_status"),
         nullable=False,
