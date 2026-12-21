@@ -1,5 +1,5 @@
 import uuid
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 class ClassroomCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
@@ -13,5 +13,4 @@ class ClassroomOut(BaseModel):
     grade_level: int
     
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
