@@ -9,13 +9,12 @@ ve Localhost testleri için JWT Bearer Token çözümleri sunar.
 
 import uuid
 
-from sqlalchemy import select, or_
+from sqlalchemy import text
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from backend.app.database import AsyncSessionLocal, current_tenant_id_ctx
-from backend.app.models import Tenant
 from backend.app.core.jwt import decode_access_token  # JWT içinden tenant okumak için eklendi
 
 # CORS preflight (OPTIONS) istekleri ve dokümantasyonlar tenant kontrolünden muaf tutulmalı
@@ -33,8 +32,7 @@ EXCLUDED_PATHS = {
 class TenantResolutionMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
-        host_header = request.headers.get("host", "").split(":")[0]
-        print(f"🔍 Gelen İstek Yolu: {path} | Method: {request.method}")
+        host_header = request.url.hostname or ""
 
         # Dokümantasyon, auth yolları, muaf yollar ve CORS OPTIONS isteklerinde tenant zorunluluğunu atla
         if (
@@ -49,35 +47,16 @@ class TenantResolutionMiddleware(BaseHTTPMiddleware):
         # 1. Öncelik: X-Tenant-ID Header'ı (Mobil Uygulama & SPA / React / Next.js için)
         x_tenant_id = request.headers.get("X-Tenant-ID")
 
-        async with AsyncSessionLocal() as session:
-            if x_tenant_id:
-                try:
-                    parsed_uuid = uuid.UUID(x_tenant_id)
-                    result = await session.execute(
-                        select(Tenant.id).where(
-                            Tenant.id == parsed_uuid,
-                            Tenant.is_active.is_(True),
-                            Tenant.is_deleted.is_(False) # Soft-delete kontrolü
-                        )
-                    )
-                    tenant_id = result.scalar_one_or_none()
-                except ValueError:
-                    pass # Geçersiz UUID formatı ise diğer yöntemlere geç
-
-            # 2. Öncelik: Host / Subdomain üzerinden tespit et (Canlı ortam için)
-            if not tenant_id and host_header not in ["127.0.0.1", "localhost"]:
-                subdomain = host_header.split(".")[0]
-                result = await session.execute(
-                    select(Tenant.id).where(
-                        or_(
-                            Tenant.subdomain == subdomain,
-                            Tenant.domain == host_header
-                        ),
-                        Tenant.is_active.is_(True),
-                        Tenant.is_deleted.is_(False)
-                    )
+        if x_tenant_id:
+            try:
+                tenant_id = uuid.UUID(x_tenant_id)
+            except ValueError:
+                return JSONResponse(status_code=403, content={"detail": "Geçersiz kurum kimliği."})
+        elif host_header not in ("127.0.0.1", "localhost", "::1"):
+            async with AsyncSessionLocal() as session:
+                tenant_id = await session.scalar(
+                    text("SELECT public.tenant_for_host(:host)"), {"host": host_header},
                 )
-                tenant_id = result.scalar_one_or_none()
 
         # 3. Öncelik: Authorization (Bearer Token) içinden Otomatik Tenant Tespiti (Swagger ve Local Test kolaylığı)
         if not tenant_id:

@@ -1,42 +1,4 @@
 from __future__ import annotations
-"""
-FastAPI Dependency'leri: Kimlik Doğrulama (Authentication) ve
-Rol Tabanlı Yetkilendirme (RBAC)
-================================================================
-NOT: GRAPH_REPORT.md'nizde `get_current_user()` / `read_current_user()`
-düğümleri zaten mevcuttu. `get_current_user` burada TUTARLILIK/ÇALIŞABİLİRLİK
-için referans bir implementasyon olarak veriliyor — projenizde zaten
-farklı bir imzayla mevcutsa, SADECE `require_roles` bloğunu (dosyanın alt
-yarısı) kendi `dependencies.py`'nize ekleyin; `get_current_user`'ınızı
-olduğu gibi bırakın. Tek şart: `require_roles`, `get_current_user`'ın bir
-`User` ORM nesnesi (üzerinde `.role: UserRole` ve `.is_active: bool`
-olan) döndürdüğünü varsayıyor.
-
-⚠️ ÖNEMLİ — RLS ZAMANLAMA UYARISI (kendi implementasyonunuzu kontrol edin):
-FastAPI, `get_current_user`'ın `db` parametresini (`Depends(get_db_session)`)
-fonksiyon GÖVDESİ çalışmadan ÖNCE çözer. O an token henüz decode
-edilmediği için `current_tenant_id_ctx` hâlâ `None`'dır — yani
-`database.py`'deki `get_db_session` içindeki "SET LOCAL
-app.current_tenant_id" satırı BU NOKTADA ÇALIŞMAZ (tenant henüz
-bilinmiyor). Bu yüzden aşağıda, token decode edildikten HEMEN SONRA,
-AYNI session üzerinde RLS oturum değişkenini EXPLICIT olarak yeniden set
-ediyoruz. Bunu atlarsanız: RLS açık bir veritabanında get_current_user'ın
-kendi kullanıcı sorgusu bile 0 satır döner (tenant_id, NULL'a hiçbir
-zaman eşit değildir) ve authentication HER ZAMAN 401 ile başarısız olur.
-Kendi get_current_user'ınızda bu adım yoksa, mutlaka ekleyin.
-
-GÜNCELLEME ("Adım 2"): `decode_access_token` artık `app/security.py`
-DEĞİL, `app/core/jwt.py`'dan import ediliyor (JWT, security.py'den ayrı
-bir modüle taşındı). `require_roles`, artık hem `UserRole` enum hem de
-düz string (ör. `require_roles(["MUDUR", "OGRETMEN"])`) kabul ediyor —
-detay için require_roles'un docstring'ine bakınız.
-"""
-"""
-FastAPI Dependency'leri: Kimlik Doğrulama (Authentication) ve
-Rol Tabanlı Yetkilendirme (RBAC) (`app/dependencies.py`)
-================================================================
-"""
-
 
 from typing import Annotated, Any, Union
 from uuid import UUID
@@ -51,11 +13,11 @@ except ImportError:
     except ImportError:
         # Eğer PyJWT içinde bu isim tamamen yoksa, standart Exception'ı takma ad olarak atıyoruz
         InvalidTokenError = Exception
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .core.jwt import decode_access_token
-from .database import current_tenant_id_ctx, get_db_session
+from .database import bind_tenant, current_tenant_id_ctx, get_db_session
 from .models import Tenant, User, UserRole
 
 # OAuth2PasswordBearer yerine HTTPBearer kullanarak Swagger'da
@@ -97,14 +59,9 @@ async def get_current_user(
     resolved = current_tenant_id_ctx.get()
     if resolved is not None and str(resolved) != str(tenant_id):
         raise HTTPException(403, "Oturum ve kurum eşleşmiyor.")
-    # An optional earlier dependency may already have started this transaction.
-    if db.info.get("request_tenant") is None:
-        db.info["request_tenant"] = tenant_id
-        if db.in_transaction():
-            await db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
-                             {"tenant": str(tenant_id)})
-    elif db.info["request_tenant"] != tenant_id:
+    if db.info.get("request_tenant", tenant_id) != tenant_id:
         raise HTTPException(403, "Oturum ve kurum eşleşmiyor.")
+    await bind_tenant(db, tenant_id)
     result = await db.execute(
         select(User).join(Tenant, Tenant.id == User.tenant_id).where(
             User.id == user_id, User.tenant_id == tenant_id, User.is_deleted.is_(False),
