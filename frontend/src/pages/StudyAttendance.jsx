@@ -181,7 +181,7 @@ export default function StudyAttendance({ userId, dark, teacher }) {
             <div className="min-w-44 flex-1">
               <h2 className="font-semibold">{row.student_name} {row.dirty && <span aria-label="Kaydedilmedi" className="text-amber-500">●</span>}</h2>
               <p className="mt-1 text-xs opacity-75">{label(row)} · {[row.class_branch, row.classroom].filter(Boolean).join(" · ") || room(row)}</p>
-              {!row.editable && <small>Henüz başlamadı</small>}
+              {!row.editable && <small className="text-amber-500">{row.blocked_reason || 'Henüz başlamadı'}</small>}
             </div>
             <div className="flex flex-wrap gap-1" role="group" aria-label={row.student_name}>
               {marks.map(([id, text, Icon, color]) => (
