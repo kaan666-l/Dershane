@@ -16,7 +16,8 @@ from zoneinfo import ZoneInfo
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import and_, select
+from sqlalchemy.orm import aliased
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -105,6 +106,28 @@ async def book_study_session(
         )
 
     return await commit_session(db, new_session, tenant_id)
+
+
+@router.get("/requests")
+async def pending_requests(
+    actor: User = Depends(require_roles([UserRole.OGRENCI_KOCU])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    teacher = aliased(User)
+    tenant = actor.tenant_id
+    query = select(
+        StudySession.id, StudySession.subject, StudySession.start_datetime, StudySession.end_datetime,
+        (User.first_name + " " + User.last_name).label("student"),
+        (teacher.first_name + " " + teacher.last_name).label("teacher"),
+    ).select_from(StudySession).join(User, and_(
+        User.id == StudySession.student_id, User.tenant_id == tenant, User.is_active, ~User.is_deleted,
+    )).join(teacher, and_(
+        teacher.id == StudySession.teacher_id, teacher.tenant_id == tenant, teacher.is_active, ~teacher.is_deleted,
+    )).where(
+        StudySession.tenant_id == tenant, ~StudySession.is_deleted, ~StudySession.is_coaching,
+        StudySession.status == StudySessionStatus.PENDING, StudySession.start_datetime > datetime.now(timezone.utc),
+    ).order_by(StudySession.start_datetime)
+    return (await db.execute(query)).mappings().all()
 
 
 @router.patch("/{session_id}/approve", response_model=StudySessionOut)
@@ -316,6 +339,8 @@ async def get_attendance_report(
     )
     if current_user.role == UserRole.OGRETMEN:
         stmt = stmt.where(StudySession.teacher_id == current_user.id)
+    elif current_user.role == UserRole.OGRENCI_KOCU:
+        stmt = stmt.where(StudySession.teacher_id == current_user.id, StudySession.is_coaching.is_(True))
     attended = absent = 0
     records = []
     stmt = stmt.order_by(StudySession.start_datetime.desc(), StudySession.id)
@@ -323,7 +348,10 @@ async def get_attendance_report(
         mark = (single or attendance.LEGACY.get(state)) if individual else group
         if not mark:
             continue
-        records.append(AttendanceHistoryItem(session_id=sid, subject=subject, start_datetime=start, status=mark))
+        records.append(AttendanceHistoryItem(
+            session_id=sid, subject=(subject or "").strip() or "Genel / Belirtilmemiş",
+            start_datetime=start, status=mark,
+        ))
         if mark in ("present", "late"):
             attended += 1
         elif mark == "absent":
@@ -342,7 +370,7 @@ async def get_attendance_report(
 
 
 async def attendance_staff(
-    actor: User = Depends(require_roles([UserRole.OGRETMEN, UserRole.MUDUR])),
+    actor: User = Depends(require_roles([UserRole.OGRETMEN, UserRole.MUDUR, UserRole.OGRENCI_KOCU])),
 ):
     if actor.is_deleted:
         raise HTTPException(403, "Aktif kullanıcı gerekli.")
@@ -362,7 +390,7 @@ async def assign_session(payload: StudyAssignment, actor: User = Depends(attenda
 
 @router.get("/schedule")
 async def study_schedule(
-    actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI])),
+    actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI, UserRole.OGRENCI_KOCU])),
     db: AsyncSession = Depends(get_db_session),
 ):
     if actor.is_deleted:

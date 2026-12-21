@@ -10,7 +10,7 @@ from ..models.etut import StudySession as Session, StudySessionStudent as Member
 from ..models.user import StudentProfile
 from ..schemas.study import StudyAssignment
 from .attendance import member_join, participant_id
-from .study_calendar import ISTANBUL, require_available
+from .study_calendar import ISTANBUL, require_available, lesson_conflict
 
 WEEKLY_LIMIT = 10
 
@@ -29,8 +29,9 @@ def students(tenant):
 
 async def options(db, actor):
     tenant = actor.tenant_id
-    teachers = select(User.id, User.first_name, User.last_name).where(*active_users(tenant, UserRole.OGRETMEN))
-    if actor.role == UserRole.OGRETMEN:
+    staff_role = UserRole.OGRENCI_KOCU if actor.role == UserRole.OGRENCI_KOCU else UserRole.OGRETMEN
+    teachers = select(User.id, User.first_name, User.last_name).where(*active_users(tenant, staff_role))
+    if actor.role in (UserRole.OGRETMEN, UserRole.OGRENCI_KOCU):
         teachers = teachers.where(User.id == actor.id)
     rooms = select(Classroom.id, Classroom.name, Classroom.capacity).where(
         Classroom.tenant_id == tenant, Classroom.is_deleted.is_(False))
@@ -41,7 +42,7 @@ async def options(db, actor):
     }
 
 
-async def validate_slot(db, tenant, payload, ids):
+async def validate_slot(db, tenant, payload, ids, *, coaching=False):
     start, end = payload.start_datetime, payload.end_datetime
     local = start.astimezone(ISTANBUL)
     if local.date() != end.astimezone(ISTANBUL).date():
@@ -52,7 +53,8 @@ async def validate_slot(db, tenant, payload, ids):
         User.id.in_([payload.teacher_id, *ids]),
     ).order_by(User.id).with_for_update())
     roles = dict(people.all())
-    if roles.get(payload.teacher_id) != UserRole.OGRETMEN or any(roles.get(i) != UserRole.OGRENCI for i in ids):
+    expected = UserRole.OGRENCI_KOCU if coaching else UserRole.OGRETMEN
+    if roles.get(payload.teacher_id) != expected or any(roles.get(i) != UserRole.OGRENCI for i in ids):
         raise HTTPException(404, "Aktif öğretmen veya öğrenci bulunamadı.")
     conflicts = [Session.teacher_id == payload.teacher_id, participant_id.in_(ids)]
     if payload.classroom_id:
@@ -65,6 +67,13 @@ async def validate_slot(db, tenant, payload, ids):
             raise HTTPException(409, "Derslik kapasitesi yetersiz.")
         conflicts.append(Session.classroom_id == payload.classroom_id)
     await require_available(db, tenant, [payload])
+    rooms = set(await db.scalars(select(StudentProfile.classroom_id).where(
+        StudentProfile.tenant_id == tenant, StudentProfile.user_id.in_(ids),
+        StudentProfile.is_deleted.is_(False), StudentProfile.classroom_id.is_not(None))))
+    if payload.classroom_id:
+        rooms.add(payload.classroom_id)
+    if await lesson_conflict(db, tenant, payload.teacher_id, start, end, rooms):
+        raise HTTPException(400, "Ders programıyla çakışıyor.")
     scope = [Session.tenant_id == tenant, Session.is_deleted.is_(False), Session.status != State.CANCELLED]
     if await db.scalar(select(Session.id).outerjoin(Member, member_join).where(
         *scope, Session.start_datetime < end, Session.end_datetime > start, or_(*conflicts)).limit(1)):
@@ -79,8 +88,11 @@ async def validate_slot(db, tenant, payload, ids):
 
 async def assign(db, actor, payload: StudyAssignment):
     tenant = actor.tenant_id
-    if actor.role == UserRole.OGRETMEN and actor.id != payload.teacher_id:
+    if actor.role in (UserRole.OGRETMEN, UserRole.OGRENCI_KOCU) and actor.id != payload.teacher_id:
         raise HTTPException(403, "Yalnızca kendi adınıza etüt atayabilirsiniz.")
+    coaching = actor.role == UserRole.OGRENCI_KOCU
+    if coaching and not payload.student_id:
+        raise HTTPException(422, "Görüşme için tek öğrenci seçin.")
     ids = [payload.student_id] if payload.student_id else payload.student_ids
     if ids is None:
         query = students(tenant)
@@ -94,8 +106,9 @@ async def assign(db, actor, payload: StudyAssignment):
         ids = (await db.scalars(query.order_by(User.id).limit(501))).all()
     if not ids or len(ids) > 500:
         raise HTTPException(422, "Sınıfta 1–500 aktif öğrenci olmalı.")
-    await validate_slot(db, tenant, payload, ids)
+    await validate_slot(db, tenant, payload, ids, coaching=coaching)
     session = Session(
+        is_coaching=coaching,
         tenant_id=tenant, teacher_id=payload.teacher_id, student_id=payload.student_id,
         group_member_id=None if payload.student_id else ids[0], classroom_id=payload.classroom_id,
         start_datetime=payload.start_datetime, end_datetime=payload.end_datetime,
@@ -116,14 +129,16 @@ async def assign(db, actor, payload: StudyAssignment):
 
 async def schedule(db, actor):
     tenant = actor.tenant_id
-    query = select(Session.id, Session.subject, Session.notes, Session.start_datetime,
+    query = select(Session.id, Session.is_coaching, Session.subject, Session.notes, Session.start_datetime,
                    Session.end_datetime, Classroom.name.label("classroom_name")).outerjoin(
         Classroom, and_(Classroom.tenant_id == tenant, Classroom.id == Session.classroom_id,
                         Classroom.is_deleted.is_(False))
     ).where(Session.tenant_id == tenant, Session.is_deleted.is_(False),
             Session.status.in_([State.CONFIRMED, State.COMPLETED, State.ABSENT]))
-    if actor.role == UserRole.OGRETMEN:
+    if actor.role in (UserRole.OGRETMEN, UserRole.OGRENCI_KOCU):
         query = query.where(Session.teacher_id == actor.id)
+        if actor.role == UserRole.OGRENCI_KOCU:
+            query = query.where(Session.is_coaching.is_(True))
     elif actor.role == UserRole.OGRENCI:
         query = query.outerjoin(Member, member_join).where(participant_id == actor.id)
     return (await db.execute(query.order_by(Session.start_datetime.desc()))).mappings().all()

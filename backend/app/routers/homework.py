@@ -370,7 +370,7 @@ async def submit_pdf(submission_id: uuid.UUID, file: UploadFile,
                      user: User = Depends(require_roles([UserRole.OGRENCI])),
                      db: AsyncSession = Depends(get_db_session)):
     submission = await _submission(db, user, submission_id, edit=True)
-    submission.status = HomeworkStatus.COMPLETED
+    submission.status = HomeworkStatus.PENDING
     submission.submitted_at = datetime.now(timezone.utc)
     await commit_file(db, submission, file)
     return _delivery(submission)

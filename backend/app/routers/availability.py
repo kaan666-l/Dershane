@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import io
 import uuid
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timezone
 import pandas as pd
 import pdfplumber
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, Query, File, HTTPException, UploadFile, status
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,8 +22,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.database import get_db_session
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
-from backend.app.models.etut import TeacherAvailability
-from ..services.study_calendar import check_teacher, conflicts, retire
+from backend.app.models.classroom import Classroom
+from backend.app.models.etut import StudySession, StudySessionStatus, TeacherAvailability
+from ..services.study_calendar import check_teacher, conflicts, retire, lesson_conflict, openings
 
 router = APIRouter(prefix="/availability", tags=["Teacher Availability"])
 
@@ -49,10 +50,10 @@ class AvailabilityOut(BaseModel):
 @router.get("/", response_model=list[AvailabilityOut])
 async def list_availability(
     teacher_id: uuid.UUID,
-    actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN])),
+    actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU])),
     db: AsyncSession = Depends(get_db_session),
 ):
-    if actor.role == UserRole.OGRETMEN and actor.id != teacher_id:
+    if actor.role != UserRole.MUDUR and actor.id != teacher_id:
         raise HTTPException(403, "Yalnızca kendi programınızı görebilirsiniz.")
     return (await db.scalars(select(TeacherAvailability).where(
         TeacherAvailability.tenant_id == actor.tenant_id, TeacherAvailability.teacher_id == teacher_id,
@@ -60,18 +61,53 @@ async def list_availability(
     ).order_by(TeacherAvailability.day_of_week, TeacherAvailability.start_time))).all()
 
 
+@router.get("/teachers")
+async def booking_teachers(actor: User = Depends(require_roles([UserRole.OGRENCI])),
+                           db: AsyncSession = Depends(get_db_session)):
+    rows = await db.execute(select(User.id, User.first_name, User.last_name).where(
+        User.tenant_id == actor.tenant_id, User.is_active.is_(True),
+        User.is_deleted.is_(False), User.role == UserRole.OGRETMEN).order_by(User.first_name))
+    return rows.mappings().all()
+
+
+@router.get("/openings")
+async def available_hours(
+    teacher_id: uuid.UUID, day: date, days: int = Query(1, ge=1, le=7), classroom_id: uuid.UUID | None = None,
+    actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.OGRENCI])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    if actor.role in (UserRole.OGRETMEN, UserRole.OGRENCI_KOCU) and teacher_id != actor.id:
+        raise HTTPException(403, "Yalnızca kendi programınızı görebilirsiniz.")
+    await check_teacher(db, actor.tenant_id, teacher_id, allow_coach=actor.role != UserRole.OGRENCI)
+    if classroom_id and (actor.role == UserRole.OGRENCI or not await db.scalar(select(Classroom.id).where(
+        Classroom.tenant_id == actor.tenant_id, Classroom.id == classroom_id, Classroom.is_deleted.is_(False)))):
+        raise HTTPException(404, "Derslik bulunamadı.")
+    return await openings(db, actor.tenant_id, teacher_id, day, days, classroom_id,
+                          actor.id if actor.role == UserRole.OGRENCI else None)
+
+
 @router.get("/check")
 async def check_slot(
     teacher_id: uuid.UUID, start_datetime: AwareDatetime, end_datetime: AwareDatetime,
-    actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN])),
+    actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU])),
     db: AsyncSession = Depends(get_db_session),
 ):
-    if actor.role == UserRole.OGRETMEN and actor.id != teacher_id:
+    if actor.role != UserRole.MUDUR and actor.id != teacher_id:
         raise HTTPException(403, "Yalnızca kendi programınızı kontrol edebilirsiniz.")
     await check_teacher(db, actor.tenant_id, teacher_id)
     key = (teacher_id, start_datetime, end_datetime)
     blocked = await conflicts(db, actor.tenant_id, {key})
-    return {"blocked_reason": blocked.get(key)}
+    reason = blocked.get(key)
+    if not reason and await lesson_conflict(db, actor.tenant_id, *key, []):
+        reason = "Ders programıyla çakışıyor."
+    if not reason:
+        if await db.scalar(select(StudySession.id).where(
+            StudySession.tenant_id == actor.tenant_id, StudySession.teacher_id == teacher_id,
+            StudySession.is_deleted.is_(False), StudySession.status != StudySessionStatus.CANCELLED,
+            StudySession.start_datetime < end_datetime, StudySession.end_datetime > start_datetime,
+        ).limit(1)):
+            reason = "Bu saatte başka bir etüt veya görüşme var."
+    return {"blocked_reason": reason}
 
 
 @router.delete("/{record_id}", status_code=204)

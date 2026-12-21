@@ -46,8 +46,10 @@ class ChildOut(BaseModel):
     first_name: str
     last_name: str
     email: str
+    phone: str | None
     is_active: bool
     class_branch: str | None
+    classroom_name: str | None
     target_university: str | None
     target_department: str | None
 
@@ -64,8 +66,11 @@ async def get_my_children(
     query = linked_children(current_user).outerjoin(StudentProfile, and_(
         StudentProfile.user_id == User.id, StudentProfile.tenant_id == current_user.tenant_id,
         StudentProfile.is_deleted.is_(False),
+    )).outerjoin(Classroom, and_(
+        Classroom.id == StudentProfile.classroom_id, Classroom.tenant_id == current_user.tenant_id,
+        Classroom.is_deleted.is_(False),
     )).with_only_columns(
-        User.id, User.first_name, User.last_name, User.email, User.is_active,
+        Classroom.name.label("classroom_name"), User.id, User.first_name, User.last_name, User.email, User.phone, User.is_active,
         StudentProfile.class_branch, StudentProfile.target_university, StudentProfile.target_department,
     ).order_by(User.first_name, User.id)
     return (await db.execute(query)).mappings().all()
@@ -101,6 +106,7 @@ async def get_child_study_sessions(
             "session_id": session.id,
             "title": "Birebir Etüt" if session.student_id else "Grup Etüdü",
             "subject": session.subject,
+            "is_coaching": session.is_coaching,
             "start_datetime": session.start_datetime,
             "end_datetime": session.end_datetime,
             "classroom_id": session.classroom_id,

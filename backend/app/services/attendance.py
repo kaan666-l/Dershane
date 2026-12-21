@@ -21,7 +21,7 @@ participant_id = func.coalesce(Session.student_id, Member.student_id)
 
 
 def roster_query(actor: User):
-    if actor.is_deleted or actor.role not in (UserRole.MUDUR, UserRole.OGRETMEN):
+    if actor.is_deleted or actor.role not in (UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU):
         raise HTTPException(403, "Yoklama yetkiniz yok.")
     query = (
         select(Session, Member, User.first_name, User.last_name, Classroom.name, StudentProfile.class_branch)
@@ -46,6 +46,8 @@ def roster_query(actor: User):
     )
     if actor.role == UserRole.OGRETMEN:
         query = query.where(Session.teacher_id == actor.id)
+    elif actor.role == UserRole.OGRENCI_KOCU:
+        query = query.where(Session.teacher_id == actor.id, Session.is_coaching.is_(True))
     return query
 
 
@@ -73,6 +75,8 @@ async def load(db: AsyncSession, actor: User, selection: date | UUID):
                             Session.start_datetime < start + timedelta(days=1))
     rows = (await db.execute(query)).all()
     if not rows and isinstance(selection, UUID):
+        if actor.role == UserRole.OGRENCI_KOCU:
+            raise HTTPException(403, "Yalnız kendi görüşmelerinize erişebilirsiniz.")
         raise HTTPException(404, "Etüt bulunamadı.")
     now = datetime.now(timezone.utc)
     blocked = await conflicts(db, actor.tenant_id, {slot(row[0]) for row in rows})
