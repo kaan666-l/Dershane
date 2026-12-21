@@ -50,17 +50,17 @@ export default function Notifications({ dark }) {
       <button disabled={!rows?.length} className="rounded-xl bg-indigo-600 px-4 py-2 text-white disabled:opacity-50"
         onClick={() => mark()}>Tümünü okundu işaretle</button>
     </div>
-    {error && <p role="alert" className="text-rose-500">{error}</p>}
+    {error && <p role="alert" className="text-rose-700 in-[.scheme-dark]:text-rose-300">{error}</p>}
     {!rows && !error && <p>Bildirimler yükleniyor…</p>}
     {rows?.length === 0 && <p>{unread ? 'Okunmamış bildirim yok.' : 'Henüz bildirim yok.'}</p>}
     {rows?.slice(0, size).map(n => <article key={n.id}
       className={`space-y-2 rounded-2xl border p-5 ${dark ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white'}`}>
       <div className="flex flex-wrap justify-between gap-2">
-        <h2 className="font-semibold">{!n.is_read && <span className="text-indigo-500">Yeni · </span>}{n.title}</h2>
+        <h2 className="font-semibold">{!n.is_read && <span className="text-indigo-700 in-[.scheme-dark]:text-indigo-300">Yeni · </span>}{n.title}</h2>
         <time className="text-sm opacity-70">{new Date(n.created_at).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}</time>
       </div>
       <p className="whitespace-pre-wrap break-words">{n.message}</p>
-      {!n.is_read && <button className="text-sm font-semibold text-indigo-500" onClick={() => mark(n.id)}>Okundu işaretle</button>}
+      {!n.is_read && <button className="text-sm font-semibold text-indigo-700 in-[.scheme-dark]:text-indigo-300" onClick={() => mark(n.id)}>Okundu işaretle</button>}
     </article>)}
     <div className="flex justify-between">
       {offset > 0 && <button onClick={() => setOffset(offset - size)}>Önceki</button>}

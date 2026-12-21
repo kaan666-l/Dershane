@@ -15,7 +15,7 @@ const time = value => new Date(value).toLocaleTimeString('tr-TR', {
 });
 const rowKey = row => `${row.session_id}:${row.student_id}`;
 const room = row => row.class_branch || row.classroom || 'Sınıf belirtilmedi';
-const label = row => `${time(row.start_datetime)} – ${time(row.end_datetime)} · ${row.subject}`;
+const label = row => `${time(row.start_datetime)} – ${time(row.end_datetime)} · ${row.subject?.trim() || 'Genel / Belirtilmemiş'}`;
 const errorText = (error, fallback) => {
   const detail = error.response?.data?.detail;
   return typeof detail === 'string' ? detail : fallback;
@@ -154,7 +154,7 @@ export default function StudyAttendance({ userId, dark, teacher, coach }) {
           </label>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="relative flex-1">
+          <label className="relative flex-1 min-w-36">
             <Search className="absolute left-3 top-3 opacity-60" size={16} />
             <input className={`${input} w-full pl-9`} placeholder="Öğrenci ara" aria-label="Öğrenci ara"
               value={search} onChange={e => setSearch(e.target.value)} />

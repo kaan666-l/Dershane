@@ -60,7 +60,7 @@ export default function InstitutionSearch({ code, onChange, dark }) {
   return <div className="relative text-sm">
     <div className="flex items-center justify-between gap-2">
       <label htmlFor="institution">{manual ? 'Kurum kodu' : 'Kurum adı'} (isteğe bağlı)</label>
-      <button type="button" className="font-medium text-indigo-500" onClick={() => { edit(''); setManual(!manual); }}>
+      <button type="button" className={'font-medium ' + (dark ? 'text-indigo-300' : 'text-indigo-700')} onClick={() => { edit(''); setManual(!manual); }}>
         {manual ? 'İsimle ara' : 'Kodla gir'}
       </button>
     </div>
@@ -79,7 +79,7 @@ export default function InstitutionSearch({ code, onChange, dark }) {
                 className="cursor-pointer rounded-lg p-3 hover:bg-indigo-500/10 aria-selected:bg-indigo-500/20"
                 onMouseDown={e => e.preventDefault()} onClick={() => pick(item)}>{item.name} · {item.code}</li>)}
         </ul>}
-        {code && <small className="block pt-1 text-emerald-600">Seçili kurum · {code}</small>}
+        {code && <small className={'block pt-1 ' + (dark ? 'text-emerald-300' : 'text-emerald-700')}>Seçili kurum · {code}</small>}
         {!code && query.trim() && !active && <small>Listeden kurum seçin veya alanı temizleyin.</small>}
       </div>}
   </div>;

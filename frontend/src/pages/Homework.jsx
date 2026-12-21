@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Download, FileText, X } from 'lucide-react';
 import api from '../services/api';
 
-const action = 'inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium bg-indigo-500/10 text-indigo-500 hover:bg-indigo-500/20 disabled:opacity-50';
+const action = 'inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium bg-indigo-500/10 text-indigo-700 in-[.scheme-dark]:text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-65';
 const statusNames = { PENDING: 'Bekliyor', COMPLETED: 'Tamamlandı', MISSING: 'Eksik' };
 const date = value => new Date(value).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' });
 const size = bytes => bytes < 1048576 ? Math.ceil(bytes / 1024) + ' KB' : (bytes / 1048576).toFixed(1) + ' MB';
@@ -32,7 +32,7 @@ export function PdfInput({ file, onChange, disabled }) {
         <button className={action} type="button" disabled={disabled} onClick={() => onChange(null)}>Kaldır</button>
       </> : <span className="text-xs opacity-70">En fazla 10 MB</span>}
       {error && <>
-        <span role="alert" className="text-rose-500">{error}</span>
+        <span role="alert" className="text-rose-700 in-[.scheme-dark]:text-rose-300">{error}</span>
         <button type="button" className={action} onClick={() => {
           input.current.setCustomValidity('');
           setError('');
@@ -90,7 +90,7 @@ function Pdf({ file, url }) {
           <a className="underline break-all" download={file.name} href={preview}>{file.name} indir</a>
           <button aria-label="Kapat" onClick={() => dialog.current.close()}><X /></button>
         </div>
-        <iframe title={file.name} src={preview} className="w-full h-[75vh]" />
+        <iframe title={file.name} src={preview + '#view=FitH'} className="w-full h-[75vh]" />
       </dialog>}
     </div>
   );
@@ -159,7 +159,7 @@ function Delivery({ row, onSubmit, onReview }) {
           <button type="button" className={action} disabled={busy || !draft || draft === row.status} onClick={review}>
             {busy ? 'Kaydediliyor…' : 'Kaydet'}
           </button>
-          {saved && <span role="status" className="text-emerald-600">Durum kaydedildi.</span>}
+          {saved && <span role="status" className="text-emerald-700 in-[.scheme-dark]:text-emerald-300">Durum kaydedildi.</span>}
         </> : <strong>{row.status === 'PENDING' && row.delivery ? 'İnceleme bekliyor' : statusNames[row.status]}</strong>}
         {error && <span role="alert">{error}</span>}
       </div>
@@ -221,7 +221,7 @@ export function HomeworkList({ homeworks, me, onChange }) {
         className="w-full text-left p-5 flex items-center gap-3 flex-wrap hover:bg-indigo-500/5">
         <ChevronDown size={18} className={open === hw.id ? 'rotate-180' : ''} />
         <strong className="grow">{hw.title}</strong>
-        {hw.attachment && <span className="text-xs font-bold text-indigo-500">PDF</span>}
+        {hw.attachment && <span className="text-xs font-bold text-indigo-700 in-[.scheme-dark]:text-indigo-300">PDF</span>}
         <span className="text-sm">Son teslim · {date(hw.due_date)}</span>
       </button>
       {open === hw.id && <HomeworkDetail homework={hw} editable={me.role === 'MUDUR' || hw.teacher_id === me.id}

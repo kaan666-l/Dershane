@@ -124,7 +124,7 @@ export default function StudyAssignment({ dark, coach, schedule, onCreated, open
           {slot && <div aria-live="polite" className="rounded-xl bg-slate-500/10 p-3 text-sm">
             {checked?.slot !== slot ? 'Takvim kontrol ediliyor…' : checked.failed ?
               <button type="button" onClick={() => setRetry(v => v + 1)}>Takvim alınamadı. Tekrar dene</button> :
-              checked.reason ? <span className="text-rose-500">{checked.reason}</span> :
+              checked.reason ? <span className="text-rose-700 in-[.scheme-dark]:text-rose-300">{checked.reason}</span> :
               'Takvim uygun. Öğrenci ve derslik kayıt sırasında yeniden kontrol edilir.'}
           </div>}
           {!coach && <div className="flex flex-wrap gap-2">
@@ -159,7 +159,7 @@ export default function StudyAssignment({ dark, coach, schedule, onCreated, open
           </div>
         </fieldset>
       </form>}
-      {error && <p role="alert" className="text-rose-500">{error}</p>}
+      {error && <p role="alert" className="text-rose-700 in-[.scheme-dark]:text-rose-300">{error}</p>}
       {created && <div role="status" className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-emerald-500/10 p-4">
         {coach ? 'Görüşme planlandı.' : created.student_count + ' öğrenciye etüt atandı.'}
         <button className="flex items-center gap-2 font-semibold" onClick={() => openAttendance(created.day, created.id)}>

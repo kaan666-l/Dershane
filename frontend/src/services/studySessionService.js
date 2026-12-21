@@ -51,7 +51,7 @@ export async function getSchedule(signal, childId) {
   const zone = { timeZone: 'Europe/Istanbul' };
   return data.map(row => ({
     id: row.id || row.session_id,
-    subject: row.subject,
+    subject: row.subject?.trim() || 'Genel / Belirtilmemiş',
     attendance: row.attendance_status,
     topic: row.is_coaching ? ['Görüşme', row.notes].filter(Boolean).join(' · ') : row.notes || row.title || 'Etüt',
     classroomName: row.classroom_name || 'Derslik belirtilmedi',
