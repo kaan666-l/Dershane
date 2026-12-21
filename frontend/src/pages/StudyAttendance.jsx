@@ -21,7 +21,7 @@ const errorText = (error, fallback) => {
   return typeof detail === 'string' ? detail : fallback;
 };
 
-export default function StudyAttendance({ userId, dark, teacher }) {
+export default function StudyAttendance({ userId, dark, teacher, coach }) {
   const key = `attendanceDay:${userId}`;
   const [day, setDay] = useState(() => sessionStorage.getItem(key) || today());
   const [rows, setRows] = useState([]);
@@ -122,9 +122,9 @@ export default function StudyAttendance({ userId, dark, teacher }) {
     <section className="mx-auto max-w-6xl space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Etüt Yoklama</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{coach ? 'Görüşme Yoklaması' : 'Etüt Yoklama'}</h1>
           <p className="mt-1 text-sm opacity-70">
-            {teacher ? 'Yalnızca size atanmış etütler' : 'Kurumunuzdaki tüm öğretmenlerin etütleri'} · {day}
+            {coach ? 'Yalnızca kendi görüşmeleriniz' : teacher ? 'Yalnızca size atanmış etütler' : 'Kurumunuzdaki tüm öğretmenlerin etütleri'} · {day}
           </p>
           <p className="mt-1 text-sm opacity-70">{visible.length} öğrenci kaydı · {visible.filter(r => !r.status).length} işaretlenmedi</p>
         </div>

@@ -1,3 +1,4 @@
+import { Openings, PendingRequests } from './Booking';
 import { useEffect, useState } from 'react';
 import { CalendarPlus, UserCheck } from 'lucide-react';
 import { assignStudy, checkAvailability, getAssignmentOptions } from '../services/studySessionService';
@@ -6,7 +7,7 @@ const fullName = person => [person.first_name, person.last_name].join(' ');
 const modes = [['single', 'Birebir'], ['group', 'Grup'], ['class', 'Sınıf']];
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
 
-export default function StudyAssignment({ dark, schedule, onCreated, openAttendance }) {
+export default function StudyAssignment({ dark, coach, schedule, onCreated, openAttendance }) {
   const [options, setOptions] = useState(null);
   const [mode, setMode] = useState('single');
   const [ids, setIds] = useState([]);
@@ -26,6 +27,7 @@ export default function StudyAssignment({ dark, schedule, onCreated, openAttenda
 
   const { teachers = [], students = [], rooms = [] } = options || {};
   const [teacher, setTeacher] = useState('');
+  const [room, setRoom] = useState('');
   const [day, setDay] = useState(today);
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
@@ -59,7 +61,7 @@ export default function StudyAssignment({ dark, schedule, onCreated, openAttenda
   const selected = classes.find(c => c.key === target);
   const list = mode === 'class' ? selected?.members || [] : students;
   const count = mode === 'class' ? list.length : ids.length;
-  const ready = checked?.slot === slot && !checked.failed && !checked.reason && count > 0 && count <= 500 && (mode !== 'group' || count >= 2);
+  const ready = Boolean(slot) && checked?.slot === slot && !checked.failed && !checked.reason && count > 0 && count <= 500 && (mode !== 'group' || count >= 2);
   const surface = dark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200';
   const field = `block mt-1 w-full rounded-xl border p-3 text-sm ${surface}`;
 
@@ -82,6 +84,7 @@ export default function StudyAssignment({ dark, schedule, onCreated, openAttenda
       setTarget('');
       setSearch('');
       setIds([]);
+      setRetry(v => v + 1);
       onCreated();
     } catch (err) {
       const detail = err.response?.data?.detail;
@@ -93,18 +96,19 @@ export default function StudyAssignment({ dark, schedule, onCreated, openAttenda
 
   return (
     <section className="mx-auto max-w-5xl space-y-6">
-      <h1 className="text-3xl font-bold">Etüt & Derslik Yönetimi</h1>
+      <h1 className="text-3xl font-bold">{coach ? 'Görüşme Planla' : 'Etüt & Derslik Yönetimi'}</h1>
+      {coach && <PendingRequests />}
       {!options && !error && <p>Seçenekler yükleniyor…</p>}
       {options && <form onChange={() => { setError(''); setCreated(null); }} onSubmit={submit} className={`rounded-2xl border p-6 ${surface}`}>
         <fieldset disabled={saving} className="grid gap-5">
           <div className="grid gap-4 md:grid-cols-2">
-            <label>Ders<input className={field} name="subject" required minLength={2} maxLength={200} placeholder="Matematik" /></label>
-            <label>Konu<input className={field} name="topic" maxLength={500} placeholder="Türev soru çözümü" /></label>
-            <label>Öğretmen<select className={field} name="teacher" required value={teacherId} onChange={e => setTeacher(e.target.value)}>
+            <label>{coach ? 'Görüşme başlığı' : 'Ders'}<input className={field} name="subject" required minLength={2} maxLength={200} placeholder={coach ? 'Çalışma planı' : 'Matematik'} /></label>
+            <label>Konu<input className={field} name="topic" maxLength={500} placeholder={coach ? 'Öğrenciyle paylaşılacak konu' : 'Türev soru çözümü'} /></label>
+            <label>{coach ? 'Öğrenci koçu' : 'Öğretmen'}<select className={field} name="teacher" required value={teacherId} onChange={e => setTeacher(e.target.value)}>
               {teachers.length !== 1 && <option value="">Öğretmen seçin</option>}
               {teachers.map(t => <option key={t.id} value={t.id}>{fullName(t)}</option>)}
             </select></label>
-            <label>Derslik<select className={field} name="room">
+            <label>Derslik<select className={field} name="room" value={room} onChange={e => setRoom(e.target.value)}>
               <option value="">Derslik belirtilmedi</option>
               {rooms.map(r => <option value={r.id} key={r.id}>{r.name} · {r.capacity} kişilik</option>)}
             </select></label>
@@ -114,20 +118,22 @@ export default function StudyAssignment({ dark, schedule, onCreated, openAttenda
             <label>Başlangıç (TSİ)<input className={field} name="start" type="time" value={start} onChange={e => setStart(e.target.value)} required /></label>
             <label>Bitiş (TSİ)<input className={field} name="end" type="time" value={end} onChange={e => setEnd(e.target.value)} required /></label>
           </div>
+          {teacherId && day && <Openings teacher={teacherId} room={room} day={day} key={teacherId + day + room + retry}
+            choose={(a, b) => { setStart(a); setEnd(b); setError(''); setCreated(null); }} />}
           {start && end && start >= end && <p role="alert">Bitiş başlangıçtan sonra olmalı.</p>}
           {slot && <div aria-live="polite" className="rounded-xl bg-slate-500/10 p-3 text-sm">
             {checked?.slot !== slot ? 'Takvim kontrol ediliyor…' : checked.failed ?
               <button type="button" onClick={() => setRetry(v => v + 1)}>Takvim alınamadı. Tekrar dene</button> :
               checked.reason ? <span className="text-rose-500">{checked.reason}</span> :
-              'Müsaitlik, tatil ve izin engeli yok. Diğer etütlerle çakışmalar kayıt sırasında kontrol edilir.'}
+              'Takvim uygun. Öğrenci ve derslik kayıt sırasında yeniden kontrol edilir.'}
           </div>}
-          <div className="flex flex-wrap gap-2">
+          {!coach && <div className="flex flex-wrap gap-2">
             {modes.map(([value, text]) => <button key={value} type="button" aria-pressed={mode === value}
               className={`rounded-xl px-5 py-2 font-medium ${mode === value ? 'bg-indigo-600 text-white' : 'bg-slate-500/10'}`}
               onClick={() => { setMode(value); setTarget(''); setIds([]); setSearch(''); setCreated(null); setError(''); }}>
               {text}
             </button>)}
-          </div>
+          </div>}
           {mode === 'class' ? <label>Atanacak sınıf
             <select className={field} required value={target} onChange={e => setTarget(e.target.value)}>
               <option value="">Sınıf seçin</option>
@@ -148,19 +154,20 @@ export default function StudyAssignment({ dark, schedule, onCreated, openAttenda
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span>{count} öğrenci seçildi {mode === 'group' && count < 2 && '· En az iki öğrenci seçin'}</span>
             <button disabled={!ready || saving || !teachers.length} className="flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 font-semibold text-white disabled:opacity-50">
-              <CalendarPlus size={18} /> {saving ? 'Atanıyor…' : 'Etüt Ata'}
+              <CalendarPlus size={18} /> {saving ? 'Kaydediliyor…' : coach ? 'Görüşme Planla' : 'Etüt Ata'}
             </button>
           </div>
         </fieldset>
       </form>}
       {error && <p role="alert" className="text-rose-500">{error}</p>}
       {created && <div role="status" className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-emerald-500/10 p-4">
-        {created.student_count} öğrenciye etüt atandı.
+        {coach ? 'Görüşme planlandı.' : created.student_count + ' öğrenciye etüt atandı.'}
         <button className="flex items-center gap-2 font-semibold" onClick={() => openAttendance(created.day, created.id)}>
           <UserCheck size={16} /> Yoklamayı aç
         </button>
       </div>}
-      <h2 className="text-xl font-semibold">Etüt programı</h2>
+      <h2 className="text-xl font-semibold">{coach ? 'Görüşmelerim' : 'Etüt programı'}</h2>
+      {!schedule.length && <p className="text-sm opacity-70">Henüz kaydedilmiş bir oturum yok.</p>}
       {schedule.map(s => <div key={s.id} className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${surface}`}>
         <div><strong>{s.subject} · {s.topic}</strong><p className="text-sm opacity-70">{s.date} · {s.classroomName}</p></div>
         <button className="rounded-lg bg-indigo-500/10 px-4 py-2 font-semibold" onClick={() => openAttendance(s.day, s.id)}>Yoklama</button>

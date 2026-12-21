@@ -13,7 +13,7 @@ export default function InstitutionSettings({ dark, staff, students }) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [version, setVersion] = useState(0);
-  const teachers = staff.filter(s => s.roles.includes('öğretmen') && s.active !== false);
+  const teachers = staff.filter(s => (s.roles.includes('öğretmen') || s.roles.includes('öğrenci koçu')) && s.active !== false);
   const parents = staff.filter(s => s.roles.includes('veli') && s.active !== false);
   const field = `mt-1 block w-full rounded-xl border p-2.5 text-sm ${dark ? 'bg-slate-950 border-slate-700' : 'bg-white border-slate-300'}`;
   const rooms = tab === 'Derslikler';

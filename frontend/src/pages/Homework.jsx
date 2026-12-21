@@ -130,12 +130,18 @@ function Delivery({ row, onSubmit, onReview }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const path = '/homeworks/submissions/' + row.submission_id;
-  async function review(status) {
+  const [draft, setDraft] = useState(null);
+  const [saved, setSaved] = useState(false);
+  async function review() {
+    const status = draft;
+    if (!status || status === row.status || busy) return;
     setBusy(true);
     setError('');
     try {
       const { data } = await api.patch(path, { status });
       onReview({ status: data.new_status });
+      setDraft(null);
+      setSaved(true);
     } catch {
       setError('Durum kaydedilemedi.');
     } finally {
@@ -146,10 +152,15 @@ function Delivery({ row, onSubmit, onReview }) {
     <div className="space-y-2 text-sm">
       <div className="flex flex-wrap gap-3 items-center">
         <span>{row.submitted_at ? 'Teslim · ' + date(row.submitted_at) : 'Dosya teslim edilmedi'}</span>
-        {onReview ? <select className="border rounded-lg p-2 bg-transparent" aria-label={row.student_name + ' durumu'}
-          disabled={busy} value={row.status} onChange={e => review(e.target.value)}>
-          {Object.entries(statusNames).map(([key, text]) => <option className="text-slate-900" key={key} value={key}>{text}</option>)}
-        </select> : <strong>{statusNames[row.status]}</strong>}
+        {onReview ? <><select className="border rounded-lg p-2 bg-transparent" aria-label={row.student_name + ' durumu'}
+          disabled={busy} value={draft ?? row.status} onChange={e => { setDraft(e.target.value); setSaved(false); setError(''); }}>
+          {Object.entries(statusNames).map(([key, text]) => <option className="text-slate-900" key={key} value={key}>{key === 'PENDING' && row.delivery ? 'İnceleme bekliyor' : text}</option>)}
+        </select>
+          <button type="button" className={action} disabled={busy || !draft || draft === row.status} onClick={review}>
+            {busy ? 'Kaydediliyor…' : 'Kaydet'}
+          </button>
+          {saved && <span role="status" className="text-emerald-600">Durum kaydedildi.</span>}
+        </> : <strong>{row.status === 'PENDING' && row.delivery ? 'İnceleme bekliyor' : statusNames[row.status]}</strong>}
         {error && <span role="alert">{error}</span>}
       </div>
       {row.delivery && <Pdf url={path + '/file'} file={row.delivery} />}

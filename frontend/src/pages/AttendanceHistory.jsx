@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { parseAttendance } from '../services/attendanceReport';
+import { bySubject, parseAttendance } from '../services/attendanceReport';
 import { getAttendanceReport } from '../services/studySessionService';
 
 const statuses = {
@@ -33,10 +33,23 @@ export default function AttendanceHistory({ childId, studentId, dark }) {
       {error ? <p role="alert">Yoklama alınamadı. Tekrar deneyin.</p> :
         !report ? <p>Yoklamalar yükleniyor…</p> :
         summary ? <div className="space-y-2 rounded-xl bg-slate-500/10 p-4">
+          <p>Genel / Belirtilmemiş</p>
           <strong>Katıldığı etütler {summary.attended} · Devamsızlık {summary.absent}</strong>
           <p>Bu eski raporda tarih bazlı ayrıntı bulunmuyor.</p>
         </div> :
         !records.length ? <p>Henüz işaretlenmiş etüt yoklaması yok.</p> : <>
+          <div className="overflow-x-auto rounded-xl border border-slate-500/20">
+            <table className="w-full text-sm text-right tabular-nums">
+              <caption className="text-left p-4 text-base font-bold">Ders bazlı devamsızlık</caption>
+              <thead className="bg-slate-500/10"><tr><th className="text-left p-3">Ders</th>
+                {Object.entries(statuses).map(([key, [label]]) => <th key={key} className="p-3">{label}</th>)}
+              </tr></thead>
+              <tbody>{bySubject(records).map(group => <tr key={group.subject} className="border-t border-slate-500/15">
+                <th scope="row" className="p-3 text-left">{group.subject}</th>
+                {Object.keys(statuses).map(key => <td key={key} className={key === 'absent' ? 'p-3 font-bold text-rose-500' : 'p-3'}>{group[key]}</td>)}
+              </tr>)}</tbody>
+            </table>
+          </div>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             {Object.entries(statuses).map(([key, [label, color]]) => (
               <div key={key} className="rounded-xl bg-slate-500/10 p-4">

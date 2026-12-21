@@ -8,11 +8,11 @@ import AttendanceHistory from './pages/AttendanceHistory';
 import { getChildren, getSchedule } from './services/studySessionService';
 import StudyAttendance from './pages/StudyAttendance';
 import { useState, useEffect } from 'react';
-import {
-  Sun, Moon, LogIn, Users, CreditCard, LayoutDashboard, Plus,
-  Search, LogOut, Eye, X, BookOpen, UserCheck, UserCog,
-  FileText, User, Calendar, Bell, Settings
-} from 'lucide-react';
+import { Sun, Moon, LogIn, Plus, Search, Eye, X } from 'lucide-react';
+import Workspace, { Profile, Risks } from './pages/Workspace';
+import InstitutionSearch from './pages/InstitutionSearch';
+import Weekly from './pages/Weekly';
+import Booking from './pages/Booking';
 
 const authFetch = (url, options = {}) => {
   const token = localStorage.getItem('access_token');
@@ -117,13 +117,19 @@ function Panel({ me, changeAccount }) {
   const isStudent = hasRole('öğrenci');
   const isParent = hasRole('veli');
   const canReadNotifications = isParent || isStudent || isMudur || isTeacher || me?.role === 'OGRENCI_KOCU';
-  const attendanceUser = isMudur || isTeacher ? `${me.tenant_id}:${me.id}` : null;
+  const isCoach = me?.role === 'OGRENCI_KOCU';
+  const attendanceUser = isMudur || isTeacher || isCoach ? `${me.tenant_id}:${me.id}` : null;
+  const [studentError, setStudentError] = useState('');
   const scope = me ? `${me.tenant_id}:${me.id}` : '';
   const [activeTab, setActiveTab] = useState(() => {
     const saved = sessionStorage.getItem(`studyTab:${scope}`);
+    if (saved === 'profile') return saved;
+    if (saved === 'weekly' && (isTeacher || isMudur || isStudent || isParent)) return saved;
+    if (saved === 'finance' && isParent) return saved;
+    if (saved === 'students' && !isParent && !isStudent) return saved;
     if (saved === 'homeworks' && (isStudent || isParent || isTeacher || isMudur)) return saved;
     if (saved === 'notifications' && canReadNotifications) return saved;
-    if (['settings', 'finances', 'students'].includes(saved) && isMudur) return saved;
+    if (['settings', 'finances', 'staff'].includes(saved) && isMudur) return saved;
     if (isStudent || isParent) return ['attendance', 'studies'].includes(saved) ? saved : 'profile';
     return attendanceUser && ['studyAttendance', 'studies'].includes(saved) ? saved : 'dashboard';
   });
@@ -172,6 +178,7 @@ function Panel({ me, changeAccount }) {
     return () => controller.abort();
   }, [studentId, activeTab]);
 
+  const [scheduleLoading, setScheduleLoading] = useState(true);
   const [studySessions, setStudySessions] = useState([]);
   const [scheduleVersion, setScheduleVersion] = useState(0);
   const [scheduleError, setScheduleError] = useState('');
@@ -184,10 +191,12 @@ function Panel({ me, changeAccount }) {
     }
     const controller = new AbortController();
     setScheduleError('');
+    setScheduleLoading(true);
     setStudySessions([]);
     getSchedule(controller.signal, childId)
       .then(rows => { if (!controller.signal.aborted) setStudySessions(rows); })
-      .catch(() => { if (!controller.signal.aborted) setScheduleError('Etüt programı yüklenemedi.'); });
+      .catch(() => { if (!controller.signal.aborted) setScheduleError('Etüt programı yüklenemedi.'); })
+      .finally(() => { if (!controller.signal.aborted) setScheduleLoading(false); });
     return () => controller.abort();
   }, [attendanceUser, isStudent, childId, scheduleVersion, showingSchedule]);
 
@@ -244,7 +253,7 @@ function Panel({ me, changeAccount }) {
 
   // Öğrenci listesini çekme
   useEffect(() => {
-    if (!isMudur && !isTeacher && me?.role !== 'OGRENCI_KOCU') return;
+    if (!isMudur && !isTeacher && !['OGRENCI_KOCU', 'REHBERLIKCI'].includes(me?.role)) return;
     authFetch(`${API_BASE}/users/?role=OGRENCI`, { method: 'GET' })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
@@ -267,7 +276,7 @@ function Panel({ me, changeAccount }) {
           setStudents(formatted);
         }
       })
-      .catch(() => setStudents([]));
+      .catch(() => setStudentError('Öğrenci listesi alınamadı. Sayfayı yenileyin.'));
   }, [isMudur, isTeacher, me?.role]);
 
   useEffect(() => {
@@ -333,7 +342,7 @@ function Panel({ me, changeAccount }) {
   }, [isMudur]);
 
   useEffect(() => {
-    if (!isMudur && !isTeacher && me?.role !== 'OGRENCI_KOCU') return;
+    if (!isMudur && !isTeacher) return;
     if (!['homeworks', 'dashboard'].includes(activeTab)) return;
     const controller = new AbortController();
     setHwLoading(true);
@@ -644,16 +653,13 @@ function Panel({ me, changeAccount }) {
           {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}{' '}
           {darkMode ? 'Açık Mod' : 'Koyu Mod'}
         </button>
-        <div className={`border rounded-3xl w-full max-w-md p-8 shadow-2xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+        <div className={`border rounded-2xl w-full max-w-md p-8 shadow-2xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
           <div className="text-center mb-8">
-            <h1 className="text-2xl font-bold">Dershane SaaS Giriş</h1>
+            <h1 className="text-3xl font-bold tracking-tight">Dershane</h1>
+            <p className="mt-2 text-sm opacity-75">Kurum hesabınızla giriş yapın</p>
           </div>
           <form onSubmit={handleLogin} className="space-y-4">
-            <label className="block text-sm">Kurum kodu (isteğe bağlı)
-              <input value={subdomain} onChange={e => setSubdomain(e.target.value)}
-                placeholder="Birden fazla kurumda kayıtlıysanız girin"
-                className="mt-1 w-full rounded-xl border border-slate-500/40 bg-transparent px-4 py-2.5" />
-            </label>
+            <InstitutionSearch code={subdomain} onChange={setSubdomain} dark={darkMode} />
             <div>
               <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">E-posta</label>
               <input
@@ -688,12 +694,14 @@ function Panel({ me, changeAccount }) {
     );
   }
 
-  const inboxButton = canReadNotifications && (
-    <button onClick={() => setActiveTab('notifications')}
-      className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'notifications' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:bg-slate-800'}`}>
-      <Bell className="w-4 h-4" /> Bildirimler
-    </button>
-  );
+  const workspace = {
+    me, role: roleNames[me.role], active: activeTab, dark: darkMode, logout: handleLogout,
+    toggle: () => setDarkMode(v => !v),
+    go: tab => {
+      if (tab === 'studies') setScheduleVersion(v => v + 1);
+      setActiveTab(tab);
+    },
+  };
 
   // ÖĞRENCİ VEYA VELİ GÖRÜNÜMÜ
   if (isStudent || isParent) {
@@ -702,7 +710,7 @@ function Panel({ me, changeAccount }) {
     const contracts = activeTab === 'finance' ? selected?.rows : null;
     const studentProfile = {
       name: person ? [person.first_name, person.last_name].join(' ') : '',
-      grade: person?.class_branch || person?.grade_level || '—',
+      grade: person?.class_branch || person?.classroom_name || person?.grade_level || '—',
       phone: person?.phone || '—',
       status: person?.is_active === false ? 'Pasif' : 'Aktif',
       targetUniversity: person?.target_university || '—',
@@ -713,64 +721,8 @@ function Panel({ me, changeAccount }) {
     };
 
     return (
-      <div className={`min-h-screen flex ${darkMode ? 'bg-slate-950 text-white' : 'bg-slate-100 text-slate-900'}`}>
-        <aside className={`w-72 border-r flex flex-col justify-between p-6 shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-          <div>
-            <div className="flex items-center gap-3 mb-8">
-              <div className="bg-emerald-600 p-3 rounded-2xl text-white font-bold">{isStudent ? 'ÖG' : 'VL'}</div>
-              <div>
-                <h2 className="font-bold text-base">{isStudent ? 'Öğrenci Portalı' : 'Veli Portalı'}</h2>
-                <span className="text-[10px] bg-emerald-500/10 text-emerald-400 px-2.5 py-0.5 rounded-full font-semibold uppercase">
-                  {isStudent ? 'Öğrenci' : 'Veli'}
-                </span>
-              </div>
-            </div>
-            <nav className="space-y-2">
-              {inboxButton}
-              <button
-                onClick={() => setActiveTab('profile')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'profile' ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
-              >
-                <User className="w-4 h-4" /> {isStudent ? 'Kişisel Bilgilerim' : 'Öğrenci Durumu'}
-              </button>
-              <button
-                onClick={() => setActiveTab('attendance')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'attendance' ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
-              >
-                <UserCheck className="w-4 h-4" /> Devamsızlık Takibi
-              </button>
-              <button
-                onClick={() => setActiveTab('homeworks')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'homeworks' ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
-              >
-                <FileText className="w-4 h-4" /> Ödevler ve Süreler
-              </button>
-              <button
-                onClick={() => setActiveTab('studies')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'studies' ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
-              >
-                <Calendar className="w-4 h-4" /> Etüt Programı
-              </button>
-              {isParent && (
-                <button
-                  onClick={() => setActiveTab('finance')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'finance' ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
-                >
-                  <CreditCard className="w-4 h-4" /> Finans & Borç Durumu
-                </button>
-              )}
-            </nav>
-          </div>
-          <button
-            onClick={handleLogout}
-            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium text-rose-500 hover:bg-rose-500/10"
-          >
-            <LogOut className="w-4 h-4" /> Çıkış Yap
-          </button>
-        </aside>
-
-        <main className="flex-1 p-10 overflow-y-auto flex justify-center">
-          <div className="w-full max-w-4xl space-y-6">
+      <Workspace {...workspace}>
+          <div className="mx-auto w-full max-w-5xl space-y-6">
             {activeTab === 'notifications' && <Notifications dark={darkMode} />}
             {isParent && activeTab !== 'notifications' && (childError ? <p role="alert">Bağlı öğrenciler yüklenemedi.</p> :
               !children ? <p>Öğrenciler yükleniyor…</p> :
@@ -778,6 +730,9 @@ function Panel({ me, changeAccount }) {
               <label className="flex items-center gap-3">Öğrenci
                 <select className={`rounded-xl border p-2 ${darkMode ? 'bg-slate-900' : 'bg-white'}`} value={childId}
                   onChange={e => {
+                    setPortalData(null);
+                    setScheduleLoading(true);
+                    setScheduleError('');
                     setStudySessions([]);
                     setChildId(e.target.value);
                     sessionStorage.setItem(`studyChild:${scope}`, e.target.value);
@@ -785,9 +740,11 @@ function Panel({ me, changeAccount }) {
                   {children.map(c => <option key={c.id} value={c.id}>{c.first_name} {c.last_name}</option>)}
                 </select>
               </label>)}
-            {activeTab === 'profile' && person && (
-              <div className={`p-8 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                <h1 className="text-2xl font-bold mb-6">{isStudent ? 'Kişisel Bilgilerim' : 'Öğrenci Bilgilendirme Ekranı'}</h1>
+            {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} students={children} />}
+            {activeTab === 'weekly' && person && <Weekly key={studentId} me={me} childId={childId} dark={darkMode} />}
+            {activeTab === 'profile' && isParent && person && (
+              <div className={`p-8 rounded-2xl border shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <h2 className="text-xl font-bold mb-6">Seçili öğrenci</h2>
                 <div className="flex items-center gap-4 pb-6 border-b border-slate-800">
                   <div className="bg-emerald-600 text-white w-14 h-14 rounded-2xl flex items-center justify-center font-bold text-xl">
                     {studentProfile.name.charAt(0)}
@@ -800,7 +757,7 @@ function Panel({ me, changeAccount }) {
                     </p>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-4 pt-6 text-sm">
+                <div className="grid sm:grid-cols-2 gap-4 pt-6 text-sm">
                   <div className={`p-4 rounded-2xl border ${darkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
                     <span className="text-xs text-slate-400 uppercase">Öğrenci Telefon</span>
                     <p className="font-bold mt-1">{studentProfile.phone}</p>
@@ -831,8 +788,9 @@ function Panel({ me, changeAccount }) {
                     ? { ...row, ...result } : row) } : prev) : undefined} />
             )}
 
+            {activeTab === 'studies' && isStudent && <Booking />}
             {activeTab === 'studies' && person && (
-              <div className={`border rounded-3xl overflow-hidden shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+              <div className={`border rounded-2xl overflow-x-auto shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <div className="p-6 border-b border-slate-800">
                   <h1 className="text-xl font-bold">Planlanan Etüt Programı · {studentProfile.name}</h1>
                   {scheduleError && <p role="alert">{scheduleError}</p>}
@@ -848,6 +806,8 @@ function Panel({ me, changeAccount }) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/30">
+                    {scheduleLoading && <tr><td className="p-5" colSpan={isParent ? 5 : 4}>Program yükleniyor…</td></tr>}
+                    {!scheduleLoading && !studySessions.length && !scheduleError && <tr><td colSpan={isParent ? 5 : 4} className="p-5">Henüz onaylı etüt veya görüşme yok.</td></tr>}
                     {studySessions.map((session) => (
                       <tr key={session.id}>
                         <td className="p-4 font-bold">{session.topic}</td>
@@ -865,20 +825,20 @@ function Panel({ me, changeAccount }) {
             )}
 
             {activeTab === 'finance' && isParent && person && contracts?.length > 0 && (
-              <div className="grid grid-cols-3 gap-6">
-                <div className={`p-6 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+              <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-6">
+                <div className={`p-6 rounded-2xl border shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                   <p className="text-xs font-semibold text-slate-400 uppercase">Toplam Tutar</p>
                   <h3 className="text-3xl font-bold mt-2 text-indigo-500">
                     {studentProfile.totalDebt?.toLocaleString() ?? '—'} TL
                   </h3>
                 </div>
-                <div className={`p-6 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <div className={`p-6 rounded-2xl border shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                   <p className="text-xs font-semibold text-slate-400 uppercase">Ödenen</p>
                   <h3 className="text-3xl font-bold mt-2 text-emerald-500">
                     {studentProfile.paidAmount?.toLocaleString() ?? '—'} TL
                   </h3>
                 </div>
-                <div className={`p-6 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <div className={`p-6 rounded-2xl border shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                   <p className="text-xs font-semibold text-slate-400 uppercase">Kalan Borç</p>
                   <h3 className="text-3xl font-bold mt-2 text-amber-500">
                     {studentProfile.totalDebt == null || studentProfile.paidAmount == null ? '—' : (studentProfile.totalDebt - studentProfile.paidAmount).toLocaleString()} TL
@@ -887,150 +847,66 @@ function Panel({ me, changeAccount }) {
               </div>
             )}
           </div>
-        </main>
-      </div>
+      </Workspace>
     );
   }
 
-  // MÜDÜR VEYA ÖĞRETMEN PANELİ
+  const upcoming = studySessions.filter(s => s.startsAt > Date.now()).sort((a, b) => a.startsAt - b.startsAt).slice(0, 5);
   return (
-    <div className={`min-h-screen flex ${darkMode ? 'bg-slate-950 text-white' : 'bg-slate-100 text-slate-900'}`}>
-      <aside className={`w-72 border-r flex flex-col justify-between p-6 shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-        <div>
-          <div className="flex items-center gap-3 mb-8">
-            <div className="bg-indigo-600 p-3 rounded-2xl text-white font-bold">DS</div>
-            <div>
-              <h2 className="font-bold text-base">Dershane SaaS</h2>
-              <div className="flex gap-1 mt-1 flex-wrap">
-                {currentRoles.map((r) => (
-                  <span key={r} className="text-[10px] bg-indigo-500/10 text-indigo-400 px-2 py-0.5 rounded-full uppercase">
-                    {r}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-          <nav className="space-y-2">
-            {inboxButton}
-            {isMudur && <button onClick={() => setActiveTab('settings')}
-              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'settings' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:bg-slate-800'}`}>
-              <Settings className="w-4 h-4" /> Kurum ayarları
-            </button>}
-            <button
-              onClick={() => setActiveTab('dashboard')}
-              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'dashboard' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
-            >
-              <LayoutDashboard className="w-4 h-4" /> Ana Sayfa
-            </button>
-            <button
-              onClick={() => setActiveTab('students')}
-              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'students' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
-            >
-              <Users className="w-4 h-4" /> Öğrenci Yönetimi
-            </button>
-            {(isTeacher || isMudur) && (
-              <>
-                <button
-                  onClick={() => setActiveTab('homeworks')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'homeworks' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
-                >
-                  <FileText className="w-4 h-4" /> Ödev & Süre Atama
-                </button>
-                {attendanceUser && (<button
-                  onClick={() => { setActiveTab('studies'); setScheduleVersion(v => v + 1); }}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'studies' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
-                >
-                  <BookOpen className="w-4 h-4" /> Etüt & Derslikler
-                </button>)}
-              </>
-            )}
-            {attendanceUser && (
-              <button
-                onClick={() => setActiveTab('studyAttendance')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'studyAttendance' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
-              >
-                <UserCheck className="w-4 h-4" /> Etüt Yoklama
-              </button>
-            )}
-            {isMudur && (
-              <button
-                onClick={() => setActiveTab('finances')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'finances' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
-              >
-                <CreditCard className="w-4 h-4" /> Taksit & Finans
-              </button>
-            )}
-            {isMudur && (
-              <button
-                onClick={() => setActiveTab('staff')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${activeTab === 'staff' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
-              >
-                <UserCog className="w-4 h-4" /> Rol & Personel
-              </button>
-            )}
-          </nav>
-        </div>
-        <div className="space-y-3 pt-6 border-t border-slate-800">
-          <button
-            onClick={() => setDarkMode(!darkMode)}
-            className={`w-full flex justify-between px-4 py-2.5 rounded-xl border text-sm font-medium ${darkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}
-          >
-            <span>Tema</span> {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-          </button>
-          <button
-            onClick={handleLogout}
-            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium text-rose-500 hover:bg-rose-500/10"
-          >
-            <LogOut className="w-4 h-4" /> Çıkış Yap
-          </button>
-        </div>
-      </aside>
-
-      <main className="flex-1 p-10 overflow-y-auto">
+    <Workspace {...workspace}>
+        {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} />}
+        {activeTab === 'weekly' && (isTeacher || isMudur) && <Weekly me={me} dark={darkMode} />}
         {activeTab === 'notifications' && canReadNotifications && <Notifications dark={darkMode} />}
         {activeTab === 'settings' && isMudur && <InstitutionSettings dark={darkMode} students={students} staff={staffList} />}
         {activeTab === 'studyAttendance' && attendanceUser && (
-          <StudyAttendance userId={attendanceUser} dark={darkMode} teacher={isTeacher} />
+          <StudyAttendance userId={attendanceUser} dark={darkMode} coach={isCoach} teacher={isTeacher} />
         )}
         {activeTab === 'dashboard' && (
-          <div className="space-y-6">
+          <section className="space-y-6">
             <h1 className="text-3xl font-bold">Genel Bakış</h1>
-            <div className="grid grid-cols-3 gap-6">
-              <div className={`p-6 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                <p className="text-xs text-slate-400 uppercase font-semibold">Toplam Öğrenci</p>
-                <h3 className="text-3xl font-bold mt-2">{students.length}</h3>
-              </div>
-              <div className={`p-6 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                <p className="text-xs text-slate-400 uppercase font-semibold">Aktif Ödevler</p>
-                <h3 className="text-3xl font-bold mt-2 text-indigo-500">{homeworks.length}</h3>
-              </div>
-              <div className={`p-6 rounded-3xl border shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                <p className="text-xs text-slate-400 uppercase font-semibold">Planlı Etüt</p>
-                <h3 className="text-3xl font-bold mt-2 text-amber-400">{studySessions.length}</h3>
-              </div>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {[
+                ['students', 'Aktif öğrenci', studentError ? '—' : students.filter(s => s.status === 'Aktif').length],
+                (isMudur || isTeacher) && ['homeworks', 'Kayıtlı ödev', hwError || hwLoading ? '—' : homeworks.length],
+                attendanceUser && ['studies', isCoach ? 'Görüşme' : 'Etüt ve görüşme', scheduleError || scheduleLoading ? '—' : studySessions.length],
+              ].filter(Boolean).map(([key, label, value]) => <button key={key} onClick={() => setActiveTab(key)}
+                className={'rounded-2xl border p-5 text-left transition hover:border-indigo-500 ' + (darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')}>
+                <span className="text-sm font-medium opacity-75">{label}</span>
+                <strong className="block text-3xl mt-3 tabular-nums">{value}</strong>
+              </button>)}
             </div>
-          </div>
+            {(studentError || hwError || scheduleError) && <p role="alert">{studentError || hwError || scheduleError}</p>}
+            {!isTeacher && <Risks students={students} />}
+            {attendanceUser && !scheduleLoading && !scheduleError && <section className="space-y-3">
+              <h2 className="font-bold text-lg">Yaklaşan oturumlar</h2>
+              {!upcoming.length && <p className="opacity-75 text-sm">Yaklaşan etüt veya görüşme yok.</p>}
+              {upcoming.map(s => <div key={s.id} className="flex flex-wrap justify-between gap-2 rounded-xl p-4 bg-slate-500/10">
+                <strong>{s.subject} · {s.topic}</strong><span>{s.date} · {s.classroomName}</span>
+              </div>)}
+            </section>}
+          </section>
         )}
 
         {activeTab === 'students' && (
           <div className="space-y-6">
-            <div className="flex justify-between items-center">
+            <div className="flex flex-wrap gap-3 justify-between items-center">
               <h1 className="text-3xl font-bold">Öğrenci Yönetimi</h1>
-              <div className="relative">
+              {studentError && <p role="alert">{studentError}</p>}
+              <div className="relative max-w-full">
                 <Search className="absolute left-3.5 top-3 w-4 h-4 text-slate-400" />
                 <input
                   type="text"
                   placeholder="İsim, sınıf veya telefon ile ara..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className={`pl-10 pr-4 py-2.5 rounded-xl border text-sm focus:outline-none w-80 ${darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200'}`}
+                  className={`pl-10 pr-4 py-2.5 rounded-xl border text-sm focus:outline-none w-full sm:w-80 ${darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200'}`}
                 />
               </div>
             </div>
 
             {isMudur && <form
               onSubmit={handleAddStudent}
-              className={`p-6 rounded-3xl border grid grid-cols-3 gap-4 items-end shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
+              className={`p-6 rounded-2xl border grid sm:grid-cols-2 xl:grid-cols-3 gap-4 items-end shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
             >
               <div>
                 <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Ad (First Name)</label>
@@ -1105,13 +981,13 @@ function Panel({ me, changeAccount }) {
               </div>
               <button
                 type="submit"
-                className="col-span-3 bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2.5 px-4 rounded-xl shadow-lg flex items-center justify-center gap-2"
+                className="col-span-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2.5 px-4 rounded-xl shadow-lg flex items-center justify-center gap-2"
               >
                 <Plus className="w-4 h-4" /> Öğrenci Ekle
               </button>
             </form>}
 
-            <div className={`border rounded-3xl overflow-hidden shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+            <div className={`border rounded-2xl overflow-x-auto shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className={`border-b text-xs uppercase ${darkMode ? 'border-slate-800 text-slate-400 bg-slate-950' : 'border-slate-200 text-slate-500 bg-slate-50'}`}>
@@ -1176,7 +1052,7 @@ function Panel({ me, changeAccount }) {
 
             <form
               onSubmit={handleAddHomework}
-              className={`p-6 rounded-3xl border grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-end shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
+              className={`p-6 rounded-2xl border grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-end shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
             >
               <div>
                 <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Ödev Başlığı</label>
@@ -1290,7 +1166,7 @@ function Panel({ me, changeAccount }) {
         {activeTab === 'studies' && attendanceUser && (
           <>
             {scheduleError && <p role="alert">{scheduleError}</p>}
-            <StudyAssignment dark={darkMode} schedule={studySessions}
+            <StudyAssignment coach={isCoach} dark={darkMode} schedule={studySessions}
               onCreated={() => setScheduleVersion(v => v + 1)} openAttendance={openAttendance} />
           </>
         )}
@@ -1303,7 +1179,7 @@ function Panel({ me, changeAccount }) {
 
             <form
               onSubmit={handleAddStaff}
-              className={`p-6 rounded-3xl border grid grid-cols-6 gap-4 items-end shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
+              className={`p-6 rounded-2xl border grid sm:grid-cols-2 xl:grid-cols-3 gap-4 items-end shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
             >
               <div>
                 <label className="block text-xs font-semibold uppercase mb-1 text-slate-400">Ad</label>
@@ -1380,7 +1256,7 @@ function Panel({ me, changeAccount }) {
               </button>
             </form>
 
-            <div className={`border rounded-3xl overflow-hidden shadow-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+            <div className={`border rounded-2xl overflow-x-auto shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className={`border-b text-xs uppercase ${darkMode ? 'border-slate-800 text-slate-400 bg-slate-950' : 'border-slate-200 text-slate-500 bg-slate-50'}`}>
@@ -1423,7 +1299,7 @@ function Panel({ me, changeAccount }) {
         {/* MODALLAR */}
         {selectedStudentForModal && (
           <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-            <div className={`border rounded-3xl w-full max-w-lg p-6 shadow-2xl relative ${darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}>
+            <div className={`border rounded-2xl w-full max-w-lg p-6 shadow-2xl relative ${darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}>
               <button
                 onClick={() => setSelectedStudentForModal(null)}
                 className="absolute top-4 right-4 p-2 rounded-xl text-slate-400 hover:bg-slate-800"
@@ -1447,9 +1323,9 @@ function Panel({ me, changeAccount }) {
                 <p>
                   <strong>Kurum:</strong> {selectedStudentForModal.institutionName || tenantName}
                 </p>
-                <p>
-                  <strong>Kayıt Eden:</strong> {selectedStudentForModal.createdByName || currentUserName || email}
-                </p>
+                {selectedStudentForModal.createdByName && <p>
+                  <strong>Kayıt Eden</strong> {selectedStudentForModal.createdByName}
+                </p>}
               </div>
             </div>
           </div>
@@ -1462,7 +1338,7 @@ function Panel({ me, changeAccount }) {
 
           return (
             <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-              <div className={`border rounded-3xl w-full max-w-md p-6 shadow-2xl relative ${darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}>
+              <div className={`border rounded-2xl w-full max-w-md p-6 shadow-2xl relative ${darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}>
                 <button
                   onClick={() => setSelectedStaffForRoles(null)}
                   className="absolute top-4 right-4 p-2 rounded-xl text-slate-400 hover:bg-slate-800"
@@ -1471,7 +1347,7 @@ function Panel({ me, changeAccount }) {
                 </button>
                 <h2 className="text-xl font-bold mb-4">{activeStaff.name} - Rolleri Düzenle</h2>
                 <div className="space-y-2">
-                  {['müdür', 'öğretmen', 'rehberlik', 'öğrenci', 'veli'].map((role) => (
+                  {['müdür', 'öğretmen', 'rehberlik', 'öğrenci koçu', 'öğrenci', 'veli'].map((role) => (
                     <label
                       key={role}
                       className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer ${activeStaff.roles.includes(role) ? 'border-indigo-600 bg-indigo-600/10 text-indigo-400' : 'border-slate-800 bg-slate-950 text-slate-400'}`}
@@ -1490,7 +1366,6 @@ function Panel({ me, changeAccount }) {
             </div>
           );
         })()}
-      </main>
-    </div>
+    </Workspace>
   );
 }
