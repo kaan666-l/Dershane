@@ -378,6 +378,24 @@ async def test_guidance_role_access(portal):
         assert (await api.get(path)).json() == expected
 
 
+async def test_lesson_conflicts_by_teacher_and_classroom(portal):
+    api, _, ids, _ = portal
+    path = "/class-schedules/"
+    rooms = []
+    for name in ("12-A", "12-B"):
+        room = await api.post("/classrooms/", json={"name": name, "capacity": 20})
+        assert room.status_code == 201
+        rooms.append(room.json()["id"])
+    lesson = dict(teacher_id=ids[0], classroom_id=rooms[0], subject="Fen",
+                  day_of_week=2, start_time="09:00", end_time="10:00")
+    assert (await api.post(path, json=lesson)).status_code == 201
+    overlap = dict(lesson, start_time="09:45", end_time="10:30")
+    assert (await api.post(path, json=dict(overlap, teacher_id=ids[4]))).status_code == 409
+    assert (await api.post(path, json=dict(overlap, classroom_id=rooms[1]))).status_code == 409
+    assert (await api.post(path, json=dict(overlap, teacher_id=ids[4], classroom_id=rooms[1]))).status_code == 201
+    assert (await api.post(path, json=dict(overlap, start_time="10:00"))).status_code == 201
+
+
 async def test_weekly_lessons_and_linked_children(portal):
     api, login, ids, conn = portal
     tenant = (await api.get("/users/me")).json()["tenant_id"]

@@ -117,6 +117,11 @@ async def test_deactivate_student_preserves_history(monkeypatch):
             assert (await sign_in(2)).status_code in (401, 403)
             users = (await api.get("/users/", headers=manager)).json()
             assert not next(u for u in users if u["id"] == ids[2])["is_active"]
+            options = await api.get("/study-sessions/assignment-options", headers=manager)
+            assert options.status_code == 200
+            assert {s["id"] for s in options.json()["students"]} == {ids[6], ids[7]}
+            task = dict(title="Fen", description="Test", student_ids=[ids[2]], due_date="2030-01-01T12:00:00+03:00")
+            assert (await api.post("/homeworks/", headers=manager, json=task)).status_code == 404
             await scope(conn, tenant)
             assert await conn.scalar(text("""
                 SELECT count(*) FROM student_parents WHERE student_id=:id AND tenant_id=:tenant
