@@ -46,8 +46,19 @@ async def check_tenant_guards(monkeypatch):
         await scope(conn, None)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as api:
             form = dict(email=email_for(ids[1]), password=password)
-            assert (await api.post("/auth/login", json=form)).status_code == 400
+            lookup = text("SELECT * FROM public.login_tenants(:email, :code)")
+            matches = await conn.scalars(lookup, {"email": form["email"], "code": None})
+            assert set(matches) == {home, UUID(away)}
+            missing = await api.post("/auth/login", json=dict(form, email=email_for(uuid4())))
+            wrong = await api.post("/auth/login", json=dict(form, email=email_for(ids[0]), password=uuid4().hex))
+            ambiguous = await api.post("/auth/login", json=form)
+            assert missing.status_code == wrong.status_code == ambiguous.status_code == 401
+            assert missing.json() == wrong.json() == ambiguous.json()
+            assert set(missing.json()) == {"detail"}
             for tenant, expected in [(home, ids[1]), (UUID(away), ids[5])]:
+                await scope(conn, None)
+                matches = await conn.scalars(lookup, {"email": form["email"], "code": tenant.hex})
+                assert matches.all() == [tenant]
                 login = await api.post("/auth/login", json=dict(form, subdomain=tenant.hex))
                 assert login.status_code == 200
                 headers = {"Authorization": "Bearer " + login.json()["access_token"]}

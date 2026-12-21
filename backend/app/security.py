@@ -54,7 +54,7 @@ def hash_password(plain_password: str) -> str:
     return _pwd_context.hash(plain_password)
 
 
-def verify_password(hashed: str, plain_password: str) -> bool:
+def verify_password(hashed: str | None, plain_password: str) -> bool:
     # Girilen düz metin parolanın, veritabanındaki hash ile eşleşip 
     # eşleşmediğini güvenli bir zamanlama saldırısı korumasıyla doğrular.
     # Hatalı format veya eşleşmeme durumunda hata fırlatmak yerine False döner.

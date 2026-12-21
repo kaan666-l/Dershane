@@ -59,25 +59,22 @@ async def login(data: UserLogin, db: AsyncSession = Depends(get_db_session)):
     candidates = (await db.scalars(
         text("SELECT * FROM public.login_tenants(:email, :code)"), {"email": email, "code": code},
     )).all()
-    if len(candidates) > 1:
-        raise HTTPException(400, "Giriş için kurum kodunu da belirtin.")
-    if not candidates:
-        raise HTTPException(401, "E-posta veya şifre hatalı.")
-    tenant_id = candidates[0]
-    await bind_tenant(db, tenant_id)
-    stmt = select(User).join(Tenant, Tenant.id == User.tenant_id).where(
-        User.tenant_id == tenant_id, User.email == email, User.is_deleted.is_(False),
-        Tenant.is_active.is_(True), Tenant.is_deleted.is_(False),
-    )
-    if code:
-        stmt = stmt.where(Tenant.subdomain == code)
-    user = await db.scalar(stmt)
-
-    if not user or not verify_password(user.password_hash, data.password):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="E-posta veya şifre hatalı.",
+    user = None
+    if len(candidates) == 1:
+        tenant_id = candidates[0]
+        await bind_tenant(db, tenant_id)
+        stmt = select(User).join(Tenant, Tenant.id == User.tenant_id).where(
+            User.tenant_id == tenant_id, User.email == email, User.is_deleted.is_(False),
+            Tenant.is_active.is_(True), Tenant.is_deleted.is_(False),
         )
+        if code:
+            stmt = stmt.where(Tenant.subdomain == code)
+        user = await db.scalar(stmt)
+
+    # Passlib performs its dummy verification for a missing or ambiguous account.
+    valid = verify_password(user.password_hash if user else None, data.password)
+    if user is None or not valid:
+        raise HTTPException(401, "Giriş bilgileri hatalı. Gerekirse kurum kodunu da girin.")
 
     if not user.is_active:
         raise HTTPException(
@@ -85,7 +82,7 @@ async def login(data: UserLogin, db: AsyncSession = Depends(get_db_session)):
             detail="Kullanıcı hesabı pasif durumdadır.",
         )
 
-    tenant = await db.get(Tenant, tenant_id)
+    tenant = await db.get(Tenant, user.tenant_id)
 
     access_token = create_access_token(
         subject=str(user.id),
