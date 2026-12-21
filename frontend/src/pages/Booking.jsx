@@ -1,0 +1,119 @@
+import { useEffect, useState } from 'react';
+import api from '../services/api';
+
+export function Openings({ teacher, day, room, choose }) {
+  const [rows, setRows] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function show() {
+    setLoading(true);
+    setFailed(false);
+    setRows(null);
+    try {
+      const { data } = await api.get('/availability/openings', { params: { teacher_id: teacher, day, classroom_id: room || undefined } });
+      setRows(data);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+  return <div className="flex items-center flex-wrap gap-2 text-sm" aria-live="polite">
+    <button type="button" disabled={loading} onClick={show} className="rounded-xl bg-indigo-500/15 px-4 py-2 font-semibold">
+      {loading ? 'Kontrol ediliyor…' : 'Müsait Saatleri Göster'}
+    </button>
+    {failed && 'Saatler alınamadı. Tekrar deneyin.'}
+    {rows?.length === 0 && 'Seçilen gün için uygun aralık yok.'}
+    {rows?.map(s => <button type="button" className="rounded-lg bg-emerald-500/15 px-3 py-2 tabular-nums" key={s.start}
+      onClick={() => {
+        const [h, m] = s.start.split(':').map(Number);
+        const finish = new Date((h * 60 + m + 45) * 60000).toISOString().slice(11, 16);
+        choose(s.start, finish > s.start && finish < s.end ? finish : s.end);
+      }}>{s.start} – {s.end}</button>)}
+  </div>;
+}
+
+export default function Booking() {
+  const [teachers, setTeachers] = useState(null);
+  const [teacher, setTeacher] = useState('');
+  const [day, setDay] = useState(() => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }));
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get('/availability/teachers', { signal: controller.signal }).then(({ data }) => setTeachers(data))
+      .catch(() => { if (!controller.signal.aborted) setMessage('Öğretmenler alınamadı.'); });
+    return () => controller.abort();
+  }, []);
+  async function book(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.post('/study-sessions/book', { teacher_id: teacher, subject: new FormData(e.currentTarget).get('subject').trim(),
+        start_datetime: day + 'T' + start + ':00+03:00', end_datetime: day + 'T' + end + ':00+03:00' });
+      setMessage('Talep kaydedildi. Koç onayından sonra programınızda görünecek.');
+      setStart('');
+      setEnd('');
+    } catch (err) {
+      const reason = err.response?.data?.detail;
+      setMessage(typeof reason === 'string' ? reason : 'Talep kaydedilemedi. Ders ve saatleri kontrol edin.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const field = 'block w-full mt-1 border border-slate-500/30 bg-transparent rounded-xl p-2.5';
+  return <form onSubmit={book} onChange={() => setMessage('')} className="border border-slate-500/25 p-5 rounded-2xl space-y-3">
+    <h2 className="font-bold text-lg">Etüt talebi</h2>
+    <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-sm">
+      <label>Ders<input name="subject" required minLength={2} maxLength={200} className={field} /></label>
+      <label>Öğretmen<select required className={field} value={teacher} onChange={e => setTeacher(e.target.value)}>
+        <option value="">{teachers?.length === 0 ? 'Aktif öğretmen yok' : 'Öğretmen seçin'}</option>
+        {teachers?.map(t => <option key={t.id} value={t.id}>{t.first_name} {t.last_name}</option>)}
+      </select></label>
+      <label>Tarih<input className={field} type="date" required value={day} onChange={e => setDay(e.target.value)} /></label>
+      <label>Başlangıç (TSİ)<input className={field} type="time" required value={start} onChange={e => setStart(e.target.value)} /></label>
+      <label>Bitiş (TSİ)<input className={field} type="time" required value={end} onChange={e => setEnd(e.target.value)} /></label>
+      <button disabled={busy || !start || start >= end} className="rounded-xl bg-indigo-600 text-white py-3 self-end disabled:opacity-50">Talep gönder</button>
+      {teacher && day && <div className="col-span-full"><Openings key={teacher + day + busy} teacher={teacher} day={day}
+        choose={(a, b) => { setStart(a); setEnd(b); setMessage(''); }} /></div>}
+    </fieldset>
+    {start && end && start >= end && <p role="alert">Bitiş başlangıçtan sonra olmalı.</p>}
+    {message && <p role="status">{message}</p>}
+  </form>;
+}
+
+export function PendingRequests() {
+  const [rows, setRows] = useState([]);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get('/study-sessions/requests', { signal: controller.signal }).then(({ data }) => setRows(data))
+      .catch(() => { if (!controller.signal.aborted) setError('Bekleyen talepler alınamadı.'); });
+    return () => controller.abort();
+  }, []);
+  async function approve(id) {
+    setSaving(true);
+    setError('');
+    try {
+      await api.patch('/study-sessions/' + id + '/approve');
+      setRows(prev => prev.filter(row => row.id !== id));
+    } catch {
+      setError('Talep onaylanamadı. Takvimi kontrol edin.');
+    } finally {
+      setSaving(false);
+    }
+  }
+  if (!rows.length && !error) return null;
+  return <section className="space-y-3 rounded-xl p-4 bg-indigo-500/10">
+    <h2 className="font-semibold">Onay bekleyen etüt talepleri</h2>
+    {error && <p role="alert">{error}</p>}
+    {rows.map(row => <div key={row.id} className="flex flex-wrap gap-2 text-sm items-center">
+      {row.student} · {row.subject} · {row.teacher} · {new Date(row.start_datetime).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}
+      {' – '}{new Date(row.end_datetime).toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul', timeStyle: 'short' })}
+      <button className="ml-auto rounded-lg bg-indigo-600 text-white px-3 py-2" disabled={saving} onClick={() => approve(row.id)}>Onayla</button>
+    </div>)}
+  </section>;
+}

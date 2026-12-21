@@ -16,10 +16,20 @@ export function parseAttendance(data, studentId, parent) {
     const stamp = row.start_datetime || row.date;
     records.push({
       session_id: row.session_id || row.id || 'legacy-' + records.length,
-      subject: typeof row.subject === 'string' ? row.subject : 'Etüt',
+      subject: typeof row.subject === 'string' && row.subject.trim() ? row.subject.trim() : 'Genel / Belirtilmemiş',
       start_datetime: typeof stamp === 'string' && Number.isFinite(Date.parse(stamp)) ? stamp : null,
       status,
     });
   }
   return { records, skipped: rows.length - records.length };
+}
+
+export function bySubject(records) {
+  const groups = new Map();
+  for (const { subject, status } of records) {
+    const key = subject.toLocaleLowerCase('tr');
+    if (!groups.has(key)) groups.set(key, { subject, present: 0, late: 0, absent: 0, excused: 0 });
+    groups.get(key)[status]++;
+  }
+  return [...groups.values()].sort((a, b) => b.absent - a.absent || a.subject.localeCompare(b.subject, 'tr'));
 }

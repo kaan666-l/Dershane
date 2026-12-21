@@ -53,8 +53,9 @@ export async function getSchedule(signal, childId) {
     id: row.id || row.session_id,
     subject: row.subject,
     attendance: row.attendance_status,
-    topic: row.notes || row.title || 'Etüt',
+    topic: row.is_coaching ? ['Görüşme', row.notes].filter(Boolean).join(' · ') : row.notes || row.title || 'Etüt',
     classroomName: row.classroom_name || 'Derslik belirtilmedi',
+    startsAt: Date.parse(row.start_datetime),
     day: new Date(row.start_datetime).toLocaleDateString('sv-SE', zone),
     date: new Date(row.start_datetime).toLocaleString('tr-TR', {
       ...zone, dateStyle: 'short', timeStyle: 'short',
