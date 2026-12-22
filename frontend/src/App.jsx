@@ -1,5 +1,6 @@
 import api, { API_BASE } from './services/api';
 import { HomeworkList, PdfInput, StudentHomeworks } from './pages/Homework';
+import AccountCode from './pages/AccountCode';
 import Finance from './pages/Finance';
 import Notifications from './pages/Notifications';
 import InstitutionSettings from './pages/InstitutionSettings';
@@ -60,7 +61,29 @@ export default function App() {
   useEffect(() => {
     if (!token) return;
     let controller;
+    let timer;
+    let renewing = false;
+    let disposed = false;
+    const renew = async () => {
+      if (renewing || localStorage.getItem('access_token') !== token) return;
+      renewing = true;
+      try {
+        const res = await authFetch(`${API_BASE}/auth/refresh`, { method: 'POST', credentials: 'include' });
+        const data = res.ok && await res.json();
+        if (!disposed && data.access_token && localStorage.getItem('access_token') === token) {
+          localStorage.setItem('access_token', data.access_token);
+          setToken(data.access_token);
+          return;
+        }
+      } catch {
+        if (!disposed) setError('Oturum yenilenemedi. Bağlantınızı kontrol edin.');
+      } finally {
+        renewing = false;
+      }
+      if (!disposed) verify();
+    };
     const verify = () => {
+      if (renewing) return;
       controller?.abort();
       const request = new AbortController();
       controller = request;
@@ -80,10 +103,24 @@ export default function App() {
           if (!request.signal.aborted) setError('Hesap bilgileri yüklenemedi.');
         });
     };
-    verify();
+    let delay;
+    try {
+      const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      delay = JSON.parse(atob(payload)).exp * 1000 - Date.now() - 30000;
+    } catch {
+      return changeAccount(null);
+    }
+    if (!Number.isFinite(delay)) return changeAccount(null);
+    if (delay <= 0) timer = setTimeout(renew, 0);
+    else {
+      verify();
+      timer = setTimeout(renew, delay);
+    }
     window.addEventListener('focus', verify);
     return () => {
-      controller.abort();
+      disposed = true;
+      clearTimeout(timer);
+      controller?.abort();
       window.removeEventListener('focus', verify);
     };
   }, [token]);
@@ -364,6 +401,7 @@ function Panel({ me, changeAccount }) {
     try {
       const response = await fetch(`${API_BASE}/auth/login`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
         },
@@ -632,9 +670,15 @@ function Panel({ me, changeAccount }) {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    const current = localStorage.getItem('access_token');
+    try {
+      await api.post('/auth/logout', null, { withCredentials: true, timeout: 8000 });
+    } catch (err) {
+      if (err.response?.status !== 401) alert('Sunucu oturumları kapatılamadı. Yalnızca bu cihazdan çıkılıyor.');
+    }
     sessionStorage.removeItem(`studyTab:${scope}`);
-    changeAccount(null);
+    if (localStorage.getItem('access_token') === current) changeAccount(null);
   };
 
   const filteredStudents = students.filter((s) => {
@@ -650,7 +694,7 @@ function Panel({ me, changeAccount }) {
 
   if (!isLoggedIn) {
     return (
-      <div className={`min-h-screen flex items-center justify-center p-4 ${darkMode ? 'bg-slate-950 text-white' : 'bg-slate-100 text-slate-900'}`}>
+      <div className={`min-h-screen flex items-center justify-center p-4 ${darkMode ? 'scheme-dark bg-slate-950 text-white' : 'bg-slate-100 text-slate-900'}`}>
         <button
           onClick={() => setDarkMode(!darkMode)}
           className="absolute top-6 right-6 p-3 rounded-xl border flex items-center gap-2 text-sm font-medium shadow-sm"
@@ -694,6 +738,7 @@ function Panel({ me, changeAccount }) {
               <LogIn className="w-4 h-4" /> Giriş Yap
             </button>
           </form>
+          <AccountCode email={email} subdomain={subdomain} onDone={() => setPassword('')} />
         </div>
       </div>
     );

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Bell, BookOpen, CalendarDays, ClipboardCheck, CreditCard, FileText, GraduationCap,
   LayoutDashboard, LogOut, Menu, Moon, Settings, Sun, User, UserCog, Users, X } from 'lucide-react';
 import api from '../services/api';
+import AccountCode from './AccountCode';
 
 export default function Workspace({ me, role, dark, toggle, active, go, logout, children }) {
   const [expanded, setExpanded] = useState(false);
@@ -44,7 +45,7 @@ export default function Workspace({ me, role, dark, toggle, active, go, logout, 
         </button>)}
       </nav>
       <button onClick={logout} className={(expanded ? 'flex' : 'hidden') + ' lg:flex items-center gap-3 text-sm mt-auto p-6 text-slate-300 hover:text-rose-300'}>
-        <LogOut size={18} />Çıkış Yap
+        <LogOut size={18} />Tüm oturumlardan çık
       </button>
     </aside>
     <div className="min-w-0 flex-1">
@@ -78,6 +79,7 @@ export function Profile({ me, role, students, dark }) {
         <dt className="text-sm opacity-70">{label}</dt><dd className="font-semibold break-words">{value}</dd>
       </div>)}
     </dl>
+    {me.email_verified ? <p className="text-sm">E-posta doğrulandı.</p> : <AccountCode verify />}
     {students?.length > 0 && <div className="border-t border-slate-500/20 pt-4 space-y-2">
       <h2 className="font-bold">Bağlı öğrenciler</h2>
       {students.map(s => <p key={s.id}>{s.first_name} {s.last_name} {(s.class_branch || s.classroom_name) && '· ' + (s.class_branch || s.classroom_name)}</p>)}

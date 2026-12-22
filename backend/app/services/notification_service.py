@@ -56,6 +56,10 @@ async def _resolve_smtp_config(db: AsyncSession, tenant_id: uuid.UUID) -> Option
         return SmtpConfig(tenant.smtp_server, tenant.smtp_port or 587, tenant.smtp_username,
                           tenant.smtp_password, tenant.smtp_from_email or tenant.smtp_username)
 
+    return system_smtp_config()
+
+
+def system_smtp_config() -> Optional[SmtpConfig]:
     username = os.getenv("MAIL_USERNAME")
     password = os.getenv("MAIL_PASSWORD")
     if not username or not password:
