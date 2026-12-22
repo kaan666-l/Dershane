@@ -498,13 +498,18 @@ function Panel({ me, changeAccount }) {
     alert('Ödev başarıyla atandı!');
   };
 
-  const deactivateStudent = async (student) => {
-    if (!isMudur || !window.confirm(student.name + ' pasifleştirilsin mi? Giriş erişimi kapanır, geçmiş kayıtlar korunur.')) return;
+  const toggleStudentAccess = async (student) => {
+    const restore = student.status === 'Pasif';
+    const message = restore
+      ? ' yeniden etkinleştirilsin mi? Öğrenci tekrar giriş yapabilir.'
+      : ' pasifleştirilsin mi? Giriş erişimi kapanır, geçmiş kayıtlar korunur.';
+    if (!isMudur || !window.confirm(student.name + message)) return;
     try {
-      await api.delete('/users/' + student.id);
-      setStudents(prev => prev.map(s => s.id === student.id ? { ...s, status: 'Pasif' } : s));
+      if (restore) await api.patch('/users/' + student.id + '/reactivate');
+      else await api.delete('/users/' + student.id);
+      setStudents(prev => prev.map(s => s.id === student.id ? { ...s, status: restore ? 'Aktif' : 'Pasif' } : s));
     } catch {
-      alert('Öğrenci pasifleştirilemedi. Listeyi yenileyip tekrar deneyin.');
+      alert('Öğrenci durumu değiştirilemedi. Listeyi yenileyip tekrar deneyin.');
     }
   };
 
@@ -1026,12 +1031,14 @@ function Panel({ me, changeAccount }) {
                           >
                             <Eye className="w-4 h-4" />
                           </button>
-                          {isMudur && student.status === 'Aktif' && (
+                          {isMudur && (
                             <button
-                              onClick={() => deactivateStudent(student)}
-                              className="p-2 text-rose-700 in-[.scheme-dark]:text-rose-300 hover:bg-rose-500/10 rounded-lg"
+                              onClick={() => toggleStudentAccess(student)}
+                              className={student.status === 'Aktif'
+                                ? 'p-2 text-rose-700 in-[.scheme-dark]:text-rose-300 hover:bg-rose-500/10 rounded-lg'
+                                : 'p-2 text-emerald-700 in-[.scheme-dark]:text-emerald-300 hover:bg-emerald-500/10 rounded-lg'}
                             >
-                              Pasifleştir
+                              {student.status === 'Aktif' ? 'Pasifleştir' : 'Etkinleştir'}
                             </button>
                           )}
                         </td>
