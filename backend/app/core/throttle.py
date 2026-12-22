@@ -6,6 +6,8 @@ from hashlib import sha256
 from pathlib import Path
 from time import time
 
+from fastapi import Depends, HTTPException, Request
+from limits import RateLimitItemPerMinute
 from limits.storage import Storage
 from slowapi import Limiter
 from slowapi.util import get_remote_address
@@ -58,3 +60,15 @@ class WorkerStorage(Storage):
 
 
 limiter = Limiter(key_func=get_remote_address, storage_uri="worker://", strategy="fixed-window")
+
+
+def per_minute(count):
+    """Use SlowAPI's strategy without its legacy asyncio decorator."""
+    limit = RateLimitItemPerMinute(count)
+
+    def enforce(request: Request):
+        route = request.scope["route"].path
+        if not limiter.limiter.hit(limit, get_remote_address(request), route):
+            raise HTTPException(429, "Çok fazla istek. Lütfen daha sonra tekrar deneyin.")
+
+    return Depends(enforce)

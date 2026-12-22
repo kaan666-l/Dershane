@@ -1,10 +1,24 @@
 from uuid import uuid4
 
+from argon2 import extract_parameters
 import httpx
 import pytest
 
+from backend.app import security
 from backend.app.services import notification_service
 from backend.app.tests.test_attendance_accounts import account_fixture, email_for
+
+
+def test_argon2_parameters_and_invalid_passwords():
+    password = uuid4().hex
+    digest = security.hash_password(password)
+    params = extract_parameters(digest)
+    assert params == extract_parameters(security._dummy)
+    assert (params.time_cost, params.memory_cost, params.parallelism) == (3, 65536, 4)
+    assert security.verify_password(digest, password)
+    assert not security.password_needs_rehash(digest)
+    for wrong in (digest, "malformed", None):
+        assert not security.verify_password(wrong, uuid4().hex)
 
 
 @pytest.mark.asyncio

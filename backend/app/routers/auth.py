@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.audit import record
 from backend.app.core.jwt import create_access_token
-from backend.app.core.throttle import limiter
+from backend.app.core.throttle import per_minute
 from backend.app.database import bind_tenant, get_db_session
 from backend.app.dependencies import CurrentUser
 from backend.app.models import Tenant, User, UserRole
@@ -21,8 +21,7 @@ from backend.app.services.notification_service import _send_real_email, system_s
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
-@router.post("/register", status_code=status.HTTP_201_CREATED)
-@limiter.limit("5/minute")
+@router.post("/register", status_code=status.HTTP_201_CREATED, dependencies=[per_minute(5)])
 async def register_tenant(
     request: Request, data: UserRegister, db: AsyncSession = Depends(get_db_session)
 ):
@@ -94,11 +93,9 @@ async def lookup(db: AsyncSession, data: UserLogin | RecoveryRequest):
     return user
 
 
-@router.post("/login", response_model=Token)
-@limiter.limit("10/minute")
+@router.post("/login", response_model=Token, dependencies=[per_minute(10)])
 async def login(request: Request, response: Response, data: UserLogin, db: AsyncSession = Depends(get_db_session)):
     user = await lookup(db, data)
-    # Passlib performs its dummy verification for a missing or ambiguous account.
     valid = verify_password(user.password_hash if user else None, data.password)
     if user is None or not valid:
         raise HTTPException(401, "Giriş bilgileri hatalı. Gerekirse kurum kodunu da girin.")
@@ -135,8 +132,7 @@ async def start_session(request: Request, response: Response, db: AsyncSession, 
     )
 
 
-@router.post("/refresh", response_model=Token)
-@limiter.limit("20/minute")
+@router.post("/refresh", response_model=Token, dependencies=[per_minute(20)])
 async def refresh(request: Request, response: Response, db: AsyncSession = Depends(get_db_session)):
     auth = request.headers.get("authorization", "")
     if not auth.startswith("Bearer "):
@@ -152,8 +148,7 @@ async def logout(response: Response, user: CurrentUser, db: AsyncSession = Depen
     response.delete_cookie("dershane_refresh", path="/auth/refresh")
 
 
-@router.post("/forgot-password", status_code=202)
-@limiter.limit("5/minute")
+@router.post("/forgot-password", status_code=202, dependencies=[per_minute(5)])
 async def forgot_password(request: Request, data: RecoveryRequest, tasks: BackgroundTasks,
                           db: AsyncSession = Depends(get_db_session)):
     user = await lookup(db, data)
@@ -165,8 +160,7 @@ async def forgot_password(request: Request, data: RecoveryRequest, tasks: Backgr
     return {"message": "Hesap eşleşir ve e-posta hizmeti açıksa yenileme kodu gönderilir."}
 
 
-@router.post("/reset-password", status_code=204)
-@limiter.limit("5/minute")
+@router.post("/reset-password", status_code=204, dependencies=[per_minute(5)])
 async def reset_password(request: Request, data: Reset, db: AsyncSession = Depends(get_db_session)):
     user, _ = await consume(db, data.code, "reset")
     record(db, user, "POST", "/auth/reset-password")
@@ -175,8 +169,7 @@ async def reset_password(request: Request, data: Reset, db: AsyncSession = Depen
     user.fcm_token = None
 
 
-@router.post("/request-verification", status_code=202)
-@limiter.limit("5/minute")
+@router.post("/request-verification", status_code=202, dependencies=[per_minute(5)])
 async def request_verification(request: Request, user: CurrentUser, tasks: BackgroundTasks,
                                db: AsyncSession = Depends(get_db_session)):
     config = system_smtp_config()
@@ -188,15 +181,13 @@ async def request_verification(request: Request, user: CurrentUser, tasks: Backg
                        "15 dakika geçerli doğrulama kodunuz\n" + code, config)
 
 
-@router.post("/verify-email", status_code=204)
-@limiter.limit("5/minute")
+@router.post("/verify-email", status_code=204, dependencies=[per_minute(5)])
 async def verify_email(request: Request, data: Code, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
     verified, _ = await consume(db, data.code, "verify", actor=user)
     verified.email_verified = True
 
 
-@router.get("/institutions")
-@limiter.limit("30/minute")
+@router.get("/institutions", dependencies=[per_minute(30)])
 async def search_institutions(
     request: Request, q: str = Query(min_length=1, max_length=100),
     db: AsyncSession = Depends(get_db_session),

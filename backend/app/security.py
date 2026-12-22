@@ -13,7 +13,10 @@ import os
 from typing import Optional
 
 from cryptography.fernet import Fernet
-from passlib.context import CryptContext
+from secrets import token_urlsafe
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
 from sqlalchemy import String
 from sqlalchemy.types import TypeDecorator
 from dotenv import load_dotenv
@@ -34,43 +37,24 @@ if not FERNET_KEY or not HMAC_INDEX_KEY:
     raise ValueError("❌ [KRİTİK HATA] .env dosyasında FERNET_KEY veya HMAC_INDEX_KEY bulunamadı!")
 
 
-# ---------------------------------------------------------------------
-# Parola Hash'leme (passlib + Argon2id Altyapısı)
-# ---------------------------------------------------------------------
-# OWASP önerilerine uygun olarak yüksek güvenlikli maliyet parametreleri 
-# ile Argon2id algoritması yapılandırılır.
-_pwd_context = CryptContext(
-    schemes=["argon2"],
-    deprecated="auto",
-    argon2__time_cost=3,
-    argon2__memory_cost=64 * 1024,  # Bellek maliyeti: 64 MB
-    argon2__parallelism=4,          # Paralellik seviyesi
-)
-
-# Prepare Passlib's cached hash once so the first unmatched login also costs one verification.
-_pwd_context.dummy_verify()
+_hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4, hash_len=32, salt_len=16)
+_dummy = _hasher.hash(token_urlsafe(32))
 
 
 def hash_password(plain_password: str) -> str:
-    # Düz metin halindeki kullanıcı parolasını Argon2id algoritmasıyla 
-    # geri döndürülemez bir şekilde güvenli hash'e dönüştürür.
-    return _pwd_context.hash(plain_password)
+    return _hasher.hash(plain_password)
 
 
 def verify_password(hashed: str | None, plain_password: str) -> bool:
-    # Girilen düz metin parolanın, veritabanındaki hash ile eşleşip 
-    # eşleşmediğini güvenli bir zamanlama saldırısı korumasıyla doğrular.
-    # Hatalı format veya eşleşmeme durumunda hata fırlatmak yerine False döner.
     try:
-        return _pwd_context.verify(plain_password, hashed)
-    except ValueError:
+        valid = _hasher.verify(hashed or _dummy, plain_password)
+        return bool(hashed) and valid
+    except (VerificationError, InvalidHashError):
         return False
 
 
 def password_needs_rehash(hashed: str) -> bool:
-    # Sistemdeki güvenlik parametreleri zamanla güncellenirse, mevcut 
-    # hash'in daha güncel parametrelerle yenilenmesi gerekip gerekmediğini denetler.
-    return _pwd_context.needs_update(hashed)
+    return _hasher.check_needs_rehash(hashed)
 
 
 # ---------------------------------------------------------------------
