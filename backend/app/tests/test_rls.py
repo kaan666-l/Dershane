@@ -18,6 +18,8 @@ ROWS = {
     "tenants": "(id, name, subdomain) VALUES (:t, 'RLS', :name)",
     "users": """(id, tenant_id, first_name, last_name, email, password_hash, role, is_active)
         VALUES (:u, :t, 'RLS', 'Fixture', :email, 'disabled', 'OGRENCI', true)""",
+    "account_grants": """(tenant_id, user_id, digest, purpose, expires_at, version)
+        VALUES (:t, :u, decode('ff','hex'), 'reset', now(), 0)""",
     "classrooms": "(id, tenant_id, name, capacity, grade_level) VALUES (:room, :t, 'A', 10, 12)",
     "class_schedules": """(id, tenant_id, classroom_id, teacher_id, subject, day_of_week, start_time, end_time)
         VALUES (:id, :t, :room, :teacher, 'Test', 1, '09:00', '10:00')""",

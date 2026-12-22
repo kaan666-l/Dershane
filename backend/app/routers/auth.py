@@ -1,17 +1,22 @@
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel, EmailStr, Field
 from slowapi import Limiter
 from slowapi.util import get_remote_address
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.jwt import create_access_token
 from backend.app.database import bind_tenant, get_db_session
+from backend.app.dependencies import CurrentUser
 from backend.app.models import Tenant, User, UserRole
 from backend.app.schemas import Token, UserLogin, UserRegister
 from backend.app.security import hash_password, verify_password
+from backend.app.services.account_grants import consume, issue
+from backend.app.services.notification_service import _send_real_email, system_smtp_config
 
 limiter = Limiter(key_func=get_remote_address)
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -56,9 +61,20 @@ async def register_tenant(
     }
 
 
-@router.post("/login", response_model=Token)
-@limiter.limit("10/minute")
-async def login(request: Request, data: UserLogin, db: AsyncSession = Depends(get_db_session)):
+class RecoveryRequest(BaseModel):
+    email: EmailStr
+    subdomain: str | None = None
+
+
+class Code(BaseModel):
+    code: str = Field(min_length=1, max_length=128)
+
+
+class Reset(Code):
+    password: str = Field(min_length=12, max_length=128)
+
+
+async def lookup(db: AsyncSession, data: UserLogin | RecoveryRequest):
     email = data.email.strip().lower()
     code = (data.subdomain or "").strip().lower() or None
     candidates = (await db.scalars(
@@ -76,6 +92,13 @@ async def login(request: Request, data: UserLogin, db: AsyncSession = Depends(ge
             stmt = stmt.where(Tenant.subdomain == code)
         user = await db.scalar(stmt)
 
+    return user
+
+
+@router.post("/login", response_model=Token)
+@limiter.limit("10/minute")
+async def login(request: Request, response: Response, data: UserLogin, db: AsyncSession = Depends(get_db_session)):
+    user = await lookup(db, data)
     # Passlib performs its dummy verification for a missing or ambiguous account.
     valid = verify_password(user.password_hash if user else None, data.password)
     if user is None or not valid:
@@ -87,6 +110,10 @@ async def login(request: Request, data: UserLogin, db: AsyncSession = Depends(ge
             detail="Kullanıcı hesabı pasif durumdadır.",
         )
 
+    return await start_session(request, response, db, user, datetime.now(timezone.utc) + timedelta(days=7))
+
+
+async def start_session(request: Request, response: Response, db: AsyncSession, user: User, deadline: datetime):
     tenant = await db.get(Tenant, user.tenant_id)
 
     access_token = create_access_token(
@@ -96,11 +123,75 @@ async def login(request: Request, data: UserLogin, db: AsyncSession = Depends(ge
         session_version=user.session_version,
     )
 
+    grant = await issue(db, user, "refresh", access=access_token, deadline=deadline)
+    response.set_cookie("dershane_refresh", grant, path="/auth/refresh", httponly=True, samesite="strict",
+                        secure=request.url.scheme == "https" or request.url.hostname not in ("localhost", "127.0.0.1"),
+                        expires=deadline)
+    response.headers["Cache-Control"] = "no-store"
     return Token(
         access_token=access_token,
         token_type="bearer",
         subdomain=tenant.subdomain if tenant else "",
     )
+
+
+@router.post("/refresh", response_model=Token)
+@limiter.limit("20/minute")
+async def refresh(request: Request, response: Response, db: AsyncSession = Depends(get_db_session)):
+    auth = request.headers.get("authorization", "")
+    if not auth.startswith("Bearer "):
+        raise HTTPException(401, "Oturum doğrulanamadı.")
+    user, deadline = await consume(db, request.cookies.get("dershane_refresh", ""), "refresh", access=auth[7:])
+    return await start_session(request, response, db, user, deadline)
+
+
+@router.post("/logout", status_code=204)
+async def logout(response: Response, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+    await db.execute(update(User).where(User.id == user.id, User.tenant_id == user.tenant_id).values(
+        session_version=User.session_version + 1, fcm_token=None))
+    response.delete_cookie("dershane_refresh", path="/auth/refresh")
+
+
+@router.post("/forgot-password", status_code=202)
+@limiter.limit("5/minute")
+async def forgot_password(request: Request, data: RecoveryRequest, tasks: BackgroundTasks,
+                          db: AsyncSession = Depends(get_db_session)):
+    user = await lookup(db, data)
+    config = system_smtp_config()
+    if config and user and user.is_active:
+        code = await issue(db, user, "reset")
+        tasks.add_task(_send_real_email, user.email, "Parola yenileme",
+                       "15 dakika geçerli yenileme kodunuz\n" + code, config)
+    return {"message": "Hesap eşleşir ve e-posta hizmeti açıksa yenileme kodu gönderilir."}
+
+
+@router.post("/reset-password", status_code=204)
+@limiter.limit("5/minute")
+async def reset_password(request: Request, data: Reset, db: AsyncSession = Depends(get_db_session)):
+    user, _ = await consume(db, data.code, "reset")
+    user.password_hash = hash_password(data.password)
+    user.session_version += 1
+    user.fcm_token = None
+
+
+@router.post("/request-verification", status_code=202)
+@limiter.limit("5/minute")
+async def request_verification(request: Request, user: CurrentUser, tasks: BackgroundTasks,
+                               db: AsyncSession = Depends(get_db_session)):
+    config = system_smtp_config()
+    if not config:
+        raise HTTPException(503, "E-posta hizmeti henüz yapılandırılmadı.")
+    if not user.email_verified:
+        code = await issue(db, user, "verify")
+        tasks.add_task(_send_real_email, user.email, "E-posta doğrulama",
+                       "15 dakika geçerli doğrulama kodunuz\n" + code, config)
+
+
+@router.post("/verify-email", status_code=204)
+@limiter.limit("5/minute")
+async def verify_email(request: Request, data: Code, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+    verified, _ = await consume(db, data.code, "verify", actor=user)
+    verified.email_verified = True
 
 
 @router.get("/institutions")

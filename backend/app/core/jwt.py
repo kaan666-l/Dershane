@@ -42,6 +42,7 @@ paketini bulur, `app.core.jwt`'nin kendisini değil. Sadece bilginize.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 from typing import Any, Optional
 
 import jwt
@@ -73,6 +74,7 @@ def create_access_token(
         "tenant_id": tenant_id,
         "role": role,
         "sv": session_version,
+        "jti": uuid4().hex,
         "exp": expire,
     }
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)

@@ -36,6 +36,7 @@ class UserOut(BaseModel):
     phone: Optional[str] = None
     role: UserRole
     is_active: bool
+    email_verified: bool | None = None
     branch: Optional[str] = None        # Öğretmen ise branşı
     grade_level: Optional[int] = None
     class_branch: Optional[str] = None
@@ -157,6 +158,7 @@ async def read_current_user(
 ):
     """Giriş yapan kullanıcının kendi bilgilerini branş ve seviye bilgisiyle birlikte döner."""
     enriched = await enrich_user_response(current_user, db)
+    enriched["email_verified"] = current_user.email_verified
     if enriched.get("classroom_id"):
         enriched["classroom_name"] = await db.scalar(select(Classroom.name).where(
             Classroom.id == enriched["classroom_id"], Classroom.tenant_id == current_user.tenant_id,
