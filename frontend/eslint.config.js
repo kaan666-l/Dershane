@@ -1,6 +1,6 @@
 import js from '@eslint/js';
 import globals from 'globals';
-import react from 'eslint-plugin-react';
+import react from 'eslint-plugin-react-x';
 import hooks from 'eslint-plugin-react-hooks';
 
 export default [
@@ -14,10 +14,9 @@ export default [
     },
     plugins: { react, 'react-hooks': hooks },
     rules: {
-      ...hooks.configs.recommended.rules,
-      'react/jsx-uses-vars': 'error',
-      'react/jsx-no-undef': 'error',
-      'react/jsx-key': 'error',
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
+      'react/no-missing-key': 'error',
     },
   },
 ];
