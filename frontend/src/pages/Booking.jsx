@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
 import api from '../services/api';
 
-export function Openings({ teacher, day, room, choose }) {
+export function endTime(start, minutes) {
+  if (!start) return '';
+  const [h, m] = start.split(':').map(Number);
+  const total = h * 60 + m + minutes;
+  return total >= 1440 ? '' : new Date(total * 60000).toISOString().slice(11, 16);
+}
+
+export function Openings({ minutes, teacher, day, room, choose }) {
   const [rows, setRows] = useState(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -26,14 +33,13 @@ export function Openings({ teacher, day, room, choose }) {
     {rows?.length === 0 && 'Seçilen gün için uygun aralık yok.'}
     {rows?.map(s => <button type="button" className="rounded-lg bg-emerald-500/15 px-3 py-2 tabular-nums" key={s.start}
       onClick={() => {
-        const [h, m] = s.start.split(':').map(Number);
-        const finish = new Date((h * 60 + m + 45) * 60000).toISOString().slice(11, 16);
+        const finish = endTime(s.start, minutes);
         choose(s.start, finish > s.start && finish < s.end ? finish : s.end);
       }}>{s.start} – {s.end}</button>)}
   </div>;
 }
 
-export default function Booking() {
+export default function Booking({ minutes }) {
   const [teachers, setTeachers] = useState(null);
   const [teacher, setTeacher] = useState('');
   const [day, setDay] = useState(() => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }));
@@ -73,10 +79,10 @@ export default function Booking() {
         {teachers?.map(t => <option key={t.id} value={t.id}>{t.first_name} {t.last_name}</option>)}
       </select></label>
       <label>Tarih<input className={field} type="date" required value={day} onChange={e => setDay(e.target.value)} /></label>
-      <label>Başlangıç (TSİ)<input className={field} type="time" required value={start} onChange={e => setStart(e.target.value)} /></label>
+      <label>Başlangıç (TSİ)<input className={field} type="time" required value={start} onChange={e => { setStart(e.target.value); setEnd(endTime(e.target.value, minutes)); }} /></label>
       <label>Bitiş (TSİ)<input className={field} type="time" required value={end} onChange={e => setEnd(e.target.value)} /></label>
       <button disabled={busy || !start || start >= end} className="rounded-xl bg-indigo-600 text-white py-3 self-end disabled:opacity-50">Talep gönder</button>
-      {teacher && day && <div className="col-span-full"><Openings key={teacher + day + busy} teacher={teacher} day={day}
+      {teacher && day && <div className="col-span-full"><Openings minutes={minutes} key={teacher + day + busy} teacher={teacher} day={day}
         choose={(a, b) => { setStart(a); setEnd(b); setMessage(''); }} /></div>}
     </fieldset>
     {start && end && start >= end && <p role="alert">Bitiş başlangıçtan sonra olmalı.</p>}

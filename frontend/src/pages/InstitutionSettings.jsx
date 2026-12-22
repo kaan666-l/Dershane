@@ -1,27 +1,382 @@
 import { useEffect, useState } from 'react';
+import { Building2, Mail, SlidersHorizontal, CalendarDays, ShieldCheck, Landmark, Check, Upload } from 'lucide-react';
 import api from '../services/api';
 import CalendarSettings from './CalendarSettings';
+import InstitutionLogo from './InstitutionLogo';
+import AuditHistory from './AuditHistory';
 
-const tabs = ['Müsaitlik & Tatil', 'Derslikler', 'Veli bağlantısı', 'E-posta', 'Görünürlük', 'İşlem geçmişi'];
-const visibility = '/tenants/me/visibility';
-const smtp = '/tenants/me/smtp-settings';
-const action = 'rounded-xl bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50';
+const tabs = [
+  ['identity', 'Kurum kimliği', 'Kurum Kimliği ve Dönem', Building2],
+  ['email', 'E-posta', 'E-posta ve Bildirimler', Mail],
+  ['rules', 'Eğitim kuralları', 'Etüt, Yoklama ve Sınav Kuralları', SlidersHorizontal],
+  ['hours', 'Çalışma saatleri', 'Takvim ve Çalışma Saatleri', CalendarDays],
+  ['privacy', 'Gizlilik', 'Gizlilik (KVKK) ve İşlem Geçmişi', ShieldCheck],
+  ['finance', 'Finans ve kullanım', 'Finans Bilgileri ve Kurum Kullanımı', Landmark],
+];
+const base = '/tenants/me/';
+const action = 'rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50';
+const grid = 'grid min-w-0 gap-5 sm:grid-cols-2';
+const input = 'mt-1.5 block min-w-0 w-full rounded-xl border border-slate-400/60 bg-transparent px-3 py-2.5 font-normal focus:outline-indigo-500';
+const hint = 'mt-1.5 block text-xs font-normal leading-5 opacity-75';
+const days = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
+const providers = [
+  ['Gmail', 'smtp.gmail.com', 587], ['Yandex Mail', 'smtp.yandex.com', 465],
+  ['Outlook / Microsoft 365', 'smtp.office365.com', 587], ['Diğer (Özel Sunucu)', '', 587],
+];
+const events = [
+  ['absence', 'Devamsızlık', 'Öğrenci yok yazıldığında velisine haber ver.'],
+  ['homework', 'Yeni ödev', 'Ödev verilen öğrencilere haber ver.'],
+  ['missing', 'Eksik ödev', 'Ödev eksik işaretlendiğinde öğrenciye ve velisine haber ver.'],
+  ['submission', 'Ödev teslimi', 'Teslim dosyası geldiğinde öğretmene haber ver.'],
+  ['session', 'Etüt ve görüşmeler', 'Planlama ve iptallerde katılımcılara haber ver.'],
+  ['risk', 'Başarı düşüşü', 'Yeni uyarıları rehberlik ekibine ve koçlara ilet.'],
+];
 
-export default function InstitutionSettings({ dark, staff, students }) {
-  const [tab, setTab] = useState(tabs[0]);
+function Toggle({ title, help, checked, change }) {
+  return <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
+    <span className="font-semibold">{title}<small className={hint}>{help}</small></span>
+    <input type="checkbox" role="switch" aria-label={title} checked={checked} onChange={e => change(e.target.checked)}
+      className="h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-400 p-1 before:block before:size-4 before:rounded-full before:bg-white before:transition-transform checked:bg-indigo-600 checked:before:translate-x-5" />
+  </label>;
+}
+
+function mailDraft(data) {
+  const { smtp_server: host, smtp_port: port, smtp_username, smtp_from_email, sender, events } = data;
+  return { custom: Boolean(host || smtp_username), host: host || '', port: port || 587, sender, events,
+    email: smtp_from_email || (smtp_username?.includes('@') ? smtp_username : '') || '', password: '' };
+}
+
+function mailPayload(d, saved) {
+  if (!d.custom) return { sender: '', events: d.events, smtp_server: null, smtp_port: null,
+    smtp_from_email: null, smtp_password: null, smtp_username: null };
+  return { sender: d.sender, events: d.events, smtp_server: d.host, smtp_port: d.port,
+    smtp_from_email: d.email, smtp_username: d.email === saved.email && saved.username ? saved.username : d.email,
+    ...(d.password ? { smtp_password: d.password } : {}) };
+}
+
+function EmailSettings({ d, saved, change, field, test, dirty }) {
+  const current = providers.findIndex(([, host, port]) => host && host === d.host && port === d.port);
+  const [testResult, setTestResult] = useState(null);
+  const [technical, setTechnical] = useState(d.custom && current < 0);
+  const requiresPassword = d.email !== saved.email || d.host !== saved.host || d.port !== saved.port;
+  return <div className="space-y-5">
+    <h3 className="font-bold">E-posta Gönderimi</h3>
+    <div className={grid}>
+      {['Dershane Sistemi Üzerinden Gönder', 'Kurumun Kendi E-posta Hesabını Kullan'].map((name, i) =>
+        <label key={name} className={'cursor-pointer rounded-xl border p-4 ' +
+          (d.custom === Boolean(i) ? 'border-indigo-500 bg-indigo-500/10' : 'border-slate-400/50')}>
+          <input className="mr-2 accent-indigo-600" type="radio" name="delivery" checked={d.custom === Boolean(i)}
+            onChange={() => change({ custom: Boolean(i) })} />
+          <strong>{name}</strong>
+          <span className={hint}>{i ? 'İsteğe bağlı. İletiler kurum hesabınızdan gider.' :
+            'Önerilen · Ayar gerektirmez. Yanıtlar varsa destek adresinize gelir.'}</span>
+        </label>)}
+    </div>
+    {!d.custom && saved.custom && <p>Kaydettiğinizde kurum hesabının bağlantı bilgileri kaldırılır.</p>}
+    {d.custom && <>
+      <p>Önce e-posta sağlayıcınızı seçin. Hesabınızın uygulama üzerinden gönderime izin vermesi gerekir.</p>
+      <div className="flex flex-wrap gap-2">
+        {providers.map(([name, host, port], i) => <button key={name} type="button"
+          className="rounded-lg border border-slate-400/50 px-3 py-2 aria-pressed:bg-indigo-600 aria-pressed:text-white"
+          aria-pressed={current < 0 ? i === 3 && technical : i === current}
+          onClick={() => { change({ host, port, password: '' }); setTechnical(!host); }}>{name}</button>)}
+      </div>
+      <div className={grid}>
+        {field('sender', 'Gönderen Adı', 'Boş bırakırsanız kurum adınız kullanılır.', { maxLength: 100 })}
+        {field('email', 'Kurum E-posta Adresi', 'Gönderim yapacak hesabın adresini yazın.', { type: 'email', required: true })}
+        {field('password', 'Uygulama Şifresi', <>Normal giriş şifrenizi kullanmayın. Hesabınızın güvenlik bölümünden bir uygulama şifresi alın.<br />
+          {requiresPassword ? 'Hesap veya bağlantı değiştiğinde şifreyi yeniden yazın.' : 'Şifreyi değiştirmeyecekseniz boş bırakın.'}</>,
+        { type: 'password', required: requiresPassword, autoComplete: 'new-password', maxLength: 1024 })}
+      </div>
+      <details open={technical} onToggle={e => setTechnical(e.currentTarget.open)} className="rounded-xl bg-slate-500/5 p-4">
+        <summary className="cursor-pointer font-semibold">Teknik Bağlantı Ayarları (Bilgi işlem / teknik ekip için)</summary>
+        <p className="my-3">Özel sağlayıcınızdan aldığınız giden posta sunucusunu ve güvenli bağlantı türünü seçin.</p>
+        <div className={grid}>
+          {field('host', 'Sunucu adresi', 'Yalnız internete açık posta sunucuları kullanılabilir.', { maxLength: 253 })}
+          <label>Güvenli bağlantı<select className={input} value={d.port} onChange={e => change({ port: Number(e.target.value) })}>
+            <option value="587">587 · STARTTLS</option><option value="465">465 · SSL/TLS</option>
+          </select><small className={hint}>Sağlayıcının önerdiği seçeneği kullanın.</small></label>
+        </div>
+      </details>
+    </>}
+    <button type="button" disabled={dirty} className={action} onClick={async () => {
+      setTestResult('Gönderim deneniyor…');
+      setTestResult(await test());
+    }}>Test E-postası Gönder</button>
+    <p className={hint}>{dirty ? 'Denemeden önce değişiklikleri kaydedin.' : 'Deneme yalnızca kendi giriş adresinize gider.'}</p>
+    {testResult && !dirty && <p role="status" className="font-medium">{testResult}</p>}
+    <h3 className="border-t border-slate-500/25 pt-5 font-bold">Bildirim tercihleri</h3>
+    <div className="divide-y divide-slate-500/20">{events.map(([key, title, help]) =>
+      <Toggle key={key} title={title} help={help} checked={d.events[key]}
+        change={on => change({ events: { ...d.events, [key]: on } })} />)}</div>
+  </div>;
+}
+
+function Usage() {
+  const [data, setData] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get(base + 'usage', { signal: controller.signal }).then(res => setData(res.data))
+      .catch(() => { if (!controller.signal.aborted) setData(false); });
+    return () => controller.abort();
+  }, []);
+  if (!data) return <p>{data === null ? 'Kullanım hesaplanıyor…' : 'Kullanım özeti alınamadı.'}</p>;
+  return <section className="space-y-4">
+    <h2 className="text-lg font-bold">Kurum Kullanım Özeti</h2>
+    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      {[['Aktif öğrenci', data.students], ['Aktif personel', data.staff], ['Aktif sözleşme', data.contracts],
+        ['Ödev', data.homeworks], ['Etüt ve görüşme', data.sessions], ['Dosya', data.files]].map(([title, count]) =>
+        <div key={title} className="rounded-xl bg-slate-500/10 p-4">
+          <dt>{title}</dt><dd className="mt-1 text-xl font-bold">{count}</dd>
+        </div>)}
+    </dl>
+    <p>Dosyaların toplam boyutu · {(data.bytes / 1048576).toLocaleString('tr-TR', { maximumFractionDigits: 6 })} MB</p>
+  </section>;
+}
+
+function failure(err) {
+  const detail = err.response?.data?.detail;
+  if (typeof detail === 'string') return detail;
+  return 'İşlem tamamlanamadı. Alanları kontrol edip yeniden deneyin.';
+}
+
+export default function InstitutionSettings({ dark, staff, students, dirtyRef, updateMe }) {
+  const [tab, setTab] = useState('identity');
+  const [data, setData] = useState(null);
+  const [d, setDraft] = useState(null);
+  const [file, setFile] = useState(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const dirty = file !== undefined || (d !== null && JSON.stringify(d) !== JSON.stringify(data[tab]));
+  const teachers = staff.filter(s => (s.roles.includes('öğretmen') || s.roles.includes('öğrenci koçu')) && s.active !== false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    Promise.all([api.get(base + 'settings', options), api.get(base + 'smtp-settings', options)])
+      .then(([settings, mail]) => {
+        if (controller.signal.aborted) return;
+        setData({ ...settings.data, tenant: mail.data.id, email: mailDraft(mail.data), username: mail.data.smtp_username });
+        setDraft(settings.data.identity);
+      }).catch(() => { if (!controller.signal.aborted) setError('Kurum ayarları alınamadı. Sayfayı yenileyin.'); });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    dirtyRef.current = dirty;
+    function warn(e) { e.preventDefault(); e.returnValue = true; }
+    if (dirty) window.addEventListener('beforeunload', warn);
+    return () => { dirtyRef.current = false; window.removeEventListener('beforeunload', warn); };
+  }, [dirty, dirtyRef]);
+
+  if (!data) return <p role="status">{error || 'Ayarlar alınıyor…'}</p>;
+  const logo = file === undefined ? data.logo : file;
+  function change(values) {
+    setDraft({ ...d, ...values });
+    setMessage('');
+    setError('');
+  }
+  function navigate(key) {
+    if (key === tab || (dirty && !window.confirm('Kaydedilmemiş değişiklikler var. Kaydetmeden geçilsin mi?'))) return;
+    setMessage('');
+    setError('');
+    setDraft(data[key]);
+    setFile(undefined);
+    setTab(key);
+  }
+  function field(key, label, help, props = {}) {
+    const Tag = props.rows ? 'textarea' : 'input';
+    return <label className="min-w-0 font-semibold">{label}
+      <Tag className={input} value={d[key] ?? ''} {...props} onChange={e => {
+        const value = e.target.value;
+        change({ [key]: props.type === 'number' && value ? Number(value) : value });
+      }} />
+      <small className={hint}>{help}</small>
+    </label>;
+  }
+  const number = (key, title, help, min, max) => field(key, title, help, { min, max, type: 'number', required: true });
+  async function testEmail() {
+    setBusy(true);
+    setMessage('');
+    setError('');
+    try { return (await api.post(base + 'test-email')).data.message; }
+    catch (err) { return failure(err); }
+    finally { setBusy(false); }
+  }
+  async function save(e) {
+    e.preventDefault();
+    if (!dirty || busy) return;
+    setError('');
+    setMessage('');
+    if (tab === 'email' && d.custom && !d.host) return setError('E-posta sağlayıcınızı seçin veya özel sunucu adresini yazın.');
+    if (tab === 'hours' && (!d.days.length || d.start >= d.end)) return setError('En az bir gün seçin. Açılış kapanıştan önce olmalı.');
+    if (tab === 'rules' && d.critical < d.high) return setError('Kritik oran yüksek uyarı oranından az olamaz.');
+    if (tab === 'identity' && d.term && (!/^20\d\d-20\d\d$/.test(d.term) || Number(d.term.slice(-4)) !== Number(d.term.slice(0, 4)) + 1))
+      return setError('Dönem için ardışık iki yıl yazın. Örneğin 2026-2027.');
+    setBusy(true);
+    let saved;
+    try {
+      if (tab === 'email') {
+        const payload = mailPayload(d, { ...data.email, username: data.username });
+        const res = await api.patch(base + 'smtp-settings', payload);
+        saved = { ...data, email: mailDraft(res.data), username: res.data.smtp_username };
+      } else {
+        const values = tab === 'identity' ? { ...d, contact: d.contact || null } : d;
+        const res = await api.patch(base + 'settings', { [tab]: values });
+        saved = { ...data, ...res.data };
+        if (file !== undefined) {
+          const form = new FormData();
+          if (file) form.set('file', file);
+          const response = file ? await api.putForm(base + 'logo', form) : await api.delete(base + 'logo');
+          saved.logo = response.data.logo;
+          setFile(undefined);
+        }
+      }
+      setMessage('Değişiklikler kaydedildi.');
+    } catch (err) {
+      setError((saved ? 'Kurum bilgileri kaydedildi. Logo değişmedi. ' : '') + failure(err));
+    } finally {
+      if (saved) {
+        setData(saved);
+        setDraft(saved[tab]);
+        const { name, term, address, contact, phone } = saved.identity;
+        updateMe(me => me?.tenant_id !== saved.tenant ? me : ({ ...me, tenant_name: name, term, address, contact, office_phone: phone,
+          tenant_logo: saved.logo, study_minutes: saved.rules.minutes, exam_divisor: saved.rules.divisor }));
+      }
+      setBusy(false);
+    }
+  }
+
+  const card = 'min-w-0 space-y-5 rounded-2xl border p-4 sm:p-6 ' +
+    (dark ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white shadow-sm');
+  return <section className="mx-auto max-w-5xl space-y-5 text-sm">
+    <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Kurum ayarları</h1>
+    <nav aria-label="Ayar bölümleri" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {tabs.map(([key, name, , Icon]) => <button key={key} type="button" aria-pressed={key === tab} disabled={busy}
+        onClick={() => navigate(key)} className="flex items-center gap-2 rounded-xl bg-slate-500/10 px-3 py-3 text-left font-medium hover:bg-indigo-500/15 aria-pressed:bg-indigo-600 aria-pressed:text-white sm:gap-3 sm:px-4">
+        <Icon size={18} className="shrink-0" />{name}
+      </button>)}
+    </nav>
+    <form className={card} onSubmit={save}>
+      <h2 className="border-b border-slate-500/20 pb-4 text-lg font-bold">{tabs.find(t => t[0] === tab)[2]}</h2>
+      <fieldset disabled={busy} className="min-w-0 space-y-5" key={tab}>
+        {tab === 'identity' && <>
+          <div className="flex flex-wrap items-center gap-3">
+            {logo && <InstitutionLogo key={logo.name || logo} logo={logo} />}
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-400/60 px-3 py-2 font-medium focus-within:ring-2">
+              <Upload size={16} />{logo ? 'Logoyu değiştir' : 'Logo yükle'}
+              <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={e => {
+                const image = e.target.files[0];
+                e.target.value = '';
+                if (!image) return;
+                setMessage('');
+                if (image.size > 2097152 || !['image/png', 'image/jpeg', 'image/webp'].includes(image.type))
+                  return setError('En fazla 2 MB boyutunda PNG, JPEG veya WebP seçin.');
+                setFile(image);
+                setError('');
+              }} />
+            </label>
+            {logo && <button type="button" className="font-medium text-rose-600" onClick={() => {
+              setFile(data.logo ? null : undefined); setMessage(''); setError('');
+            }}>Kaldır</button>}
+          </div>
+          <p className={hint}>Üst barda görünür. PNG, JPEG veya WebP yükleyin. En fazla 2 MB.</p>
+          <div className={grid}>
+            {field('name', 'Kurum adı', 'Girişte ve üst barda bu ad görünür.', { required: true, maxLength: 200 })}
+            {field('code', 'Kurum Kısa Adı', 'Giriş için kullanılır ve değiştirilemez.', { value: data.code, readOnly: true })}
+            {field('term', 'Aktif eğitim dönemi', 'Üst barda ve profilde görünür. Örnek 2026-2027.', { placeholder: '2026-2027', maxLength: 9 })}
+            {field('phone', 'Telefon', 'Velilerin arayabileceği numarayı yazın.', { type: 'tel', maxLength: 30 })}
+            {field('contact', 'Destek e-postası', 'Velilerin sorularını ileteceği adres.', { type: 'email' })}
+            {field('address', 'Kurum adresi', 'Profilde görünecek açık adresi yazın.', { rows: 2, maxLength: 500 })}
+          </div>
+          <Toggle title="Giriş Ekranında Kurum Adımız Çıksın" help="Kapalıysa kurumunuz aramada görünmez. Kısa adla giriş yapılabilir."
+            checked={d.search_visible} change={search_visible => change({ search_visible })} />
+        </>}
+        {tab === 'email' && <EmailSettings key={[data.email.host, data.email.email, data.email.port].join(':')} d={d} saved={data.email} change={change} field={field} test={testEmail} dirty={dirty} />}
+        {tab === 'rules' && <div className={grid}>
+          {number('minutes', 'Varsayılan etüt süresi (dakika)', 'Yeni etütlerde bitiş saati otomatik önerilir. 30–120 dakika.', 30, 120)}
+          {number('weekly', 'Haftalık etüt ve koçluk hakkı', 'Bir öğrencinin bir haftada alabileceği toplam randevu.', 1, 50)}
+          {number('cancellation', 'İptal için en az süre (saat)', 'Müdür dışındaki kişiler bu süre içinde iptal edemez.', 0, 168)}
+          {number('absences', 'Devamsızlık uyarısı', 'Bu kadar yok kaydında sorumlu ekibe haber verilir.', 1, 100)}
+          <label className="font-semibold sm:col-span-2">Sınav Net Hesabı
+            <select className={input} value={d.divisor} onChange={e => change({ divisor: Number(e.target.value) })}>
+              <option value="4">4 yanlış 1 doğru götürür (TYT / AYT)</option>
+              <option value="3">3 yanlış 1 doğru götürür (LGS)</option>
+            </select><small className={hint}>Yalnız yeni kaydedilen denemelere uygulanır. Eski netler değişmez.</small>
+          </label>
+          <h3 className="font-semibold sm:col-span-2">Başarı Düşüşü Uyarı Oranı</h3>
+          {number('high', 'Yüksek uyarı (%)', 'Başarı bu oranda düştüğünde uyarı oluşur.', 1, 100)}
+          {number('critical', 'Kritik uyarı (%)', 'Yüksek uyarı oranına eşit veya daha büyük olmalı.', 1, 100)}
+        </div>}
+        {tab === 'hours' && <>
+          <h3 className="font-semibold">Açık olunan günler</h3>
+          <div className="flex flex-wrap gap-2">{days.map((day, i) =>
+            <button key={day} type="button" aria-pressed={d.days.includes(i)}
+              className="rounded-lg border border-slate-400/60 px-3 py-2 aria-pressed:bg-indigo-600 aria-pressed:text-white"
+              onClick={() => change({ days: d.days.includes(i) ? d.days.filter(n => n !== i) : [...d.days, i].sort() })}>
+              {day}
+            </button>)}</div>
+          <p className={hint}>Etüt ve görüşme yalnız seçili günlerde, çalışma saatleri içinde planlanabilir.</p>
+          <div className={grid}>
+            {field('start', 'Açılış', 'İlk etüdün başlayabileceği saat.', { type: 'time', required: true })}
+            {field('end', 'Kapanış', 'Son etüdün bitmesi gereken saat.', { type: 'time', required: true })}
+          </div>
+          <p>Saat Dilimi · Türkiye (İstanbul)<small className={hint}>Bütün gün ve saatler Türkiye saatine göredir.</small></p>
+          <div className="space-y-2 rounded-xl bg-indigo-500/10 p-4">
+            <a href="#tatiller" className="font-semibold underline underline-offset-4">Tatil ve yarım günlere git</a>
+            <p>Her eğitim yılı başında resmî ve dinî tatil günlerini kontrol etmeyi unutmayın. Yarım gün tatillerde kısıt 13.00’te başlar.</p>
+          </div>
+        </>}
+        {tab === 'privacy' && <>
+          <h3 className="font-semibold">Aydınlatma Metni ve Sürümü</h3>
+          <div className="grid gap-4">
+            {field('notice', 'Aydınlatma metni (KVKK)', 'Kullanıcılar metni Profilim sayfasında okur.', { rows: 6, minLength: 10, maxLength: 10000, required: true })}
+            <div className={grid}>
+              {field('label', 'Sürüm numarası', 'Metin veya tarih değişirse sürümü artırın. Örneğin v1.1.', { required: true })}
+              {field('effective', 'Yürürlük tarihi', 'Yeni sürüm bu tarihte okuma onayına açılır.', { type: 'date', required: true })}
+            </div>
+            {field('retention', 'Veri saklama süresi notu', 'Profilde bilgi olarak gösterilir. Otomatik silme başlatmaz.', { rows: 2, maxLength: 500 })}
+          </div>
+        </>}
+        {tab === 'finance' && <div className={grid}>
+          {field('title', 'Resmî unvan', 'Boşsa sözleşmelerde kurum adı kullanılır.', { maxLength: 200 })}
+          {field('office', 'Vergi dairesi', 'Varsa bağlı olduğunuz daireyi yazın.', { maxLength: 100 })}
+          {field('tax_number', 'Vergi numarası', 'İsteğe bağlı, 10 veya 11 rakam.', { inputMode: 'numeric', pattern: '[0-9]{10,11}' })}
+          {field('iban', 'IBAN', 'İsteğe bağlı, TR ile başlayan 26 karakter.', { maxLength: 34 })}
+          {field('billing_address', 'Fatura adresi', 'Boşsa sözleşmelerde kurum adresi kullanılır.', { maxLength: 500, rows: 2 })}
+          {number('reminder_days', 'Vade hatırlatması (gün)', 'Finans ekranında taksitler vadeden bu kadar gün önce işaretlenir.', 0, 30)}
+        </div>}
+      </fieldset>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-500/25 pt-4">
+        <div className="min-w-0 space-y-1">
+          {dirty && <p role="status" className="font-medium text-amber-700 in-[.scheme-dark]:text-amber-300">Kaydedilmemiş değişiklikler var.</p>}
+          {error && <p role="alert" className="text-rose-600 in-[.scheme-dark]:text-rose-300">{error}</p>}
+          {message && <p role="status" className="text-emerald-700 in-[.scheme-dark]:text-emerald-300">{message}</p>}
+        </div>
+        <button type="submit" className={action + ' inline-flex items-center gap-2'} disabled={!dirty || busy}>
+          <Check size={17} />{busy ? 'İşlem sürüyor…' : 'Kaydet'}
+        </button>
+      </div>
+    </form>
+    {tab === 'hours' && <div className={card}><CalendarSettings teachers={teachers} dark={dark} /></div>}
+    {tab === 'privacy' && <div className={card}><AuditHistory key={data.privacy.label} /></div>}
+    {tab === 'finance' && <div className={card}><Usage /></div>}
+    {tab === 'identity' && <>
+      <Connections rooms dark={dark} />
+      <Connections staff={staff} students={students} dark={dark} />
+    </>}
+  </section>;
+}
+
+function Connections({ dark, staff = [], students, rooms }) {
   const [data, setData] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const [version, setVersion] = useState(0);
-  const teachers = staff.filter(s => (s.roles.includes('öğretmen') || s.roles.includes('öğrenci koçu')) && s.active !== false);
   const parents = staff.filter(s => s.roles.includes('veli') && s.active !== false);
   const field = `mt-1 block w-full rounded-xl border p-2.5 text-sm ${dark ? 'bg-slate-950 border-slate-700' : 'bg-white border-slate-300'}`;
-  const rooms = tab === 'Derslikler';
-  const mail = tab === 'E-posta';
-  const directory = tab === 'Görünürlük';
-  const history = tab === 'İşlem geçmişi';
-  const url = rooms ? '/classrooms/' : directory ? visibility : history ? '/users/audit' : mail ? smtp : null;
+  const url = rooms ? '/classrooms/' : null;
 
   useEffect(() => {
     if (!url) return;
@@ -29,10 +384,10 @@ export default function InstitutionSettings({ dark, staff, students }) {
     api.get(url, { signal: controller.signal }).then(res => {
       if (!controller.signal.aborted) setData(res.data);
     }).catch(() => {
-      if (!controller.signal.aborted) setError('Ayarlar alınamadı. Yeniden denemek için sekmeye tıklayın.');
+      if (!controller.signal.aborted) setError('Ayarlar alınamadı. Sayfayı yenileyip tekrar deneyin.');
     });
     return () => controller.abort();
-  }, [url, version]);
+  }, [url]);
 
   async function submit(event) {
     event.preventDefault();
@@ -46,21 +401,6 @@ export default function InstitutionSettings({ dark, staff, students }) {
         const created = await api.post('/classrooms/', { ...fields, name: fields.name.trim() });
         setData(old => [...old, created.data]);
         setMessage('Derslik eklendi.');
-      } else if (directory) {
-        const result = await api.patch(visibility, { search_visible: fields.visible === 'on' });
-        setData(result.data);
-        setMessage('Görünürlük kaydedildi.');
-      } else if (mail) {
-        const clear = event.nativeEvent.submitter?.value === 'clear';
-        if (clear) {
-          for (const key of Object.keys(fields)) fields[key] = null;
-        } else {
-          if (!fields.smtp_password) delete fields.smtp_password;
-          if (!fields.smtp_from_email) fields.smtp_from_email = null;
-        }
-        const result = await api.patch(smtp, fields);
-        setData(result.data);
-        setMessage(clear ? 'Kurumun özel e-posta ayarları kaldırıldı.' : 'SMTP ayarları kaydedildi.');
       } else {
         const result = await api.post('/users/link-parent', fields);
         setMessage(result.data.message);
@@ -74,47 +414,17 @@ export default function InstitutionSettings({ dark, staff, students }) {
     }
   }
 
-  return <section className="mx-auto max-w-5xl space-y-5">
-    <h1 className="text-3xl font-bold">Kurum ayarları</h1>
-    <nav className="flex flex-wrap gap-2">
-      {tabs.map(name => <button key={name} disabled={saving} aria-pressed={tab === name}
-        className={name === tab ? action : 'rounded-xl bg-slate-500/10 px-4 py-2'}
-        onClick={() => { setTab(name); setMessage(''); setError(''); setData(null); setVersion(v => v + 1); }}>
-        {name}
-      </button>)}
-    </nav>
-    <div className={`space-y-4 rounded-2xl border p-6 ${dark ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white'}`}>
+  return <details className="space-y-4 rounded-2xl border border-slate-500/25 p-4">
+      <summary className="cursor-pointer font-semibold">{rooms ? 'Derslikler' : 'Veli bağlantısı'}</summary>
       {error && <p role="alert" className="text-rose-500">{error}</p>}
-      {message && <p role="status" className="text-emerald-500">{message}</p>}
+      {message && <p role="status" className="text-emerald-600">{message}</p>}
       {url && !data && !error && <p>Yükleniyor…</p>}
-      {tab === tabs[0] && <CalendarSettings teachers={teachers} dark={dark} />}
-      {history && data && <>
-        <h2 className="font-semibold">Son 100 işlem</h2>
-        {!data.length && <p>Henüz işlem yok.</p>}
-        <ul className="divide-y divide-slate-500/20">{data.map((item, i) => (
-          <li key={i} className="grid gap-1 py-3 text-sm sm:grid-cols-3">
-            <span>{new Date(item.created_at).toLocaleString('tr-TR')}</span>
-            <strong className="break-words">{item.first_name} {item.last_name}</strong>
-            <span className="break-all">{item.version
-              ? (item.action === 'ACCEPT' ? 'KVKK onayı' : 'KVKK onayı geri alındı') + ' · ' + item.version.slice(0, 8)
-              : item.action + ' ' + item.path}</span>
-          </li>
-        ))}</ul>
-      </>}
-      {directory && data && <form onSubmit={submit} key={String(data.search_visible)} className="space-y-4">
-        <label className="flex items-center gap-3 font-medium">
-          <input type="checkbox" name="visible" defaultChecked={data.search_visible} disabled={saving} />
-          Kurum adını giriş ekranındaki aramada göster
-        </label>
-        <p className="text-sm opacity-80">Gizli kurumlara kurum koduyla giriş yapılabilir.</p>
-        <button disabled={saving} className={action}>Görünürlüğü kaydet</button>
-      </form>}
       {rooms && data && <>
         <form onSubmit={submit}>
           <fieldset disabled={saving} className="grid items-end gap-3 md:grid-cols-4">
-            <label>Derslik adı<input className={field} name="name" maxLength={100} required /></label>
-            <label>Kapasite<input className={field} name="capacity" type="number" min="1" required /></label>
-            <label>Sınıf seviyesi<input className={field} name="grade_level" type="number" min="0" defaultValue="0" required /></label>
+            <label>Derslik adı<input className={field} name="name" maxLength={100} required /><small>Listelerde görünen ad.</small></label>
+            <label>Kapasite<input className={field} name="capacity" type="number" min="1" required /><small>En fazla öğrenci sayısı.</small></label>
+            <label>Sınıf seviyesi<input className={field} name="grade_level" type="number" min="0" defaultValue="0" required /><small>Karma sınıf için 0 yazın.</small></label>
             <button className={action}>Derslik ekle</button>
           </fieldset>
         </form>
@@ -123,34 +433,19 @@ export default function InstitutionSettings({ dark, staff, students }) {
           <strong>{r.name}</strong><span>{r.grade_level > 0 ? r.grade_level + '. sınıf · ' : ''}{r.capacity} kişi</span>
         </li>)}</ul>
       </>}
-      {tab === 'Veli bağlantısı' && <form onSubmit={submit}>
+      {!rooms && <form onSubmit={submit}>
         <fieldset disabled={saving} className="grid gap-4">
           <label>Veli<select name="parent_id" className={field} required defaultValue="">
             <option value="">Veli seçin</option>
             {parents.map(p => <option value={p.id} key={p.id}>{p.name} · {p.email}</option>)}
-          </select></label>
+          </select><small>Öğrencinin velisini seçin.</small></label>
           <label>Öğrenci<select name="student_id" className={field} required defaultValue="">
             <option value="">Öğrenci seçin</option>
             {students.filter(s => s.status !== 'Pasif').map(s => <option value={s.id} key={s.id}>{s.name} · {s.grade}</option>)}
-          </select></label>
+          </select><small>Veliye bağlanacak öğrenciyi seçin.</small></label>
           <p className="text-sm">Bir veliye birden fazla öğrenci bağlayabilirsiniz. Veli her öğrencinin etütlerini ve yoklama geçmişini ayrı görür.</p>
           <button className={action}>Öğrenciyi veliye bağla</button>
         </fieldset>
       </form>}
-      {mail && data && <form onSubmit={submit} key={JSON.stringify(data)}>
-        <fieldset disabled={saving} className="grid gap-4 md:grid-cols-2">
-          <legend className="mb-4 text-lg font-semibold">{data.name} · SMTP</legend>
-          <label>Sunucu<input className={field} name="smtp_server" defaultValue={data.smtp_server || ''} required /></label>
-          <label>Port<input className={field} type="number" name="smtp_port" min="1" max="65535" defaultValue={data.smtp_port || 587} required /></label>
-          <label>Kullanıcı<input className={field} name="smtp_username" defaultValue={data.smtp_username || ''} required /></label>
-          <label>Gönderen adresi<input className={field} type="email" name="smtp_from_email" defaultValue={data.smtp_from_email || ''} /></label>
-          <label className="md:col-span-2">Parola<input className={field} name="smtp_password" type="password" autoComplete="new-password" />
-            <small>Sunucu, port veya kullanıcı değişirse parolayı yeniden girin. Diğer değişikliklerde boş bırakabilirsiniz.</small>
-          </label>
-          <button className={action}>Ayarları kaydet</button>
-          {data.smtp_server && <button value="clear" formNoValidate>Sistem ayarlarına dön</button>}
-        </fieldset>
-      </form>}
-    </div>
-  </section>;
+  </details>;
 }

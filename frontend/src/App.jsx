@@ -10,7 +10,7 @@ import StudyAssignment from './pages/StudyAssignment';
 import AttendanceHistory from './pages/AttendanceHistory';
 import { getChildren, getSchedule } from './services/studySessionService';
 import StudyAttendance from './pages/StudyAttendance';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Sun, Moon, LogIn, Plus, Search, Eye, X } from 'lucide-react';
 import Workspace, { Profile, Risks } from './pages/Workspace';
 import InstitutionSearch from './pages/InstitutionSearch';
@@ -136,10 +136,11 @@ export default function App() {
       </div>}
     </main>
   );
-  return <Panel key={me ? `${me.tenant_id}:${me.id}:${me.role}` : 'login'} me={me} changeAccount={changeAccount} />;
+  return <Panel updateMe={setMe} key={me ? `${me.tenant_id}:${me.id}:${me.role}` : 'login'} me={me} changeAccount={changeAccount} />;
 }
 
-function Panel({ me, changeAccount }) {
+function Panel({ me, changeAccount, updateMe }) {
+  const settingsDirty = useRef(false);
   const [darkMode, setDarkMode] = useState(() => {
     return localStorage.getItem('theme') === 'light' ? false : true;
   });
@@ -155,7 +156,7 @@ function Panel({ me, changeAccount }) {
   const isTeacher = hasRole('öğretmen');
   const isStudent = hasRole('öğrenci');
   const isParent = hasRole('veli');
-  const canReadNotifications = isParent || isStudent || isMudur || isTeacher || me?.role === 'OGRENCI_KOCU';
+  const canReadNotifications = isParent || isStudent || isMudur || isTeacher || ['OGRENCI_KOCU', 'REHBERLIKCI'].includes(me?.role);
   const isCoach = me?.role === 'OGRENCI_KOCU';
   const attendanceUser = isMudur || isTeacher || isCoach ? `${me.tenant_id}:${me.id}` : null;
   const [studentError, setStudentError] = useState('');
@@ -752,6 +753,7 @@ function Panel({ me, changeAccount }) {
     me, role: roleNames[me.role], active: activeTab, dark: darkMode, logout: handleLogout,
     toggle: () => setDarkMode(v => !v),
     go: tab => {
+      if (settingsDirty.current && tab !== activeTab && !window.confirm('Kaydedilmemiş değişiklikler var. Bu sayfadan çıkılsın mı?')) return;
       if (tab === 'studies') setScheduleVersion(v => v + 1);
       setActiveTab(tab);
     },
@@ -843,7 +845,7 @@ function Panel({ me, changeAccount }) {
                     ? { ...row, ...result } : row) } : prev) : undefined} />
             )}
 
-            {activeTab === 'studies' && isStudent && <Booking />}
+            {activeTab === 'studies' && isStudent && <Booking minutes={me.study_minutes} />}
             {activeTab === 'studies' && person && (
               <div className={`border rounded-2xl overflow-x-auto shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <div className="p-6 border-b border-slate-800">
@@ -913,11 +915,11 @@ function Panel({ me, changeAccount }) {
         {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} />}
         {activeTab === 'weekly' && (isTeacher || isMudur) && <Weekly me={me} dark={darkMode} />}
         {activeTab === 'notifications' && canReadNotifications && <Notifications dark={darkMode} />}
-        {activeTab === 'settings' && isMudur && <InstitutionSettings dark={darkMode} students={students} staff={staffList} />}
+        {activeTab === 'settings' && isMudur && <InstitutionSettings dirtyRef={settingsDirty} updateMe={updateMe} dark={darkMode} students={students} staff={staffList} />}
         {activeTab === 'studyAttendance' && attendanceUser && (
           <StudyAttendance userId={attendanceUser} dark={darkMode} coach={isCoach} teacher={isTeacher} />
         )}
-        {activeTab === 'exams' && <Exams students={students} />}
+        {activeTab === 'exams' && <Exams divisor={me.exam_divisor} students={students} />}
         {activeTab === 'dashboard' && (
           <section className="space-y-6">
             <h1 className="text-3xl font-bold">Genel Bakış</h1>
@@ -1228,7 +1230,7 @@ function Panel({ me, changeAccount }) {
         {activeTab === 'studies' && attendanceUser && (
           <>
             {scheduleError && <p role="alert">{scheduleError}</p>}
-            <StudyAssignment coach={isCoach} dark={darkMode} schedule={studySessions}
+            <StudyAssignment minutes={me.study_minutes} coach={isCoach} dark={darkMode} schedule={studySessions}
               onCreated={() => setScheduleVersion(v => v + 1)} openAttendance={openAttendance} />
           </>
         )}

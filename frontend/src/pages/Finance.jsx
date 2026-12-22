@@ -48,9 +48,12 @@ export default function Finance({ students }) {
       const name = students.find(student => student.id === contract.student_id)?.name;
       return <article key={contract.id} className="rounded-2xl border border-slate-500/30 p-5">
         <h2 className="font-bold">{name || 'Öğrenci bilgisi alınamadı'} · {money.format(contract.total_amount)}</h2>
+        <p className="my-2 break-words text-sm">{[contract.issuer.title, contract.issuer.office,
+          contract.issuer.tax_number, contract.issuer.billing_address, contract.issuer.iban].filter(Boolean).join(' · ')}</p>
         {[...contract.installments].sort((a, b) => a.installment_number - b.installment_number).map(item =>
           <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-500/30 mt-3 pt-3">
             <span>{item.installment_number}. taksit · {item.due_date} · {money.format(item.amount)}</span>
+            {item.due_soon && <strong className="text-amber-600">Vade yaklaşıyor</strong>}
             {item.status === 'PAID' ? <strong className="text-emerald-500">Tahsil edildi · {item.paid_at}</strong> :
               <form className="flex gap-2" onSubmit={e => record(e, item, name)}>
                 <select name="methodCode" aria-label="Tahsilat yöntemi" className="rounded-lg p-2 bg-white text-slate-900" disabled={saving}>

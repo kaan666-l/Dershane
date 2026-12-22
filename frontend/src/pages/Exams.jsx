@@ -6,7 +6,7 @@ const field = 'w-full min-w-0 rounded-xl border border-slate-500/50 bg-transpare
 const card = 'space-y-4 rounded-2xl border border-slate-500/25 p-4 sm:p-6';
 const counts = { correct: 'Doğru', wrong: 'Yanlış', blank: 'Boş' };
 
-export default function Exams({ students, studentId }) {
+export default function Exams({ students, studentId, divisor }) {
   const [selected, select] = useState(studentId || '');
   return <section className="space-y-5">
     <h1 className="text-3xl font-bold">Deneme Analizi</h1>
@@ -14,11 +14,11 @@ export default function Exams({ students, studentId }) {
       <option value="">Öğrenci seçin</option>
       {students.filter(s => s.status === 'Aktif').map(s => <option value={s.id} key={s.id}>{s.name} · {s.grade}</option>)}
     </select>}
-    {selected && <Results key={selected} studentId={selected} editable={Boolean(students)} />}
+    {selected && <Results divisor={divisor} key={selected} studentId={selected} editable={Boolean(students)} />}
   </section>;
 }
 
-function Results({ studentId, editable }) {
+function Results({ studentId, editable, divisor }) {
   const [rows, setRows] = useState(null);
   const [version, refresh] = useState(0);
   const [topics, setTopics] = useState([0]);
@@ -70,7 +70,7 @@ function Results({ studentId, editable }) {
         </label>)}
         {topics.length > 1 && <button type="button" onClick={() => setTopics(topics.filter(t => t !== i))} className="p-2 text-sm">Kaldır</button>}
       </div>)}
-      <p className="text-sm opacity-80">Dört yanlış bir doğruyu götürür. Boşlar neti etkilemez.</p>
+      <p className="text-sm opacity-80">{divisor} yanlış bir doğruyu götürür. Boşlar neti etkilemez.</p>
       <div className="flex flex-wrap justify-between gap-2">
         <button type="button" disabled={topics.length >= 100} onClick={() => setTopics([...topics, topics.at(-1) + 1])}>+ Konu ekle</button>
         <button disabled={busy} className="rounded-xl bg-indigo-600 px-4 py-2 text-white">Denemeyi kaydet</button>
@@ -85,7 +85,7 @@ function Results({ studentId, editable }) {
       </header>
       {row.topics.map(t => <div key={t.topic} className="flex flex-wrap justify-between gap-2 border-t border-slate-500/20 pt-3 text-sm">
         <span className="break-all">{t.topic}</span>
-        <span>{t.correct} D · {t.wrong} Y · {t.blank} B · {(t.correct - t.wrong / 4).toLocaleString('tr-TR')} net</span>
+        <span>{t.correct} D · {t.wrong} Y · {t.blank} B · {(t.correct - t.wrong / row.divisor).toLocaleString('tr-TR')} net</span>
       </div>)}
     </article>)}
   </>;
