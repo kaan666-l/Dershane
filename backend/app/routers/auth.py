@@ -3,13 +3,12 @@ from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field
-from slowapi import Limiter
-from slowapi.util import get_remote_address
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.jwt import create_access_token
+from backend.app.core.throttle import limiter
 from backend.app.database import bind_tenant, get_db_session
 from backend.app.dependencies import CurrentUser
 from backend.app.models import Tenant, User, UserRole
@@ -18,7 +17,6 @@ from backend.app.security import hash_password, verify_password
 from backend.app.services.account_grants import consume, issue
 from backend.app.services.notification_service import _send_real_email, system_smtp_config
 
-limiter = Limiter(key_func=get_remote_address)
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 

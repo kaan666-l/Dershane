@@ -15,7 +15,8 @@
 - [x] Öğrenci pasifleştirme yalnız müdüre açık. Geçmiş kayıtlar korunuyor. Pasif öğrenci giriş yapamıyor ve mevcut oturumu reddediliyor.
 - [x] IP başına dakika sınırı girişte 10, kayıtta 5. Her iki uç aynı 429 yanıtını veriyor.
 - [x] İstemci API adresi `VITE_API_BASE_URL` üzerinden tek noktada belirleniyor. Üretimde boşsa aynı origin kullanılıyor.
-- [ ] Birden çok worker veya sunucu kullanmadan önce ortak limit deposu kur. Proxy başlıklarını yalnız tanımlı güvenilir proxy adreslerinden kabul et.
+- [x] Aynı sunucuda aynı hizmet hesabıyla çalışan worker’lar ortak SlowAPI sayaçlarını kullanır. DERSHANE_LIMIT_DIR yalnız bu hizmetin yazabildiği yerel bir dizin olmalı. Test dizini ayrıdır.
+- [ ] Birden fazla sunucuya geçmeden önce dağıtık limit deposu kur. SQLite dosyasını ağda paylaşma. Proxy başlıklarını yalnız güvenilir proxy adreslerinden kabul et.
 - [ ] Çevrim içi ödeme ve webhook 503 döndürüyor. Sağlayıcı imzası, kurum eşlemesi ve tekrarlanan bildirimleri güvenli işleme doğrulanana kadar kapalı tut.
 
 ## Staging ve üretim

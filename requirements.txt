@@ -85,4 +85,5 @@ watchfiles==1.2.0
 websockets==17.1
 holidays==0.111
 xlrd==2.0.2
+limits==5.8.0
 slowapi==0.1.10
