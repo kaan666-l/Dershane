@@ -55,5 +55,6 @@ class ExamResult(BaseModel):
     exam_date: date
     title: str
     topics: list[Topic]
+    divisor: int
     net: float
     percent: float

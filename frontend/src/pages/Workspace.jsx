@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Bell, BookOpen, CalendarDays, ClipboardCheck, CreditCard, FileText, GraduationCap,
   LayoutDashboard, LogOut, Menu, Moon, Settings, Sun, User, UserCog, Users, X } from 'lucide-react';
 import api from '../services/api';
+import InstitutionLogo from './InstitutionLogo';
 import AccountCode from './AccountCode';
 
 export default function Workspace({ me, role, dark, toggle, active, go, logout, children }) {
@@ -24,7 +25,7 @@ export default function Workspace({ me, role, dark, toggle, active, go, logout, 
     parent && ['finance', 'Finans & Borç Durumu', CreditCard],
     manager && ['staff', 'Rol & Personel', UserCog],
     manager && ['settings', 'Kurum Ayarları', Settings],
-    me.role !== 'REHBERLIKCI' && ['notifications', 'Bildirimler', Bell],
+    ['notifications', 'Bildirimler', Bell],
     ['profile', 'Profilim', User],
   ].filter(Boolean);
   const surface = dark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
@@ -51,8 +52,9 @@ export default function Workspace({ me, role, dark, toggle, active, go, logout, 
     </aside>
     <div className="min-w-0 flex-1">
       <header className={'flex items-center gap-3 border-b px-4 py-4 sm:px-8 ' + surface}>
+        {me.tenant_logo && <InstitutionLogo key={me.tenant_logo} logo={me.tenant_logo} />}
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-semibold opacity-65">Kurum</p>
+          <p className="text-xs font-semibold opacity-65">{me.term || 'Kurum'}</p>
           <p className="truncate font-semibold">{me.tenant_name}</p>
         </div>
         <button onClick={toggle} aria-label={dark ? 'Açık Mod' : 'Koyu Mod'} className="p-2 rounded-full hover:bg-slate-500/10">{dark ? <Sun size={19} /> : <Moon size={19} />}</button>
@@ -95,10 +97,13 @@ function Privacy() {
   }
 
   return <section className="space-y-3 border-t border-slate-500/30 pt-4 text-sm">
-    <h2 className="text-base font-semibold">KVKK bilgilendirmesi</h2>
+    <h2 className="text-base font-semibold">Aydınlatma metni (KVKK)</h2>
     {error && <p role="alert">{error}</p>}
     {state && <>
-      <p className="max-w-3xl leading-6">{state.notice}</p>
+      <p>Sürüm {state.label}{state.effective && ' · ' + state.effective.split('-').reverse().join('.')}</p>
+      {!state.accepted && <p className="rounded-xl bg-amber-500/15 p-3 font-medium">Güncel metin için okuma onayınız bekleniyor.</p>}
+      <p className="max-w-3xl whitespace-pre-line break-words leading-6">{state.notice}</p>
+      {state.retention && <p className="break-words">Saklama süresi · {state.retention}</p>}
       {state.changed_at && <p role="status">{state.accepted ? 'Onaylandı' : 'Onay geri alındı'} · {new Date(state.changed_at).toLocaleString('tr-TR')}</p>}
       <button disabled={busy} onClick={change} className="rounded-xl bg-indigo-600 px-4 py-2 text-white disabled:opacity-50">
         {state.accepted ? 'Onayı geri al' : 'Bilgilendirmeyi okudum'}
@@ -109,7 +114,8 @@ function Privacy() {
 
 export function Profile({ me, role, students, dark }) {
   const fields = [['Ad soyad', me.first_name + ' ' + me.last_name], ['E-posta', me.email],
-    ['Rol', role], ['Kurum', me.tenant_name], ['Hesap durumu', me.is_active ? 'Aktif' : 'Pasif'],
+    ['Rol', role], ['Kurum', me.tenant_name], ['Eğitim dönemi', me.term],
+    ['Kurum telefonu', me.office_phone], ['Kurum adresi', me.address], ['Destek e-postası', me.contact], ['Hesap durumu', me.is_active ? 'Aktif' : 'Pasif'],
     ['Branş', me.branch], ['Sınıf', me.class_branch || me.classroom_name || me.grade_level], ['Telefon', me.phone]];
   return <section className={'space-y-5 rounded-2xl border p-5 md:p-7 ' + (dark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')}>
     <h1 className="text-2xl font-bold">Profilim</h1>

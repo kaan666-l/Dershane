@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Date, DateTime, func
+from sqlalchemy import Date, DateTime, SmallInteger, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import Uuid, ForeignKeyConstraint, Column, String, Text, ForeignKey, Float, Boolean, Enum as SQLEnum
 from sqlalchemy.orm import relationship
@@ -23,12 +23,13 @@ class PracticeExam(TenantIsolatedMixin, Base):
     student_id = Column(Uuid, nullable=False)
     title = Column(String(100), nullable=False)
     exam_date = Column(Date, nullable=False)
+    divisor = Column(SmallInteger, nullable=False, server_default="4")
     topics = Column(JSONB, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.clock_timestamp())
 
     @property
     def net(self):
-        return sum(t["correct"] - t["wrong"] / 4 for t in self.topics)
+        return sum(t["correct"] - t["wrong"] / self.divisor for t in self.topics)
 
     @property
     def percent(self):

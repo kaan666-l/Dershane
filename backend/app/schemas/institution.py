@@ -1,0 +1,107 @@
+from datetime import date, datetime, time
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+
+from ..core.audit import NOTICE
+from ..core.config import APP_TZ
+from ..models import Tenant
+
+
+class SettingsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Identity(SettingsInput):
+    name: str = Field(min_length=1, max_length=200, pattern=r"^[^\r\n]+$")
+    search_visible: bool
+    phone: str = Field("", max_length=30, pattern=r"^[0-9+() .-]*$")
+    address: str = Field("", max_length=500)
+    contact: EmailStr | None = None
+    term: str = Field("", pattern=r"^(?:20\d\d-20\d\d)?$")
+
+    @field_validator("term")
+    @classmethod
+    def academic_year(cls, value):
+        if value and int(value[5:]) != int(value[:4]) + 1:
+            raise ValueError("Dönem birbirini izleyen iki yıl olmalı.")
+        return value
+
+
+class Events(SettingsInput):
+    absence: bool = True
+    homework: bool = True
+    missing: bool = True
+    submission: bool = True
+    session: bool = True
+    risk: bool = True
+
+
+class Rules(SettingsInput):
+    minutes: int = Field(45, ge=30, le=120)
+    weekly: int = Field(10, ge=1, le=50)
+    cancellation: int = Field(2, ge=0, le=168)
+    absences: int = Field(3, ge=1, le=100)
+    divisor: Literal[3, 4] = 4
+    high: int = Field(15, ge=1, le=100)
+    critical: int = Field(25, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def levels(self):
+        if self.critical < self.high:
+            raise ValueError("Kritik oran yüksek uyarı oranından küçük olamaz.")
+        return self
+
+
+class Hours(SettingsInput):
+    days: list[Annotated[int, Field(ge=0, le=6)]] = Field(default_factory=lambda: list(range(7)), min_length=1, max_length=7)
+    start: str = "00:00"
+    end: str = "23:59"
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if len(set(self.days)) != len(self.days) or self.start >= self.end:
+            raise ValueError("Çalışma günlerini ve saatlerini kontrol edin.")
+        for value in (self.start, self.end):
+            if time.fromisoformat(value).strftime("%H:%M") != value:
+                raise ValueError("Geçerli bir saat girin.")
+        return self
+
+
+class Policy(SettingsInput):
+    notice: str = Field(NOTICE, min_length=10, max_length=10000)
+    label: str = Field("v1.0", pattern=r"^v[0-9]{1,5}\.[0-9]{1,5}$")
+    effective: date = Field(default_factory=lambda: datetime.now(APP_TZ).date())
+    retention: str = Field("", max_length=500)
+
+
+class Finance(SettingsInput):
+    title: str = Field("", max_length=200)
+    office: str = Field("", max_length=100)
+    tax_number: str = Field("", pattern=r"^(?:\d{10,11})?$")
+    iban: str = Field("", pattern=r"^(?:TR[0-9]{24})?$")
+    billing_address: str = Field("", max_length=500)
+    reminder_days: int = Field(3, ge=0, le=30)
+
+    @field_validator("iban", mode="before")
+    @classmethod
+    def normalize(cls, value):
+        return value.replace(" ", "").upper() if isinstance(value, str) else value
+
+
+class SettingsChange(SettingsInput):
+    identity: Identity | None = None
+    rules: Rules | None = None
+    hours: Hours | None = None
+    privacy: Policy | None = None
+    finance: Finance | None = None
+
+
+async def preferences(db, tenant_id):
+    tenant = await db.get(Tenant, tenant_id)
+    return tenant.preferences if tenant else {}
+
+
+def current_policy(prefs):
+    today = datetime.now(APP_TZ).date().isoformat()
+    return next((p for p in reversed(prefs.get("policies", [])) if p["effective"] <= today), None)

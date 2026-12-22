@@ -21,7 +21,7 @@ from ..models.user import StudentParent, StudentProfile
 from .parent import linked_children, require_child
 from ..services.homework_files import commit_file, download
 from ..models.homework import Homework, HomeworkSubmission, HomeworkStatus
-from ..services.notification_service import dispatch_notification
+from ..services.notification_service import dispatch_notification, notify
 from ..models.notification import NotificationType
 
 router = APIRouter(prefix="/homeworks", tags=["Homework & Performance"])
@@ -130,6 +130,8 @@ async def _create(payload, current_user, db, file=None):
         )
         db.add(submission)
 
+    await notify(db, current_user.tenant_id, "homework", target_student_ids,
+                 "Yeni ödev", homework.title, NotificationType.HOMEWORK_ASSIGNED, homework.id)
     if file is not None:
         await commit_file(db, homework, file)
     else:
@@ -372,5 +374,11 @@ async def submit_pdf(submission_id: uuid.UUID, file: UploadFile,
     submission = await _submission(db, user, submission_id, edit=True)
     submission.status = HomeworkStatus.PENDING
     submission.submitted_at = datetime.now(timezone.utc)
+    teacher = await db.scalar(select(Homework.teacher_id).where(
+        Homework.tenant_id == user.tenant_id, Homework.id == submission.homework_id, Homework.is_deleted.is_(False)))
+    if teacher:
+        await notify(db, user.tenant_id, "submission", [teacher], "Ödev teslim edildi",
+                     f"{user.first_name} {user.last_name} ödevini yükledi.",
+                     NotificationType.HOMEWORK_COMPLETED, submission.homework_id)
     await commit_file(db, submission, file)
     return _delivery(submission)

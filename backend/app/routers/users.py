@@ -5,18 +5,26 @@ Kullanıcı Endpoint'leri (`app/routers/users.py`)
 
 from __future__ import annotations
 
+import csv
 import uuid
+from datetime import date, datetime, time, timedelta
+from hashlib import sha256
+from io import StringIO
 from secrets import token_urlsafe
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy.exc import IntegrityError
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
-from sqlalchemy import select
+from sqlalchemy import String, cast, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.audit import AuditLog, NOTICE, NOTICE_VERSION, record
+from ..core.config import APP_TZ
+from ..schemas.institution import current_policy
+from ..services.institution import logo_key
 from ..database import get_db_session
 from ..dependencies import CurrentUser, require_roles
 from ..models.classroom import Classroom
@@ -33,7 +41,6 @@ class UserOut(BaseModel):
 
     id: uuid.UUID
     tenant_id: uuid.UUID
-    tenant_name: str | None = None
     classroom_name: str | None = None
     first_name: str
     last_name: str
@@ -46,6 +53,17 @@ class UserOut(BaseModel):
     grade_level: Optional[int] = None
     class_branch: Optional[str] = None
     classroom_id: Optional[uuid.UUID] = None
+
+
+class MyProfile(UserOut):
+    tenant_name: str | None = None
+    tenant_logo: str | None = None
+    term: str = ""
+    contact: str | None = None
+    office_phone: str = ""
+    address: str = ""
+    study_minutes: int | None = None
+    exam_divisor: int | None = None
 
 
 class UserCreate(BaseModel):
@@ -196,7 +214,7 @@ async def upload_students(
     return {"created": len(rows)}
 
 
-@router.get("/me", response_model=UserOut)
+@router.get("/me", response_model=MyProfile)
 async def read_current_user(
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db_session)
@@ -208,8 +226,17 @@ async def read_current_user(
         enriched["classroom_name"] = await db.scalar(select(Classroom.name).where(
             Classroom.id == enriched["classroom_id"], Classroom.tenant_id == current_user.tenant_id,
             Classroom.is_deleted.is_(False)))
-    enriched["tenant_name"] = await db.scalar(select(Tenant.name).where(
-        Tenant.id == current_user.tenant_id, Tenant.is_deleted.is_(False)))
+    tenant = await db.get(Tenant, current_user.tenant_id)
+    if tenant and not tenant.is_deleted:
+        identity = tenant.preferences.get("identity", {})
+        rules = tenant.preferences.get("rules", {})
+        enriched.update(tenant_name=tenant.name, tenant_logo=logo_key(tenant), term=identity.get("term", ""),
+                        contact=identity.get("contact"), office_phone=identity.get("phone", ""),
+                        address=identity.get("address", ""))
+        if current_user.role != UserRole.VELI:
+            enriched["study_minutes"] = rules.get("minutes", 45)
+        if current_user.role not in (UserRole.VELI, UserRole.OGRENCI):
+            enriched["exam_divisor"] = rules.get("divisor", 4)
     return enriched
 
 
@@ -220,39 +247,95 @@ class PrivacyChoice(BaseModel):
 
 @router.get("/me/privacy")
 async def privacy(user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+    tenant = await db.get(Tenant, user.tenant_id)
+    policy = current_policy(tenant.preferences) or {
+        "notice": NOTICE, "label": "v1.0", "effective": None, "retention": ""}
+    version = NOTICE_VERSION if policy["label"] == "v1.0" else sha256(
+        (policy["label"] + "\n" + policy["notice"]).encode()).hexdigest()
     last = await db.scalar(select(AuditLog).where(
         AuditLog.tenant_id == user.tenant_id, AuditLog.user_id == user.id,
-        AuditLog.version == NOTICE_VERSION, AuditLog.path == "/users/me/privacy",
+        AuditLog.version == version, AuditLog.path == "/users/me/privacy",
     ).order_by(AuditLog.created_at.desc()).limit(1))
-    return {"notice": NOTICE, "version": NOTICE_VERSION, "accepted": bool(last and last.action == "ACCEPT"),
+    return {**policy, "version": version, "accepted": bool(last and last.action == "ACCEPT"),
             "changed_at": last.created_at if last else None}
 
 
 @router.post("/me/privacy")
 async def set_privacy(choice: PrivacyChoice, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
-    if choice.version != NOTICE_VERSION:
-        raise HTTPException(409, "Bilgilendirme değişti. Sayfayı yenileyin.")
+    await db.scalar(select(Tenant.id).where(Tenant.id == user.tenant_id).with_for_update(read=True))
     await db.scalar(select(User.id).where(User.tenant_id == user.tenant_id, User.id == user.id).with_for_update())
     state = await privacy(user, db)
+    if choice.version != state["version"]:
+        raise HTTPException(409, "Bilgilendirme değişti. Sayfayı yenileyin.")
     if state["accepted"] != choice.accepted:
-        record(db, user, "ACCEPT" if choice.accepted else "WITHDRAW", "/users/me/privacy", NOTICE_VERSION)
+        record(db, user, "ACCEPT" if choice.accepted else "WITHDRAW", "/users/me/privacy", choice.version)
         await db.flush()
         return await privacy(user, db)
     return state
 
 
+AUDIT_ACTIONS = {"GET": "İndirme", "POST": "Gönderme", "PUT": "Kaydetme", "PATCH": "Güncelleme",
+                 "DELETE": "Kaldırma", "ACCEPT": "Okuma onayı", "WITHDRAW": "Onayı geri alma"}
+AUDIT_ROLES = {"OGRENCI": "Öğrenci", "VELI": "Veli", "MUDUR": "Müdür",
+               "OGRETMEN": "Öğretmen", "OGRENCI_KOCU": "Koç", "REHBERLIKCI": "Rehberlikçi"}
+
+
+def audit_title(path):
+    for key, title in (
+        ("/auth/login", "Hesaba giriş"), ("reset-password", "Şifre yenileme"),
+        ("students/export", "Öğrenci listesini indirme"), ("students/import", "Öğrenci listesi yükleme"),
+        ("reactivate", "Hesabı yeniden açma"), ("manual-pay", "Taksit tahsilatı"),
+        ("/cancel", "Etüt iptali"), ("/approve", "Etüt onayı"), ("/assign", "Etüt atama"),
+        ("submissions", "Ödev teslimi"), ("/exams", "Deneme sınavı"), ("risks", "Başarı uyarısı"),
+        ("privacy", "Aydınlatma metni"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"),
+        ("/users/{user_id}", "Hesabı pasifleştirme"), ("users", "Kullanıcı"), ("attendance", "Yoklama"), ("study-sessions", "Etüt"),
+        ("homeworks", "Ödev"), ("smtp-settings", "E-posta gönderimi"), ("test-email", "Test e-postası"),
+        ("logo", "Kurum logosu"), ("tenants", "Kurum ayarları"), ("finance", "Finans"),
+        ("guidance", "Rehberlik"), ("availability", "Müsaitlik"), ("holidays", "Tatil"),
+        ("classrooms", "Derslik"), ("notifications", "Bildirim"), ("auth", "Hesap güvenliği"),
+    ):
+        if key in path:
+            return title
+    return "Kurum işlemi"
+
+
 @router.get("/audit")
 async def history(
+    day: date | None = None, method: str = "", role: str = "", person: str = "", download: bool = False,
     user: User = Depends(require_roles([UserRole.MUDUR])),
     db: AsyncSession = Depends(get_db_session),
 ):
-    rows = await db.execute(select(
+    actor = func.coalesce(AuditLog.actor_role, cast(User.role, String))
+    query = select(
         AuditLog.action, AuditLog.path, AuditLog.created_at, AuditLog.version,
-        User.first_name, User.last_name
+        User.first_name, User.last_name, actor.label("role"),
     ).join(User, (User.id == AuditLog.user_id) & (User.tenant_id == AuditLog.tenant_id)).where(
-        AuditLog.tenant_id == user.tenant_id
-    ).order_by(AuditLog.created_at.desc()).limit(100))
-    return rows.mappings().all()
+        AuditLog.tenant_id == user.tenant_id)
+    if day:
+        start = datetime.combine(day, time.min, APP_TZ)
+        query = query.where(AuditLog.created_at >= start, AuditLog.created_at < start + timedelta(days=1))
+    if method:
+        query = query.where(AuditLog.action == method)
+    if role:
+        query = query.where(actor == role)
+    if person.strip():
+        query = query.where((User.first_name + " " + User.last_name).icontains(person.strip(), autoescape=True))
+    rows = await db.execute(query.order_by(AuditLog.created_at.desc()).limit(100))
+    result = [dict(r, label=audit_title(r.path), method=AUDIT_ACTIONS.get(r.action, "İşlem"),
+                   role_name=AUDIT_ROLES.get(r.role, "Personel")) for r in rows.mappings()]
+    if not download:
+        return result
+    output = StringIO()
+    writer = csv.writer(output, delimiter=";", quoting=csv.QUOTE_ALL)
+    writer.writerow(["Tarih", "Kullanıcı", "Rol", "İşlem", "Yöntem"])
+    for row in result:
+        name = f'{row["first_name"]} {row["last_name"]}'.strip()
+        if name.startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠")):
+            name = "'" + name
+        writer.writerow([row["created_at"].astimezone(APP_TZ).strftime("%d.%m.%Y %H:%M"),
+                         name, row["role_name"], row["label"], row["method"]])
+    return Response(output.getvalue().encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=islemler.csv"})
 
 
 @router.patch("/me/fcm-token")

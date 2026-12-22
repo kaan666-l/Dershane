@@ -5,20 +5,105 @@ Kurum müdürlerinin kendi SMTP ve marka ayarlarını güncelleyebileceği uç n
 """
 
 from __future__ import annotations
-    
-import uuid
 
+import uuid
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
+from fastapi.responses import FileResponse
+from limits import RateLimitItemPerMinute
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.database import get_db_session
-from backend.app.dependencies import require_roles
-from backend.app.models import User, UserRole
-from backend.app.models.user import Tenant
+from ..core.throttle import get_remote_address, limiter
+from ..database import get_db_session
+from ..dependencies import CurrentUser, require_roles
+from ..models import Tenant, User, UserRole
+from ..schemas.institution import Events, Finance, Hours, Identity, Policy, Rules, SettingsChange
+from ..services.institution import change_logo, logo_dir, logo_key, usage
+from ..services.notification_service import _send_real_email, smtp_config, validate_server
 
 router = APIRouter(prefix="/tenants", tags=["Tenant Settings"])
+
+
+manager = require_roles([UserRole.MUDUR])
+
+
+async def locked_tenant(db, user):
+    return await db.scalar(select(Tenant).where(
+        Tenant.id == user.tenant_id, Tenant.is_deleted.is_(False)
+    ).with_for_update().execution_options(populate_existing=True))
+
+
+def settings_view(tenant):
+    prefs = tenant.preferences
+    policies = prefs.get("policies", [])
+    return {
+        "code": tenant.subdomain, "logo": logo_key(tenant),
+        "identity": Identity(name=tenant.name, search_visible=tenant.search_visible, **prefs.get("identity", {})),
+        "rules": Rules(**prefs.get("rules", {})),
+        "hours": Hours(**prefs.get("hours", {})),
+        "privacy": Policy(**policies[-1]) if policies else Policy(),
+        "finance": Finance(**prefs.get("finance", {})),
+    }
+
+
+@router.get("/me/settings")
+async def read_settings(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+    return settings_view(await db.get(Tenant, user.tenant_id))
+
+
+@router.patch("/me/settings")
+async def save_settings(data: SettingsChange, user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+    tenant = await locked_tenant(db, user)
+    prefs = tenant.preferences.copy()
+    sections = data.model_dump(mode="json", exclude_none=True)
+    if not sections:
+        raise HTTPException(422, "Kaydedilecek bir ayar seçin.")
+    if identity := sections.get("identity"):
+        tenant.name = identity.pop("name")
+        tenant.search_visible = identity.pop("search_visible")
+    if policy := sections.pop("privacy", None):
+        previous = prefs.get("policies", [])
+        current = previous[-1] if previous else Policy().model_dump(mode="json")
+        if policy["label"] == current["label"]:
+            if any(policy[k] != current[k] for k in ("notice", "effective")):
+                raise HTTPException(409, "Metni veya tarihi değiştirdiğinizde sürümü artırın.")
+            if previous:
+                previous = previous[:-1]
+        else:
+            def number(label):
+                return tuple(map(int, label[1:].split(".")))
+            if number(policy["label"]) <= number(current["label"]):
+                raise HTTPException(409, "Önceki sürümden daha büyük bir numara yazın.")
+        prefs["policies"] = [*previous, policy]
+    tenant.preferences = {**prefs, **sections}
+    await db.commit()
+    return settings_view(tenant)
+
+
+@router.get("/me/usage")
+async def read_usage(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+    return await usage(db, user.tenant_id)
+
+
+@router.put("/me/logo")
+async def upload_logo(file: UploadFile, user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+    return await change_logo(db, await locked_tenant(db, user), file)
+
+
+@router.delete("/me/logo")
+async def remove_logo(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+    return await change_logo(db, await locked_tenant(db, user), None)
+
+
+@router.get("/me/logo/{key}")
+async def read_logo(key: str, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+    tenant = await db.get(Tenant, user.tenant_id)
+    if key != logo_key(tenant) or not (logo_dir(tenant) / key).is_file():
+        raise HTTPException(404, "Logo bulunamadı.")
+    return FileResponse(logo_dir(tenant) / key, headers={"Cache-Control": "private, no-store"})
 
 
 class Visibility(BaseModel):
@@ -46,10 +131,14 @@ async def set_visibility(
 
 
 class TenantSmtpUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     smtp_server: Optional[str] = Field(None, max_length=255, pattern=r"^[a-zA-Z0-9.-]+$")
     smtp_port: Optional[int] = Field(None, ge=1, le=65535)
+    sender: str = Field("", max_length=100, pattern=r"^[^\r\n]*$")
+    events: Events | None = None
     smtp_username: Optional[str] = Field(None, min_length=1, max_length=255, pattern=r"^[^\r\n]+$")
-    smtp_password: Optional[str] = Field(None, min_length=1, max_length=1024, repr=False)
+    smtp_password: Optional[str] = Field(None, repr=False, json_schema_extra={"writeOnly": True})
     smtp_from_email: Optional[EmailStr] = None
 
 
@@ -62,7 +151,17 @@ class TenantSettingsOut(BaseModel):
     smtp_port: Optional[int] = None
     smtp_username: Optional[str] = None
     smtp_from_email: Optional[str] = None
+    sender: str = ""
+    events: Events
     # Güvenlik açısından şifreyi (smtp_password) dışarıya (response olarak) asla dönmüyoruz!
+
+
+def mail_view(tenant):
+    return TenantSettingsOut(
+        id=tenant.id, name=tenant.name, smtp_server=tenant.smtp_server, smtp_port=tenant.smtp_port,
+        smtp_username=tenant.smtp_username, smtp_from_email=tenant.smtp_from_email,
+        sender=tenant.preferences.get("sender", ""), events=Events(**tenant.preferences.get("events", {})),
+    )
 
 
 @router.get("/me/smtp-settings", response_model=TenantSettingsOut)
@@ -74,12 +173,7 @@ async def get_tenant_smtp_settings(
     Giriş yapan müdürün bağlı olduğu kurumun mevcut SMTP ayarlarını getirir.
     """
     tenant = await db.get(Tenant, current_user.tenant_id)
-    if not tenant:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Kurum kaydı bulunamadı.",
-        )
-    return tenant
+    return mail_view(tenant)
 
 
 @router.patch("/me/smtp-settings", response_model=TenantSettingsOut)
@@ -92,7 +186,7 @@ async def update_tenant_smtp_settings(
     Kurum müdürünün kendi özel SMTP sunucu ve şifre bilgilerini güncellemesini sağlar.
     Değer gönderilmeyen alanlar değiştirilmez (Partial update).
     """
-    tenant = await db.get(Tenant, current_user.tenant_id)
+    tenant = await locked_tenant(db, current_user)
     if not tenant:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -101,16 +195,39 @@ async def update_tenant_smtp_settings(
 
     # Gelen verileri güncelle (Eğer alan None değilse)
     update_data = payload.model_dump(exclude_unset=True)
+    prefs = tenant.preferences.copy()
+    if "events" in update_data:
+        prefs["events"] = {**prefs.get("events", {}), **(update_data.pop("events") or {})}
+    if "sender" in update_data:
+        prefs["sender"] = update_data.pop("sender").strip()
+    tenant.preferences = prefs
+    if update_data.get("smtp_password") is not None and not 1 <= len(update_data["smtp_password"]) <= 1024:
+        raise HTTPException(422, "Uygulama şifresini kontrol edin.")
     if any(key in update_data and update_data[key] != getattr(tenant, key)
            for key in ("smtp_server", "smtp_port", "smtp_username")) and "smtp_password" not in update_data:
-        raise HTTPException(422, "Sunucu, port veya kullanıcı değiştiğinde parolayı yeniden girin.")
+        raise HTTPException(422, "Hesap veya bağlantı değiştiğinde uygulama şifresini yeniden girin.")
     for field, value in update_data.items():
         setattr(tenant, field, value)
 
     if any((tenant.smtp_server, tenant.smtp_port, tenant.smtp_username, tenant.smtp_password, tenant.smtp_from_email)):
         if not (tenant.smtp_server and tenant.smtp_username and tenant.smtp_password):
-            raise HTTPException(422, "Kurum SMTP ayarları için sunucu, kullanıcı ve parola gerekli.")
+            raise HTTPException(422, "E-posta adresini, bağlantı bilgilerini ve uygulama şifresini tamamlayın.")
+        await validate_server(tenant.smtp_server, tenant.smtp_port or 587)
     await db.commit()
-    await db.refresh(tenant)
+    return mail_view(tenant)
 
-    return tenant
+
+@router.post("/me/test-email")
+async def test_mail(request: Request, user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+    if request.query_params or await request.body() not in (b"", b"null", b"{}"):
+        raise HTTPException(400, "Deneme iletisi yalnızca kendi hesabınıza gönderilebilir.")
+    for scope in (get_remote_address(request), str(user.tenant_id)):
+        if not limiter.limiter.hit(RateLimitItemPerMinute(3), "test-email", scope):
+            raise HTTPException(429, "Bir dakika içinde en fazla üç deneme yapabilirsiniz.")
+    config = smtp_config(await db.get(Tenant, user.tenant_id))
+    if not config:
+        raise HTTPException(503, "Gönderim hesabı hazır değil. Sistem yöneticinizle görüşün.")
+    error = await _send_real_email(user.email, "Gönderim denemesi", "Kurum e-posta ayarlarınız çalışıyor.", config)
+    if error:
+        raise HTTPException(502, error)
+    return {"message": "Deneme iletisi giriş yaptığınız e-posta adresine gönderildi."}

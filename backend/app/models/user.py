@@ -60,6 +60,7 @@ class Tenant(TimestampMixin, Base):
     subdomain: Mapped[str] = mapped_column(String(63), nullable=False, unique=True, index=True)
     domain: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, unique=True, index=True) 
     
+    preferences: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
     logo_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     primary_color: Mapped[Optional[str]] = mapped_column(String(7), nullable=True)  # #RRGGBB
     

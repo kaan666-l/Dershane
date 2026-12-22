@@ -1,4 +1,9 @@
+from datetime import datetime
 from uuid import UUID
+
+from ..core.config import APP_TZ
+from ..schemas.institution import Finance
+from ..models import Tenant
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -10,7 +15,7 @@ from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.routers.parent import require_child
 from .models import Contract, Installment, InstallmentStatus, PaymentMethod
-from .schemas import ContractCreate, ContractResponse, ManualPaymentRequest
+from .schemas import ContractCreate, ContractResponse, ManagerContract, ManualPaymentRequest
 from .services import FinanceService
 
 router = APIRouter(prefix="/api/v1/finance", tags=["Finance & Payments"])
@@ -25,9 +30,21 @@ def contracts_for(tenant_id):
     )))
 
 
-@router.get("/contracts", response_model=list[ContractResponse])
+@router.get("/contracts", response_model=list[ManagerContract])
 async def list_contracts(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
-    return (await db.scalars(contracts_for(user.tenant_id).order_by(Contract.created_at.desc()))).all()
+    tenant = await db.get(Tenant, user.tenant_id)
+    info = Finance(**tenant.preferences.get("finance", {}))
+    info.title = info.title or tenant.name
+    info.billing_address = info.billing_address or tenant.preferences.get("identity", {}).get("address", "")
+    today = datetime.now(APP_TZ).date()
+    contracts = await db.scalars(contracts_for(user.tenant_id).order_by(Contract.created_at.desc()))
+    result = []
+    for contract in contracts:
+        view = ContractResponse.model_validate(contract)
+        for item in view.installments:
+            item.due_soon = item.status == InstallmentStatus.UNPAID and 0 <= (item.due_date - today).days <= info.reminder_days
+        result.append(ManagerContract(**view.model_dump(), issuer=info))
+    return result
 
 
 @router.post("/contracts", response_model=ContractResponse, status_code=201)

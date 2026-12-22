@@ -5,7 +5,9 @@ from fastapi import HTTPException
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import User, UserRole
+from ..models import StudentParent, Tenant, User, UserRole
+from ..schemas.institution import Rules
+from .notification_service import notify
 from ..models.classroom import Classroom
 from ..models.user import StudentProfile
 from ..models.etut import StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member
@@ -79,7 +81,7 @@ async def load(db: AsyncSession, actor: User, selection: date | UUID):
             raise HTTPException(403, "Yalnız kendi görüşmelerinize erişebilirsiniz.")
         raise HTTPException(404, "Etüt bulunamadı.")
     now = datetime.now(timezone.utc)
-    blocked = await conflicts(db, actor.tenant_id, {slot(row[0]) for row in rows})
+    blocked = await conflicts(db, actor.tenant_id, {slot(row[0]) for row in rows}, scheduling=False)
     return [serialize(row, now, blocked.get(slot(row[0]))) for row in rows]
 
 
@@ -104,10 +106,14 @@ async def save(db: AsyncSession, actor: User, items: list[AttendanceItem]):
     if any(s.start_datetime > now for s, *_ in rows):
         raise HTTPException(400, "Başlamamış etüt için yoklama alınamaz.")
 
-    await require_available(db, actor.tenant_id, (row[0] for row in rows))
+    await require_available(db, actor.tenant_id, (row[0] for row in rows), scheduling=False)
+    absences = []
     for key, item in marks.items():
         session, member = lookup[key][:2]
         record = member or session
+        old = record.attendance_status or (None if member else LEGACY.get(session.status))
+        if item.status == "absent" and old != "absent":
+            absences.append((item.student_id, session.id))
         record.attendance_status = item.status
         if "note" in item.model_fields_set:
             record.attendance_note = (item.note or "").strip() or None
@@ -123,5 +129,39 @@ async def save(db: AsyncSession, actor: User, items: list[AttendanceItem]):
         else:
             session.status = State.ABSENT
     result = [serialize(lookup[key], now) for key in marks]
+    if absences:
+        await notify_absences(db, actor.tenant_id, absences)
     await db.commit()
     return result
+
+
+async def notify_absences(db, tenant_id, absences):
+    tenant = await db.get(Tenant, tenant_id)
+    if not tenant or not tenant.preferences.get("events", {}).get("absence", True):
+        return
+    threshold = Rules(**tenant.preferences.get("rules", {})).absences
+    await db.flush()
+    for student in sorted({s for s, _ in absences}):
+        name = await db.scalar(select(User.first_name).where(
+            User.id == student, User.tenant_id == tenant_id).with_for_update())
+        parents = (await db.scalars(select(StudentParent.parent_id).join(
+            User, User.id == StudentParent.parent_id).where(
+            StudentParent.tenant_id == tenant_id, StudentParent.student_id == student,
+            StudentParent.is_deleted.is_(False), User.tenant_id == tenant_id,
+            User.is_active.is_(True), User.is_deleted.is_(False), User.role == UserRole.VELI))).all()
+        sessions = [sid for s, sid in absences if s == student]
+        for sid in sessions:
+            await notify(db, tenant_id, "absence", parents, "Etüt yoklaması",
+                         f"{name} yoklamada yok olarak işaretlendi.", reference=sid)
+        count = await db.scalar(select(func.count()).select_from(Session).outerjoin(Member, member_join).where(
+            Session.tenant_id == tenant_id, Session.is_deleted.is_(False), participant_id == student,
+            Session.status.in_([State.CONFIRMED, State.COMPLETED, State.ABSENT]),
+            (Member.attendance_status == "absent") | (
+                Session.student_id.is_not(None) & ((Session.attendance_status == "absent") |
+                (Session.attendance_status.is_(None) & (Session.status == State.ABSENT))))))
+        if count - len(sessions) < threshold <= count:
+            staff = await db.scalars(select(User.id).where(
+                User.tenant_id == tenant_id, User.is_active.is_(True), User.is_deleted.is_(False),
+                User.role.in_([UserRole.MUDUR, UserRole.REHBERLIKCI, UserRole.OGRENCI_KOCU])))
+            await notify(db, tenant_id, "absence", staff, "Devamsızlık sınırına ulaşıldı",
+                         f"{name} için {count} yok kaydı var.", reference=student)

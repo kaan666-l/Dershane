@@ -1,4 +1,4 @@
-import { Openings, PendingRequests } from './Booking';
+import { endTime, Openings, PendingRequests } from './Booking';
 import { useEffect, useState } from 'react';
 import { CalendarPlus, UserCheck } from 'lucide-react';
 import { assignStudy, checkAvailability, getAssignmentOptions } from '../services/studySessionService';
@@ -7,7 +7,7 @@ const fullName = person => [person.first_name, person.last_name].join(' ');
 const modes = [['single', 'Birebir'], ['group', 'Grup'], ['class', 'Sınıf']];
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
 
-export default function StudyAssignment({ dark, coach, schedule, onCreated, openAttendance }) {
+export default function StudyAssignment({ minutes, dark, coach, schedule, onCreated, openAttendance }) {
   const [options, setOptions] = useState(null);
   const [mode, setMode] = useState('single');
   const [ids, setIds] = useState([]);
@@ -115,10 +115,10 @@ export default function StudyAssignment({ dark, coach, schedule, onCreated, open
           </div>
           <div className="grid gap-4 md:grid-cols-3">
             <label>Tarih<input className={field} name="day" type="date" value={day} onChange={e => setDay(e.target.value)} required /></label>
-            <label>Başlangıç (TSİ)<input className={field} name="start" type="time" value={start} onChange={e => setStart(e.target.value)} required /></label>
+            <label>Başlangıç (TSİ)<input className={field} name="start" type="time" value={start} onChange={e => { setStart(e.target.value); setEnd(endTime(e.target.value, minutes)); }} required /></label>
             <label>Bitiş (TSİ)<input className={field} name="end" type="time" value={end} onChange={e => setEnd(e.target.value)} required /></label>
           </div>
-          {teacherId && day && <Openings teacher={teacherId} room={room} day={day} key={teacherId + day + room + retry}
+          {teacherId && day && <Openings minutes={minutes} teacher={teacherId} room={room} day={day} key={teacherId + day + room + retry}
             choose={(a, b) => { setStart(a); setEnd(b); setError(''); setCreated(null); }} />}
           {start && end && start >= end && <p role="alert">Bitiş başlangıçtan sonra olmalı.</p>}
           {slot && <div aria-live="polite" className="rounded-xl bg-slate-500/10 p-3 text-sm">

@@ -109,7 +109,7 @@ async def test_reimport_program(portal):
     target = "/availability/upload-document/" + ids[0]
     for hour in (9, 10):
         book = Workbook()
-        book.active.append(["day_of_week", "start_time", "end_time"])
+        book.active.append(["day_of_week", "start_time", "end_time"] if hour == 9 else ["Gün", "Başlangıç", "Bitiş"])
         book.active.append([0, f"{hour:02}:00", "11:00"])
         contents = io.BytesIO()
         book.save(contents)
@@ -120,7 +120,13 @@ async def test_reimport_program(portal):
     assert (await api.delete("/availability/" + rows[0]["id"])).status_code == 204
 
 
-async def test_inbox_settings_and_children(portal):
+async def test_inbox_settings_and_children(portal, monkeypatch):
+    import asyncio
+
+    async def public_host(*args, **kwargs):
+        return [(2, 1, 6, "", ("8.8.8.8", 587))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", public_host)
     api, login, ids, conn = portal
     classroom = dict(name="A", capacity=20, grade_level=12)
     assert (await api.post("/classrooms/", json=classroom)).status_code == 201
@@ -201,7 +207,8 @@ async def test_classroom_assignment_and_in_app_delivery(portal, monkeypatch):
     for index in (2, 3, 6):
         await login(index)
         inbox = (await api.get("/notifications/")).json()
-        assert [row["type"] for row in inbox] == ([] if index == 6 else ["HOMEWORK_MISSING"])
+        expected = {2: ["HOMEWORK_ASSIGNED", "HOMEWORK_MISSING"], 3: ["HOMEWORK_MISSING"], 6: []}
+        assert sorted(row["type"] for row in inbox) == expected[index]
 
 
 @pytest.fixture

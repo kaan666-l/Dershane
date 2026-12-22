@@ -1,3 +1,4 @@
+from ..schemas.institution import Finance
 from pydantic import BaseModel, ConfigDict, Field
 from datetime import date
 from decimal import Decimal
@@ -17,6 +18,7 @@ class InstallmentResponse(BaseModel):
     amount: Decimal
     due_date: date
     status: InstallmentStatus
+    due_soon: bool = False
     paid_at: Optional[date] = None
 
     model_config = ConfigDict(from_attributes=True)
@@ -29,6 +31,10 @@ class ContractResponse(BaseModel):
     installments: List[InstallmentResponse] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+class ManagerContract(ContractResponse):
+    issuer: Finance
+
 
 class ManualPaymentRequest(BaseModel):
     payment_method: PaymentMethod  # CASH, BANK_TRANSFER, PROMISSORY_NOTE vb.

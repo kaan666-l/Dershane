@@ -81,14 +81,14 @@ export default function CalendarSettings({ teachers, dark }) {
     </li>;
   }
 
-  return <section className="space-y-4">
+  return <section className="min-w-0 space-y-4">
     <div className="flex flex-wrap items-end justify-between gap-3">
-      <label className="grow">Öğretmen
+      <label className="min-w-0 grow">Öğretmen
         <select disabled={saving || !teachers.length} className={field} value={teacherId || ''}
           onChange={e => { setSelected(e.target.value); setData(null); setMessage(''); }}>
           {!teachers.length && <option value="">Aktif öğretmen yok</option>}
           {teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </select>
+        </select><small>Programını düzenleyeceğiniz kişiyi seçin.</small>
       </label>
       <button className="rounded-xl bg-slate-500/10 px-4 py-2" disabled={saving}
         onClick={() => setVersion(v => v + 1)}>Yenile</button>
@@ -97,14 +97,14 @@ export default function CalendarSettings({ teachers, dark }) {
     {error && <p role="alert" className="text-rose-500">{error}</p>}
     {!data && !error && <p>Takvim yükleniyor…</p>}
     {data && <fieldset key={teacherId} disabled={saving} className="grid min-w-0 gap-6 lg:grid-cols-2">
-      {teacherId && <div className="space-y-4">
-        <h2 className="text-lg font-semibold">Haftalık müsaitlik · TSİ</h2>
+      {teacherId && <div className="min-w-0 space-y-4">
+        <h2 className="text-lg font-semibold">Haftalık müsaitlik · Türkiye saati</h2>
         <form name="availability" onSubmit={submit} className="grid grid-cols-2 gap-3">
           <label className="col-span-2">Gün<select className={field} name="day_of_week">
             {weekdays.map((day, i) => <option key={day} value={i}>{day}</option>)}
-          </select></label>
-          <label>Başlangıç<input className={field} type="time" name="start_time" required /></label>
-          <label>Bitiş<input className={field} type="time" name="end_time" required /></label>
+          </select><small>Bu aralık her hafta tekrarlanır.</small></label>
+          <label>Başlangıç<input className={field} type="time" name="start_time" required /><small>İlk uygun saat.</small></label>
+          <label>Bitiş<input className={field} type="time" name="end_time" required /><small>Son uygun saat.</small></label>
           <button className={action + ' col-span-2'}>Müsaitlik ekle</button>
         </form>
         {!data.windows.length ? <p className="text-sm">Haftalık saat kısıtı yok. İlk kayıtla birlikte sadece tanımlı aralıklar kullanılabilir.</p> :
@@ -113,23 +113,23 @@ export default function CalendarSettings({ teachers, dark }) {
         <details>
           <summary className="cursor-pointer font-medium">Ders programından aktar</summary>
           <form name="upload" onSubmit={submit} className="mt-3 space-y-3 text-sm">
-            <p>PDF veya Excel dosyasında dolu saatleri day_of_week (0–6), start_time ve end_time sütunlarıyla belirtin. En fazla 5 MB.</p>
+            <p>PDF veya Excel dosyasında Gün, Başlangıç ve Bitiş sütunlarını kullanın. Pazartesi için 0, Pazar için 6 yazın. En fazla 5 MB.</p>
             <input type="file" className={field} accept=".pdf,.xlsx,.xls" name="file" required />
-            <p>08.00–19.00 arasındaki boş saatler bu öğretmenin haftalık programının yerini alır.</p>
+            <p>Çalışma saatlerindeki boş saatler bu öğretmenin haftalık programının yerini alır.</p>
             <button className={action}>Programı değiştir</button>
           </form>
         </details>
       </div>}
-      <div className="space-y-4">
-        <h2 className="text-lg font-semibold">Kurum tatili ve öğretmen izni</h2>
+      <div className="min-w-0 space-y-4">
+        <h2 id="tatiller" tabIndex={-1} className="scroll-mt-4 text-lg font-semibold">Kurum tatili ve öğretmen izni</h2>
         <form name="closure" onSubmit={submit} className="grid gap-3">
           <label>Kayıt türü<select className={field} name="kind">
             <option value="holiday">Kurum tatili · tüm öğretmenler</option>
             {teacherId && <option value="leave">İzin · {teacher.name}</option>}
-          </select></label>
-          <label>Ad veya açıklama<input name="name" maxLength={150} required className={field} /></label>
-          <label>Başlangıç (TSİ)<input name="start" type="datetime-local" required className={field} /></label>
-          <label>Bitiş (TSİ)<input name="end" type="datetime-local" required className={field} /></label>
+          </select><small>Tatil herkesi, izin yalnız seçilen kişiyi kapsar.</small></label>
+          <label>Ad veya açıklama<input name="name" maxLength={150} required className={field} /><small>Takvimde görünecek kısa adı yazın.</small></label>
+          <label>Başlangıç (Türkiye saati)<input name="start" type="datetime-local" required className={field} /><small>Tatil veya iznin başlayacağı an.</small></label>
+          <label>Bitiş (Türkiye saati)<input name="end" type="datetime-local" required className={field} /><small>Yeniden ders yapılabilecek ilk saat.</small></label>
           <button className={action}>Takvime ekle</button>
         </form>
         <p className="text-sm opacity-80">Türkiye resmî tatilleri otomatik kontrol edilir. Yarım günler saat 13.00’te başlar.</p>
