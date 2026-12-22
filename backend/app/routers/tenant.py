@@ -21,6 +21,30 @@ from backend.app.models.user import Tenant
 router = APIRouter(prefix="/tenants", tags=["Tenant Settings"])
 
 
+class Visibility(BaseModel):
+    search_visible: bool
+
+
+@router.get("/me/visibility", response_model=Visibility)
+async def get_visibility(
+    user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    tenant = await db.get(Tenant, user.tenant_id)
+    return Visibility(search_visible=tenant.search_visible)
+
+
+@router.patch("/me/visibility", response_model=Visibility)
+async def set_visibility(
+    data: Visibility, user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    tenant = await db.get(Tenant, user.tenant_id)
+    tenant.search_visible = data.search_visible
+    await db.commit()
+    return data
+
+
 class TenantSmtpUpdate(BaseModel):
     smtp_server: Optional[str] = Field(None, max_length=255, pattern=r"^[a-zA-Z0-9.-]+$")
     smtp_port: Optional[int] = Field(None, ge=1, le=65535)
