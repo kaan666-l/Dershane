@@ -110,6 +110,7 @@ class User(TimestampMixin, TenantIsolatedMixin, Base):
     # 🔒 Telefon Numarası KVKK Kapsamında Şifrelendi
     phone: Mapped[Optional[str]] = mapped_column(EncryptedString, nullable=True)
     
+    session_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[UserRole] = mapped_column(SAEnum(UserRole, name="user_role", native_enum=True), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")

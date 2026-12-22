@@ -54,6 +54,7 @@ def create_access_token(
     subject: str,
     tenant_id: str,
     role: str,
+    session_version: int = 0,
     expires_delta: Optional[timedelta] = None,
 ) -> str:
     """JWT access token üretir.
@@ -71,6 +72,7 @@ def create_access_token(
         "sub": subject,
         "tenant_id": tenant_id,
         "role": role,
+        "sv": session_version,
         "exp": expire,
     }
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)

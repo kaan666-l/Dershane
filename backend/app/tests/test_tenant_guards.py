@@ -130,6 +130,20 @@ async def test_deactivate_student_preserves_history(monkeypatch):
                 SELECT count(*) FROM users WHERE tenant_id=:tenant AND role='MUDUR' AND is_active
             """), {"tenant": tenant}) == 1
 
+            restore = path + "/reactivate"
+            assert (await api.patch(restore, headers=await headers(0))).status_code == 403
+            assert (await api.patch(restore, headers=await headers(5))).status_code == 404
+            assert (await api.patch("/users/" + ids[0] + "/reactivate", headers=manager)).status_code == 409
+            assert (await api.patch(restore, headers=manager)).status_code == 204
+            assert (await api.get("/users/me", headers=student)).status_code == 401
+            fresh = await headers(2)
+            assert (await api.patch(restore, headers=manager)).status_code == 204
+            assert (await api.get("/users/me", headers=fresh)).json()["id"] == ids[2]
+            await scope(conn, tenant)
+            assert await conn.scalar(text("""
+                SELECT count(*) FROM student_parents WHERE student_id=:id AND tenant_id=:tenant
+            """), {"id": ids[2], "tenant": tenant}) == 1
+
 
 @pytest.mark.asyncio
 async def test_auth_rate_limits(monkeypatch):
