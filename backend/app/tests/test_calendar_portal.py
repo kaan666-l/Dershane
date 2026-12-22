@@ -499,6 +499,50 @@ async def test_coach_meeting_and_attendance(portal):
     assert payroll["completed_lessons_count"] == 0
 
 
+@pytest.mark.parametrize("ext", ["csv", "xlsx"])
+async def test_student_file_roundtrip(portal, ext):
+    from backend.app.services.student_files import export_students, parse_students
+
+    api, login, ids, _ = portal
+    url = "/users/students/"
+    download = url + "export?extension=" + ext
+    address = email_for(uuid4())
+    row = ["Deniz", "Örnek", address, "11-B"]
+    good = export_students([row], ext).body
+
+    async def send(content):
+        return await api.post(url + "import", files={"file": ("liste." + ext, content)})
+
+    assert (await send(b"")).status_code in (400, 422)
+    assert (await send(b"x" * 1048577)).status_code == 413
+    assert (await send(export_students([row, row], ext).body)).status_code == 422
+    assert (await send(export_students([row, ["Ali", "Test", email_for(ids[2]), "12"]], ext).body)).status_code == 409
+    assert (await send(good)).json() == {"created": 1}
+    assert (await send(good)).status_code == 409
+    result = await api.get(download)
+    assert result.headers["cache-control"] == "no-store"
+    assert parse_students("out." + ext, result.content)[address] == ("Deniz", "Örnek", "11-B")
+    assert (await api.get(download + "&template=true")).status_code == 200
+    await login(5)
+    assert (await api.get(download)).status_code == 200
+    assert not (await api.get("/users/?role=OGRENCI")).json()
+    for index in (0, 2, 3):
+        await login(index)
+        assert (await send(good)).status_code == 403
+        assert (await api.get(download)).status_code == 403
+
+
+async def test_student_file_rejects_formula(portal):
+    api, _, _, _ = portal
+    book = Workbook()
+    book.active.append(["Ad", "Soyad", "E-posta", "Sınıf"])
+    book.active.append(["=1+1", "Test", email_for(uuid4()), "12"])
+    buf = io.BytesIO()
+    book.save(buf)
+    response = await api.post("/users/students/import", files={"file": ("liste.xlsx", buf.getvalue())})
+    assert response.status_code == 422
+
+
 async def test_practice_exam_risk_and_resolution(portal):
     api, login, ids, _ = portal
     exams = "/api/v1/guidance/exams"

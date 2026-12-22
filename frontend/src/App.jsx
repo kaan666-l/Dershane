@@ -1,6 +1,7 @@
 import api, { API_BASE } from './services/api';
 import { HomeworkList, PdfInput, StudentHomeworks } from './pages/Homework';
 import AccountCode from './pages/AccountCode';
+import StudentTransfer from './pages/StudentTransfer';
 import Exams from './pages/Exams';
 import Finance from './pages/Finance';
 import Notifications from './pages/Notifications';
@@ -194,6 +195,7 @@ function Panel({ me, changeAccount }) {
   const [staffList, setStaffList] = useState([]);
 
   const [students, setStudents] = useState([]);
+  const [studentVersion, refreshStudents] = useState(0);
   const [homeworks, setHomeworks] = useState([]);
   const [portalData, setPortalData] = useState(null);
   const studentId = isStudent ? me.id : childId;
@@ -292,6 +294,7 @@ function Panel({ me, changeAccount }) {
   // Öğrenci listesini çekme
   useEffect(() => {
     if (!isMudur && !isTeacher && !['OGRENCI_KOCU', 'REHBERLIKCI'].includes(me?.role)) return;
+    setStudentError('');
     authFetch(`${API_BASE}/users/?role=OGRENCI`, { method: 'GET' })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
@@ -315,7 +318,7 @@ function Panel({ me, changeAccount }) {
         }
       })
       .catch(() => setStudentError('Öğrenci listesi alınamadı. Sayfayı yenileyin.'));
-  }, [isMudur, isTeacher, me?.role]);
+  }, [isMudur, isTeacher, me?.role, studentVersion]);
 
   useEffect(() => {
     if (!isMudur) return;
@@ -958,6 +961,7 @@ function Panel({ me, changeAccount }) {
               </div>
             </div>
 
+            {isMudur && <StudentTransfer onImport={() => refreshStudents(v => v + 1)} />}
             {isMudur && <form
               onSubmit={handleAddStudent}
               className={`p-6 rounded-2xl border grid sm:grid-cols-2 xl:grid-cols-3 gap-4 items-end shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}

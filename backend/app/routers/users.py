@@ -6,9 +6,12 @@ Kullanıcı Endpoint'leri (`app/routers/users.py`)
 from __future__ import annotations
 
 import uuid
-from typing import List, Optional
+from secrets import token_urlsafe
+from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
+from sqlalchemy.exc import IntegrityError
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +22,7 @@ from ..dependencies import CurrentUser, require_roles
 from ..models.classroom import Classroom
 from ..models import Tenant, User, UserRole, StudentParent, StudentProfile, TeacherProfile
 from ..security import get_password_hash
+from ..services.student_files import MAX_BYTES, export_students, parse_students
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -150,6 +154,46 @@ async def list_users(
         response_list.append(enriched)
 
     return response_list
+
+
+@router.get("/students/export")
+async def download_students(
+    extension: Literal["csv", "xlsx"], template: bool = False,
+    user: User = Depends(require_roles([UserRole.MUDUR])), db: AsyncSession = Depends(get_db_session),
+):
+    rows = [] if template else (await db.execute(select(
+        User.first_name, User.last_name, User.email, StudentProfile.class_branch
+    ).outerjoin(StudentProfile, (User.id == StudentProfile.user_id) &
+                (User.tenant_id == StudentProfile.tenant_id) & StudentProfile.is_deleted.is_(False))
+      .where(User.tenant_id == user.tenant_id, User.role == UserRole.OGRENCI,
+             User.is_active.is_(True), User.is_deleted.is_(False))
+      .order_by(User.last_name, User.first_name))).all()
+    if not template:
+        record(db, user, "GET", "/users/students/export")
+    return await run_in_threadpool(export_students, rows, extension)
+
+
+@router.post("/students/import", status_code=201)
+async def upload_students(
+    file: UploadFile, user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    rows = await run_in_threadpool(parse_students, file.filename or "", await file.read(MAX_BYTES + 1))
+    conflict = HTTPException(409, "E-posta kurumda zaten kayıtlı. Hiçbir öğrenci eklenmedi.")
+    if await db.scalar(select(User.id).where(User.tenant_id == user.tenant_id, User.email.in_(rows.keys()))):
+        raise conflict
+    for email, (first, last, grade) in rows.items():
+        student = User(tenant_id=user.tenant_id, first_name=first, last_name=last, email=email,
+                       role=UserRole.OGRENCI, password_hash=await run_in_threadpool(get_password_hash, token_urlsafe(32)))
+        student.student_profile = StudentProfile(tenant_id=user.tenant_id, class_branch=grade)
+        db.add(student)
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        if exc.orig.sqlstate == "23505":
+            raise conflict from exc
+        raise
+    return {"created": len(rows)}
 
 
 @router.get("/me", response_model=UserOut)
