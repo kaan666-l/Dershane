@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import api from '../services/api';
 import CalendarSettings from './CalendarSettings';
 
-const tabs = ['Müsaitlik & Tatil', 'Derslikler', 'Veli bağlantısı', 'E-posta', 'Görünürlük'];
+const tabs = ['Müsaitlik & Tatil', 'Derslikler', 'Veli bağlantısı', 'E-posta', 'Görünürlük', 'İşlem geçmişi'];
 const visibility = '/tenants/me/visibility';
 const smtp = '/tenants/me/smtp-settings';
 const action = 'rounded-xl bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50';
@@ -20,17 +20,19 @@ export default function InstitutionSettings({ dark, staff, students }) {
   const rooms = tab === 'Derslikler';
   const mail = tab === 'E-posta';
   const directory = tab === 'Görünürlük';
+  const history = tab === 'İşlem geçmişi';
+  const url = rooms ? '/classrooms/' : directory ? visibility : history ? '/users/audit' : mail ? smtp : null;
 
   useEffect(() => {
-    if (!rooms && !mail && !directory) return;
+    if (!url) return;
     const controller = new AbortController();
-    api.get(rooms ? '/classrooms/' : directory ? visibility : smtp, { signal: controller.signal }).then(res => {
+    api.get(url, { signal: controller.signal }).then(res => {
       if (!controller.signal.aborted) setData(res.data);
     }).catch(() => {
       if (!controller.signal.aborted) setError('Ayarlar alınamadı. Yeniden denemek için sekmeye tıklayın.');
     });
     return () => controller.abort();
-  }, [rooms, mail, directory, version]);
+  }, [url, version]);
 
   async function submit(event) {
     event.preventDefault();
@@ -84,8 +86,21 @@ export default function InstitutionSettings({ dark, staff, students }) {
     <div className={`space-y-4 rounded-2xl border p-6 ${dark ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white'}`}>
       {error && <p role="alert" className="text-rose-500">{error}</p>}
       {message && <p role="status" className="text-emerald-500">{message}</p>}
-      {(rooms || mail || directory) && !data && !error && <p>Yükleniyor…</p>}
+      {url && !data && !error && <p>Yükleniyor…</p>}
       {tab === tabs[0] && <CalendarSettings teachers={teachers} dark={dark} />}
+      {history && data && <>
+        <h2 className="font-semibold">Son 100 işlem</h2>
+        {!data.length && <p>Henüz işlem yok.</p>}
+        <ul className="divide-y divide-slate-500/20">{data.map((item, i) => (
+          <li key={i} className="grid gap-1 py-3 text-sm sm:grid-cols-3">
+            <span>{new Date(item.created_at).toLocaleString('tr-TR')}</span>
+            <strong className="break-words">{item.first_name} {item.last_name}</strong>
+            <span className="break-all">{item.version
+              ? (item.action === 'ACCEPT' ? 'KVKK onayı' : 'KVKK onayı geri alındı') + ' · ' + item.version.slice(0, 8)
+              : item.action + ' ' + item.path}</span>
+          </li>
+        ))}</ul>
+      </>}
       {directory && data && <form onSubmit={submit} key={String(data.search_visible)} className="space-y-4">
         <label className="flex items-center gap-3 font-medium">
           <input type="checkbox" name="visible" defaultChecked={data.search_visible} disabled={saving} />
