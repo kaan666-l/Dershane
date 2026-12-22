@@ -1,33 +1,28 @@
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
-from backend.app.guidance.models import StudentRiskLog, RiskLevel
+from .models import PracticeExam, RiskLevel, StudentRiskLog
+
 
 class GuidanceService:
     @staticmethod
-    async def analyze_student_performance(db: AsyncSession, tenant_id: str, student_id: str, recent_grades: list[float]) -> StudentRiskLog | None:
-        """
-        Öğrencinin son sınav notlarını inceler. 
-        Eğer son 3 sınav ortalaması önceki döneme göre %15 veya daha fazla düştüyse risk logu üretir.
-        """
-        if len(recent_grades) < 3:
-            return None # Analiz için yeterli veri yok
-
-        # Basit bir %15 düşüş simülasyonu / hesaplaması
-        previous_avg = sum(recent_grades[:-1]) / len(recent_grades[:-1])
-        latest_grade = recent_grades[-1]
-
-        drop_percentage = ((previous_avg - latest_grade) / previous_avg) * 100 if previous_avg > 0 else 0
-
-        if drop_percentage >= 15.0:
-            risk_log = StudentRiskLog(
-                tenant_id=tenant_id,
-                student_id=student_id,
-                risk_level=RiskLevel.HIGH if drop_percentage < 25 else RiskLevel.CRITICAL,
-                reason=f"Akademik başarıda %{drop_percentage:.1f} oranında ani düşüş tespit edildi (Son not: {latest_grade}, Önceki ortalama: {previous_avg:.1f})."
-            )
-            db.add(risk_log)
-            await db.commit()
-            await db.refresh(risk_log)
-            return risk_log
-
-        return None
+    async def analyze_student_performance(db: AsyncSession, tenant_id, student_id,
+                                          recent: list[PracticeExam]) -> None:
+        """Compare the latest normalized net with the two preceding results."""
+        if len(recent) < 3:
+            return
+        latest, second, third = recent
+        previous = (second.percent + third.percent) / 2
+        if previous <= 0:
+            return
+        drop = 100 * (previous - latest.percent) / previous
+        if drop < 15 or await db.scalar(select(StudentRiskLog.id).where(
+            StudentRiskLog.tenant_id == tenant_id, StudentRiskLog.student_id == student_id,
+            StudentRiskLog.exam_id == latest.id,
+        )):
+            return
+        db.add(StudentRiskLog(
+            tenant_id=tenant_id, student_id=student_id, exam_id=latest.id,
+            risk_level=RiskLevel.HIGH if drop < 25 else RiskLevel.CRITICAL,
+            reason=f"{latest.title} · Net oranı önceki iki sınavın ortalamasına göre %{drop:.1f} düştü "
+                   f"(%{previous:.1f} → %{latest.percent:.1f}).",
+        ))

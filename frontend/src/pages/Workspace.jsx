@@ -19,6 +19,7 @@ export default function Workspace({ me, role, dark, toggle, active, go, logout, 
     (teaching || coach) && ['studyAttendance', coach ? 'Görüşme Yoklaması' : 'Etüt Yoklama', ClipboardCheck],
     portal && ['attendance', 'Devamsızlık Takibi', ClipboardCheck],
     (teaching || portal) && ['homeworks', portal ? 'Ödevler ve Süreler' : 'Ödev & Süre Atama', FileText],
+    ['exams', 'Deneme Analizi', GraduationCap],
     manager && ['finances', 'Finans Yönetimi', CreditCard],
     parent && ['finance', 'Finans & Borç Durumu', CreditCard],
     manager && ['staff', 'Rol & Personel', UserCog],
@@ -128,20 +129,46 @@ export function Profile({ me, role, students, dark }) {
 
 export function Risks({ students }) {
   const [risks, setRisks] = useState(null);
+  const [resolved, setResolved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  async function resolve(event, id) {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      const note = new FormData(event.currentTarget).get('note');
+      await api.patch('/api/v1/guidance/risks/' + id + '/resolve', { note });
+      setRisks(rows => rows.filter(row => row.id !== id));
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    api.get('/api/v1/guidance/risks', { signal: controller.signal }).then(({ data }) => setRisks(data))
+    api.get('/api/v1/guidance/risks', { params: { resolved }, signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setRisks(data); })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, []);
+  }, [resolved]);
   return <section className="space-y-3 rounded-2xl border border-slate-500/20 p-5">
-    <h2 className="text-lg font-bold">Rehberlik · Açık risk kayıtları</h2>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-lg font-bold">Rehberlik · {resolved ? 'Çözülen' : 'Açık'} risk kayıtları</h2>
+      <button disabled={saving} onClick={() => { setRisks(null); setFailed(false); setResolved(!resolved); }}
+        className="rounded-lg bg-slate-500/10 px-3 py-2 text-sm">{resolved ? 'Açık kayıtlar' : 'Çözülenler'}</button>
+    </div>
     {failed ? <p role="alert">Risk kayıtları alınamadı.</p> : !risks ? <p>Yükleniyor…</p> :
-      !risks.length ? <p>Takip bekleyen risk kaydı yok.</p> : risks.map(r => <div key={r.id} className="grid gap-1 border-t border-slate-500/20 pt-3 text-sm sm:grid-cols-[1fr_6rem_2fr]">
+      !risks.length ? <p>Bu listede kayıt yok.</p> : risks.map(r => <div key={r.id} className="grid gap-1 border-t border-slate-500/20 pt-3 text-sm sm:grid-cols-[1fr_6rem_2fr]">
         <strong>{students.find(s => s.id === r.student_id)?.name || 'Öğrenci'}</strong>
         <span className="font-medium text-amber-600">{{ LOW: 'Düşük', MEDIUM: 'Orta', HIGH: 'Yüksek', CRITICAL: 'Kritik' }[r.risk_level] || r.risk_level}</span>
-        <span>{r.reason}</span>
+        <span className="break-words">{r.reason}</span>
+        {resolved ? <p className="sm:col-span-3 break-words">{r.resolution} {r.resolved_at && new Date(r.resolved_at).toLocaleString('tr-TR')}</p>
+          : <form onSubmit={event => resolve(event, r.id)} className="sm:col-span-3 flex flex-wrap gap-2 py-2">
+            <input name="note" required maxLength={500} placeholder="Çözüm notu" aria-label="Çözüm notu"
+              className="min-w-0 flex-1 rounded-lg border border-slate-500 p-2" />
+            <button disabled={saving} className="rounded-lg bg-indigo-600 px-4 text-white">Çözüldü</button>
+          </form>}
       </div>)}
   </section>;
 }

@@ -1,25 +1,94 @@
-from fastapi import APIRouter, Depends
+from datetime import datetime, timezone
+from uuid import UUID
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from backend.app.database import get_db_session
 from backend.app.dependencies import require_roles
-from backend.app.models import UserRole
+from backend.app.models import User, UserRole
+from backend.app.routers.parent import require_child
+from backend.app.dependencies import CurrentUser
+from .models import PracticeExam
+from .schemas import ExamInput, ExamResult, Resolution
+from .services import GuidanceService
 from backend.app.guidance.models import StudentRiskLog
 from backend.app.guidance.schemas import RiskLogResponse
 
 router = APIRouter(prefix="/api/v1/guidance", tags=["Guidance & Risk Analytics"])
 
-@router.get("/risks", response_model=list[RiskLogResponse])
+guidance = [UserRole.MUDUR, UserRole.REHBERLIKCI, UserRole.OGRENCI_KOCU]
+exam_staff = [*guidance, UserRole.OGRETMEN]
+
+
+@router.get("/risks", response_model=list[RiskLogResponse], response_model_exclude_none=True)
 async def list_risky_students(
     db: AsyncSession = Depends(get_db_session),
-    current_user = Depends(require_roles([UserRole.MUDUR, UserRole.REHBERLIKCI, UserRole.OGRENCI_KOCU]))
+    current_user = Depends(require_roles(guidance)),
+    resolved: bool = False,
 ):
     """Kurumdaki risk altındaki (not düşüşü veya devamsızlık sorunu olan) öğrencileri listeler."""
     result = await db.execute(
         select(StudentRiskLog).where(
             StudentRiskLog.tenant_id == current_user.tenant_id,
             StudentRiskLog.is_deleted.is_(False),
-            StudentRiskLog.is_resolved.is_(False)
+            StudentRiskLog.is_resolved.is_(resolved)
         )
     )
     return result.scalars().all()
+
+
+@router.patch("/risks/{risk_id}/resolve", response_model=RiskLogResponse)
+async def resolve_risk(risk_id: UUID, data: Resolution, user: User = Depends(require_roles(guidance)),
+                       db: AsyncSession = Depends(get_db_session)):
+    risk = await db.scalar(select(StudentRiskLog).where(
+        StudentRiskLog.id == risk_id, StudentRiskLog.tenant_id == user.tenant_id,
+        StudentRiskLog.is_deleted.is_(False)).with_for_update())
+    if not risk:
+        raise HTTPException(404, "Risk kaydı bulunamadı.")
+    if risk.is_resolved:
+        raise HTTPException(409, "Kayıt daha önce çözüldü.")
+    risk.is_resolved = True
+    risk.resolution = data.note
+    risk.resolved_by = user.id
+    risk.resolved_at = datetime.now(timezone.utc)
+    await db.commit()
+    return risk
+
+
+def exam_list(tenant_id, student_id):
+    return select(PracticeExam).where(
+        PracticeExam.tenant_id == tenant_id, PracticeExam.student_id == student_id,
+    ).order_by(PracticeExam.exam_date.desc(), PracticeExam.created_at.desc())
+
+
+@router.get("/exams/{student_id}", response_model=list[ExamResult])
+async def results(student_id: UUID, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+    if user.role == UserRole.VELI:
+        await require_child(db, user, student_id)
+    elif user.role not in exam_staff and not (user.role == UserRole.OGRENCI and user.id == student_id):
+        raise HTTPException(403, "Bu öğrencinin sınavlarını göremezsiniz.")
+    return (await db.scalars(exam_list(user.tenant_id, student_id))).all()
+
+
+@router.post("/exams", response_model=ExamResult, status_code=201)
+async def save_exam(data: ExamInput, user: User = Depends(require_roles(exam_staff)),
+                    db: AsyncSession = Depends(get_db_session)):
+    student = await db.scalar(select(User.id).where(
+        User.id == data.student_id, User.tenant_id == user.tenant_id, User.role == UserRole.OGRENCI,
+        User.is_active.is_(True), User.is_deleted.is_(False)
+    ).with_for_update())
+    if not student:
+        raise HTTPException(404, "Aktif öğrenci bulunamadı.")
+    exam = PracticeExam(tenant_id=user.tenant_id, **data.model_dump())
+    db.add(exam)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        if exc.orig.sqlstate == "23505":
+            raise HTTPException(409, "Bu isim ve tarihte bir deneme zaten var.") from exc
+        raise
+    recent = (await db.scalars(exam_list(user.tenant_id, student).limit(3))).all()
+    await GuidanceService.analyze_student_performance(db, user.tenant_id, student, recent)
+    await db.commit()
+    return exam
