@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Annotated, Any, Union
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 try:
     from jwt.exceptions import InvalidTokenError
@@ -16,6 +16,7 @@ except ImportError:
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .core.audit import record
 from .core.jwt import decode_access_token
 from .database import bind_tenant, current_tenant_id_ctx, get_db_session
 from .models import Tenant, User, UserRole
@@ -26,6 +27,7 @@ oauth2_scheme = HTTPBearer()
 
 
 async def get_current_user(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(oauth2_scheme)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> User:
@@ -78,6 +80,8 @@ async def get_current_user(
     if user.tenant_id != tenant_id:
         raise credentials_exception
 
+    if request.method in {"POST", "PATCH", "PUT", "DELETE"} and request.scope["route"].path != "/users/me/privacy":
+        record(db, user, request.method, request.scope["route"].path)
     return user
 
 

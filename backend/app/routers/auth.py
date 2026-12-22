@@ -7,6 +7,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.audit import record
 from backend.app.core.jwt import create_access_token
 from backend.app.core.throttle import limiter
 from backend.app.database import bind_tenant, get_db_session
@@ -108,6 +109,7 @@ async def login(request: Request, response: Response, data: UserLogin, db: Async
             detail="Kullanıcı hesabı pasif durumdadır.",
         )
 
+    record(db, user, "POST", "/auth/login")
     return await start_session(request, response, db, user, datetime.now(timezone.utc) + timedelta(days=7))
 
 
@@ -167,6 +169,7 @@ async def forgot_password(request: Request, data: RecoveryRequest, tasks: Backgr
 @limiter.limit("5/minute")
 async def reset_password(request: Request, data: Reset, db: AsyncSession = Depends(get_db_session)):
     user, _ = await consume(db, data.code, "reset")
+    record(db, user, "POST", "/auth/reset-password")
     user.password_hash = hash_password(data.password)
     user.session_version += 1
     user.fcm_token = None

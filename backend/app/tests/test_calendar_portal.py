@@ -499,6 +499,28 @@ async def test_coach_meeting_and_attendance(portal):
     assert payroll["completed_lessons_count"] == 0
 
 
+async def test_privacy_history_is_append_only_and_scoped(portal):
+    api, login, ids, conn = portal
+    await login(2)
+    path = "/users/me/privacy"
+    original = (await api.get(path)).json()
+    assert not original["accepted"]
+    assert (await api.post(path, json=dict(version="obsolete", accepted=True))).status_code == 409
+    for accepted in [True, True, False]:
+        res = await api.post(path, json=dict(accepted=accepted, version=original["version"]))
+        assert res.json()["accepted"] is accepted
+    assert not (await api.get(path)).json()["accepted"]
+    assert (await api.get("/users/audit")).status_code == 403
+    await login(1)
+    history = (await api.get("/users/audit")).json()
+    assert [r["action"] for r in history if r["path"] == path] == ["WITHDRAW", "ACCEPT"]
+    tenant = (await api.get("/users/me")).json()["tenant_id"]
+    await scope(conn, tenant)
+    assert (await conn.execute(text("DELETE FROM audit_logs WHERE tenant_id=:t"), {"t": tenant})).rowcount == 0
+    await login(5)
+    assert not any(r["path"] == path for r in (await api.get("/users/audit")).json())
+
+
 async def test_hidden_institution_still_accepts_code(portal):
     api, login, _, _ = portal
     url = "/tenants/me/visibility"

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..core.audit import AuditLog, NOTICE, NOTICE_VERSION, record
 from ..database import get_db_session
 from ..dependencies import CurrentUser, require_roles
 from ..models.classroom import Classroom
@@ -166,6 +167,48 @@ async def read_current_user(
     enriched["tenant_name"] = await db.scalar(select(Tenant.name).where(
         Tenant.id == current_user.tenant_id, Tenant.is_deleted.is_(False)))
     return enriched
+
+
+class PrivacyChoice(BaseModel):
+    accepted: bool
+    version: str
+
+
+@router.get("/me/privacy")
+async def privacy(user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+    last = await db.scalar(select(AuditLog).where(
+        AuditLog.tenant_id == user.tenant_id, AuditLog.user_id == user.id,
+        AuditLog.version == NOTICE_VERSION, AuditLog.path == "/users/me/privacy",
+    ).order_by(AuditLog.created_at.desc()).limit(1))
+    return {"notice": NOTICE, "version": NOTICE_VERSION, "accepted": bool(last and last.action == "ACCEPT"),
+            "changed_at": last.created_at if last else None}
+
+
+@router.post("/me/privacy")
+async def set_privacy(choice: PrivacyChoice, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+    if choice.version != NOTICE_VERSION:
+        raise HTTPException(409, "Bilgilendirme değişti. Sayfayı yenileyin.")
+    await db.scalar(select(User.id).where(User.tenant_id == user.tenant_id, User.id == user.id).with_for_update())
+    state = await privacy(user, db)
+    if state["accepted"] != choice.accepted:
+        record(db, user, "ACCEPT" if choice.accepted else "WITHDRAW", "/users/me/privacy", NOTICE_VERSION)
+        await db.flush()
+        return await privacy(user, db)
+    return state
+
+
+@router.get("/audit")
+async def history(
+    user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    rows = await db.execute(select(
+        AuditLog.action, AuditLog.path, AuditLog.created_at, AuditLog.version,
+        User.first_name, User.last_name
+    ).join(User, (User.id == AuditLog.user_id) & (User.tenant_id == AuditLog.tenant_id)).where(
+        AuditLog.tenant_id == user.tenant_id
+    ).order_by(AuditLog.created_at.desc()).limit(100))
+    return rows.mappings().all()
 
 
 @router.patch("/me/fcm-token")
