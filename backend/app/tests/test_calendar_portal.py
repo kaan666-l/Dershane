@@ -499,6 +499,42 @@ async def test_coach_meeting_and_attendance(portal):
     assert payroll["completed_lessons_count"] == 0
 
 
+async def test_practice_exam_risk_and_resolution(portal):
+    api, login, ids, _ = portal
+    exams = "/api/v1/guidance/exams"
+    risks = "/api/v1/guidance/risks"
+    payload = dict(student_id=ids[2], title="Fen", exam_date="2024-01-01",
+                   topics=[dict(topic="Optik", correct=8, wrong=2, blank=0)])
+    assert (await api.post(exams, json=dict(payload, topics=payload["topics"] * 2))).status_code == 422
+    await login(0)
+    for day, right in [(1, 8), (2, 8), (3, 5)]:
+        payload["exam_date"] = f"2024-01-0{day}"
+        payload["topics"][0].update(correct=right, blank=8-right)
+        result = await api.post(exams, json=payload)
+        assert result.status_code == 201 and result.json()["net"] == right - 0.5
+    assert (await api.post(exams, json=payload)).status_code == 409
+    assert (await api.get(risks)).status_code == 403
+    await login(1)
+    risk, = (await api.get(risks)).json()
+    assert risk["risk_level"] == "CRITICAL"
+    path = risks + "/" + risk["id"] + "/resolve"
+    note = {"note": "Konu tekrar edildi."}
+    await login(5)
+    assert (await api.post(exams, json=payload)).status_code == 404
+    assert (await api.patch(path, json=note)).status_code == 404
+    for index in (2, 3):
+        await login(index)
+        assert (await api.get(exams + "/" + ids[2])).json()[0]["percent"] == 45
+        assert (await api.get(exams + "/" + ids[6])).status_code in (403, 404)
+        assert (await api.post(exams, json=payload)).status_code == 403
+        assert (await api.patch(path, json=note)).status_code == 403
+    await login(1)
+    assert (await api.patch(path, json=note)).json()["resolved_by"] == ids[1]
+    assert (await api.patch(path, json=note)).status_code == 409
+    assert not (await api.get(risks)).json()
+    assert (await api.get(risks + "?resolved=true")).json()[0]["resolution"] == note["note"]
+
+
 async def test_privacy_history_is_append_only_and_scoped(portal):
     api, login, ids, conn = portal
     await login(2)

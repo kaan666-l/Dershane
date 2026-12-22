@@ -27,6 +27,8 @@ ROWS = {
     "student_profiles": "(user_id, tenant_id, classroom_id) VALUES (:u, :t, :room)",
     "teacher_profiles": "(user_id, tenant_id, branch) VALUES (:teacher, :t, 'Test')",
     "student_parents": "(id, tenant_id, student_id, parent_id) VALUES (:id, :t, :u, :parent)",
+    "practice_exams": """(id, tenant_id, student_id, title, exam_date, topics)
+        VALUES (:id, :t, :u, 'RLS', current_date, '[]')""",
     "student_risk_logs": """(id, tenant_id, student_id, risk_level, reason)
         VALUES (:id, :t, :u, 'HIGH', 'Test')""",
     "contracts": """(id, tenant_id, student_id, total_amount, installment_count)
