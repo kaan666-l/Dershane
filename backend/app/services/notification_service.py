@@ -5,16 +5,21 @@ Bildirim oluşturma ve Multi-Tenant (Kurum bazlı) e-posta & push gönderimi.
 Clean Architecture prensiplerine uygun, ayrıştırılmış modüler yapı.
 """
 
+import asyncio
+import ipaddress
 import logging
-import uuid
 import os
+import re
+import socket
+import uuid
 from dataclasses import dataclass
+from email.message import EmailMessage
+from email.utils import formataddr
 from typing import Optional
-from dotenv import load_dotenv
 
 import aiosmtplib
-from email.message import EmailMessage
-from fastapi import BackgroundTasks
+from dotenv import load_dotenv
+from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,23 +45,49 @@ class SmtpConfig:
     username: str
     password: str
     from_email: str
+    sender: str = ""
+    reply_to: str | None = None
+    custom: bool = False
+
+
+async def validate_server(host, port):
+    invalid = HTTPException(422, "Yalnızca genel erişime açık bir posta sunucusu ve 465 veya 587 bağlantısı kullanın.")
+    if (port not in (465, 587) or not host or len(host) > 253
+            or not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9-]{0,62}\.)+[A-Za-z0-9-]{1,63}", host)
+            or host.lower().endswith((".local", ".localhost", ".internal"))):
+        raise invalid
+    try:
+        addresses = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(
+            host, port, type=socket.SOCK_STREAM), timeout=5)
+    except (OSError, TimeoutError, UnicodeError):
+        raise HTTPException(422, "Posta sunucusu bulunamadı. Adresi kontrol edin.") from None
+    if not addresses:
+        raise invalid
+    for *_, address in addresses:
+        ip = ipaddress.ip_address(address[0])
+        if not ip.is_global or ip.is_multicast or ip.is_reserved or ip.is_loopback or ip.is_link_local:
+            raise invalid
+    return addresses
 
 
 # --- 2. YARDIMCI (PRIVATE) FONKSİYONLAR ---
 
-async def _resolve_smtp_config(db: AsyncSession, tenant_id: uuid.UUID) -> Optional[SmtpConfig]:
+def smtp_config(tenant: Tenant | None) -> Optional[SmtpConfig]:
     """Only use the system credentials with the system SMTP host."""
-    result = await db.execute(select(Tenant).where(Tenant.id == tenant_id))
-    tenant = result.scalar_one_or_none()
     custom = tenant and any((tenant.smtp_server, tenant.smtp_port, tenant.smtp_username,
                              tenant.smtp_password, tenant.smtp_from_email))
     if custom:
         if not (tenant.smtp_server and tenant.smtp_username and tenant.smtp_password):
             return None
         return SmtpConfig(tenant.smtp_server, tenant.smtp_port or 587, tenant.smtp_username,
-                          tenant.smtp_password, tenant.smtp_from_email or tenant.smtp_username)
+                          tenant.smtp_password, tenant.smtp_from_email or tenant.smtp_username,
+                          tenant.preferences.get("sender") or tenant.name, custom=True)
 
-    return system_smtp_config()
+    config = system_smtp_config()
+    if tenant and config:
+        config.sender = tenant.name
+        config.reply_to = tenant.preferences.get("identity", {}).get("contact")
+    return config
 
 
 def system_smtp_config() -> Optional[SmtpConfig]:
@@ -80,33 +111,49 @@ def system_smtp_config() -> Optional[SmtpConfig]:
     )
 
 
-async def _send_real_email(email: str, subject: str, message: str, config: SmtpConfig) -> None:
-    """
-    Hazırlanmış SMTP konfigürasyonu ile asenkron e-posta fırlatır.
-    Sadece e-posta gönderme işinden sorumludur (Single Responsibility).
-    """
-    msg = EmailMessage()
-    msg["From"] = config.from_email
-    msg["To"] = email
-    msg["Subject"] = subject
-    msg.set_content(message)
-
+async def _send_real_email(email: str, subject: str, message: str, config: SmtpConfig) -> str | None:
+    sock = None
     try:
+        msg = EmailMessage()
+        msg["From"] = formataddr((config.sender, config.from_email))
+        if config.reply_to:
+            msg["Reply-To"] = config.reply_to
+        msg["To"] = email
+        msg["Subject"] = subject
+        msg.set_content(message)
+        if config.custom:
+            # Pin the vetted address while retaining the DNS name for certificate verification.
+            addresses = await validate_server(config.host, config.port)
+            family, kind, proto, _, address = min(addresses, key=lambda a: a[0] != socket.AF_INET)
+            sock = socket.socket(family, kind, proto)
+            sock.setblocking(False)
+            await asyncio.wait_for(asyncio.get_running_loop().sock_connect(sock, address), 8)
         await aiosmtplib.send(
-            msg,
-            hostname=config.host,
-            port=config.port,
-            username=config.username,
-            password=config.password,
-            use_tls=config.port == 465,
-            start_tls=config.port != 465,
+            msg, hostname=config.host, port=None if sock else config.port, sock=sock, timeout=12,
+            username=config.username, password=config.password, validate_certs=True,
+            use_tls=config.port == 465, start_tls=config.port != 465,
         )
-        logger.info("SMTP gönderimi tamamlandı.")
+    except aiosmtplib.SMTPAuthenticationError:
+        return "Giriş reddedildi. Normal parolanız yerine uygulama şifresini kullanın ve gönderim iznini kontrol edin."
+    except HTTPException as exc:
+        return exc.detail
     except Exception:
-        logger.error("SMTP gönderimi başarısız oldu.")
+        logger.error("E-posta gönderimi başarısız oldu.")
+        return "E-posta gönderilemedi. Bağlantı ayarlarını ve gönderim iznini kontrol edin."
+    finally:
+        if sock:
+            sock.close()
+    return None
 
 
-# --- 3. ANA İŞ MANTIĞI (CORE SERVICES) ---
+async def notify(db, tenant_id, event, recipients, title, message, kind=NotificationType.SYSTEM, reference=None):
+    """Persist one in-app notification per recipient in the operation's transaction."""
+    tenant = await db.get(Tenant, tenant_id)
+    if not tenant or not tenant.preferences.get("events", {}).get(event, True):
+        return
+    for recipient in set(recipients):
+        await create_notification(db, tenant_id, recipient, title, message, kind, reference, event)
+
 
 async def create_notification(
     db: AsyncSession,
@@ -117,9 +164,14 @@ async def create_notification(
     notification_type: NotificationType,
     reference_id: Optional[uuid.UUID] = None,
     reference_type: Optional[str] = None,
-) -> Notification:
+) -> Notification | None:
     """Veritabanında yeni bir bildirim satırı oluşturur (Transaction commit edilmez)."""
     
+    if notification_type in (NotificationType.SESSION_APPROVED, NotificationType.SESSION_BOOKED,
+                              NotificationType.SESSION_CANCELLED) and reference_type != "session":
+        tenant = await db.get(Tenant, tenant_id)
+        if not tenant or not tenant.preferences.get("events", {}).get("session", True):
+            return None
     notification = Notification(
         tenant_id=tenant_id,
         user_id=user_id,
@@ -146,12 +198,17 @@ async def dispatch_notification(
     reference_type: Optional[str] = None,
     send_email: bool = False,
     user_email: Optional[str] = None,
-) -> Notification:
+) -> Notification | None:
     """
     Bildirimi kaydeder, e-posta gönderir ve multi-tenant güvenlik ilkeleriyle FCM push tetikler.
     """
     
     # 1. Bildirimi Veritabanına Yaz
+    result = await db.execute(select(Tenant).where(Tenant.id == tenant_id))
+    tenant = result.scalar_one_or_none()
+    if (notification_type == NotificationType.HOMEWORK_MISSING and tenant
+            and not tenant.preferences.get("events", {}).get("missing", True)):
+        return None
     notification = await create_notification(
         db=db,
         tenant_id=tenant_id,
@@ -164,11 +221,12 @@ async def dispatch_notification(
     )
 
     # 2. E-posta Gönderimi İsteniyorsa
+    if notification is None:
+        return None
     if send_email and user_email:
-        smtp_config = await _resolve_smtp_config(db, tenant_id)
-        
-        if smtp_config:
-            background_tasks.add_task(_send_real_email, user_email, title, message, smtp_config)
+        config = smtp_config(tenant)
+        if config:
+            background_tasks.add_task(_send_real_email, user_email, title, message, config)
         else:
             logger.info("SMTP yapılandırılmadı. E-posta gönderilmedi.")
 

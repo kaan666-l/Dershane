@@ -24,6 +24,8 @@ def email_for(user_id):
 
 @asynccontextmanager
 async def account_fixture(monkeypatch):
+    for key in ("MAIL_USERNAME", "MAIL_PASSWORD"):
+        monkeypatch.delenv(key, raising=False)
     # Use the real policies, constraints and grants. Request commits release savepoints;
     # closing the connection rolls back the outer transaction and all synthetic data.
     engine = create_async_engine(database.engine.url, poolclass=NullPool, hide_parameters=True)

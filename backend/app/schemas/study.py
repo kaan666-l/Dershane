@@ -21,12 +21,12 @@ class StudySessionCreate(BaseModel):
     subject: str = Field(..., min_length=2, max_length=200)
     notes: Optional[str] = Field(default=None, max_length=500)
     start_datetime: datetime
-    end_datetime: datetime
+    end_datetime: datetime | None = None
 
     @field_validator("start_datetime", "end_datetime")
     @classmethod
     def _require_timezone_aware(cls, v: datetime) -> datetime:
-        if v.tzinfo is None:
+        if v is not None and v.tzinfo is None:
             raise ValueError(
                 "Tarih/saat alanı timezone bilgisi içermelidir "
                 "(ör. '2026-09-10T09:00:00+03:00')."
@@ -35,6 +35,8 @@ class StudySessionCreate(BaseModel):
 
     @model_validator(mode="after")
     def _validate_range(self) -> "StudySessionCreate":
+        if self.end_datetime is None:
+            return self
         if self.end_datetime <= self.start_datetime:
             raise ValueError("Bitiş zamanı, başlangıç zamanından sonra olmalıdır.")
         

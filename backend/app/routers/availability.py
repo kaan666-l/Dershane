@@ -24,6 +24,7 @@ from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.models.classroom import Classroom
 from backend.app.models.etut import StudySession, StudySessionStatus, TeacherAvailability
+from ..schemas.institution import preferences
 from ..services.study_calendar import check_teacher, conflicts, retire, lesson_conflict, openings
 
 router = APIRouter(prefix="/availability", tags=["Teacher Availability"])
@@ -177,14 +178,19 @@ async def upload_teacher_availability_document(
 
     try:
         # --- 1) EXCEL DOSYASINDAN DOLU SAATLERİ OKUMA ---
+        def column_name(value):
+            key = str(value).strip().lower()
+            return {"gün": "day_of_week", "başlangıç": "start_time", "bitiş": "end_time"}.get(key, key)
+
         if filename.endswith(('.xlsx', '.xls')):
             df = pd.read_excel(io.BytesIO(contents))
+            df.columns = [column_name(value) for value in df.columns]
             required_columns = ["day_of_week", "start_time", "end_time"]
             for col in required_columns:
                 if col not in df.columns:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST, 
-                        detail=f"Excel dosyasında eksik zorunlu sütun: '{col}'"
+                        detail="Excel dosyasında Gün, Başlangıç ve Bitiş sütunları bulunmalı."
                     )
             for _, row in df.iterrows():
                 if not float(row["day_of_week"]).is_integer():
@@ -201,7 +207,7 @@ async def upload_teacher_availability_document(
                 for page in pdf.pages:
                     tables = page.extract_tables()
                     for table in tables:
-                        header = [str(h).strip().lower() for h in table[0]] if table else []
+                        header = [column_name(h) for h in table[0]] if table else []
                         try:
                             day_idx = header.index("day_of_week")
                             start_idx = header.index("start_time")
@@ -229,8 +235,9 @@ async def upload_teacher_availability_document(
                 )
 
         # --- 3) KURUM ÇALIŞMA SAATLERİ ARASINDAKİ BOŞLUKLARI TÜRETME (INVERSE ALGORITHM) ---
-        WORK_START = time(8, 0)
-        WORK_END = time(19, 0)
+        hours = (await preferences(db, current_user.tenant_id)).get("hours", {})
+        WORK_START = time.fromisoformat(hours.get("start", "08:00"))
+        WORK_END = time.fromisoformat(hours.get("end", "19:00"))
 
         # Günlere göre (0-6) dolu saatleri grupla
         days_busy = {i: [] for i in range(7)}
@@ -245,6 +252,8 @@ async def upload_teacher_availability_document(
 
         free_records = []
         for day, intervals in days_busy.items():
+            if day not in hours.get("days", range(7)):
+                continue
             # Başlangıç saatine göre sırala
             intervals.sort(key=lambda x: x[0])
             
@@ -289,7 +298,7 @@ async def upload_teacher_availability_document(
             added_count += 1
 
         await db.commit()
-        return {"message": f"Ders programı analiz edildi. Dolu saatler hariç tutularak {added_count} adet boş müsaitlik zaman dilimi başarıyla türetilip kaydedildi."}
+        return {"message": f"Öğretmen için {added_count} boş saat aralığı kaydedildi."}
 
     except HTTPException:
         raise

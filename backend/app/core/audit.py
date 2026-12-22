@@ -19,6 +19,7 @@ class AuditLog(TenantIsolatedMixin, Base):
 
     id = Column(Uuid, primary_key=True, default=uuid.uuid4)
     user_id = Column(Uuid, nullable=False)
+    actor_role = Column(String(32))
     action = Column(String(32), nullable=False)
     path = Column(String(255), nullable=False)
     version = Column(String(64))
@@ -26,4 +27,5 @@ class AuditLog(TenantIsolatedMixin, Base):
 
 
 def record(db, user, action, path, version=None):
-    db.add(AuditLog(tenant_id=user.tenant_id, user_id=user.id, action=action, path=path, version=version))
+    db.add(AuditLog(tenant_id=user.tenant_id, user_id=user.id, actor_role=user.role.value,
+                    action=action, path=path, version=version))

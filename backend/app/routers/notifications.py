@@ -53,7 +53,7 @@ async def get_my_notifications(
     unread_only: bool = False,
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.OGRENCI, UserRole.VELI])),
+    current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI, UserRole.OGRENCI, UserRole.VELI])),
     db: AsyncSession = Depends(get_db_session),
 ):
     """Giriş yapan kullanıcının bildirimlerini listeler."""
@@ -73,7 +73,7 @@ async def get_my_notifications(
 @router.post("/device-token", status_code=status.HTTP_201_CREATED)
 async def register_device_token(
     payload: DeviceTokenCreate,
-    current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.OGRENCI, UserRole.VELI])),
+    current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI, UserRole.OGRENCI, UserRole.VELI])),
     db: AsyncSession = Depends(get_db_session),
 ):
     """
@@ -111,7 +111,7 @@ async def register_device_token(
 @router.patch("/{notification_id}/read", status_code=status.HTTP_200_OK)
 async def mark_notification_read(
     notification_id: uuid.UUID,
-    current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.OGRENCI, UserRole.VELI])),
+    current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI, UserRole.OGRENCI, UserRole.VELI])),
     db: AsyncSession = Depends(get_db_session),
 ):
     """Tek bir bildirimi okundu olarak işaretler."""
@@ -135,7 +135,7 @@ async def mark_notification_read(
 
 @router.patch("/read-all", status_code=status.HTTP_200_OK)
 async def mark_all_notifications_read(
-    current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.OGRENCI, UserRole.VELI])),
+    current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI, UserRole.OGRENCI, UserRole.VELI])),
     db: AsyncSession = Depends(get_db_session),
 ):
     """Kullanıcının tüm bildirimlerini tek seferde okundu olarak işaretler."""

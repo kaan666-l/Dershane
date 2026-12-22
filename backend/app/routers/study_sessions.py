@@ -33,6 +33,7 @@ from ..services import attendance, study_assignment
 from ..services.study_calendar import require_available
 from ..schemas.attendance import AttendanceInput, AttendanceItem, AttendanceRow
 from ..services.notification_service import create_notification
+from ..schemas.institution import Rules, preferences
 from ..models.notification import NotificationType
 router = APIRouter(prefix="/study-sessions", tags=["Study Sessions"])
 
@@ -188,7 +189,7 @@ async def approve_study_session(
 @router.delete("/{session_id}/cancel", response_model=StudySessionOut)
 async def cancel_study_session(
     session_id: uuid.UUID,
-    current_user: User = Depends(require_roles([UserRole.OGRENCI, UserRole.OGRETMEN, UserRole.MUDUR])),
+    current_user: User = Depends(require_roles([UserRole.OGRENCI, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.MUDUR])),
     db: AsyncSession = Depends(get_db_session),
 ) -> StudySessionOut:
     """Bir etüt seansını iptal eder."""
@@ -213,8 +214,11 @@ async def cancel_study_session(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Bu etüt zaten iptal edilmiş.")
 
     seconds_until_start = (study_session.start_datetime - datetime.now(timezone.utc)).total_seconds()
-    if seconds_until_start < 7200:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Etüt başlangıç saatine 2 saatten az kala iptal edilemez.")
+    hours = Rules(**(await preferences(db, current_user.tenant_id)).get("rules", {})).cancellation
+    if study_session.status not in (StudySessionStatus.PENDING, StudySessionStatus.CONFIRMED) or seconds_until_start <= 0:
+        raise HTTPException(400, "Başlamış veya tamamlanmış etüt iptal edilemez.")
+    if current_user.role != UserRole.MUDUR and seconds_until_start < hours * 3600:
+        raise HTTPException(400, f"İptal için başlangıca en az {hours} saat kalmalı.")
 
     study_session.status = StudySessionStatus.CANCELLED
     
@@ -276,9 +280,11 @@ async def take_attendance(
     if study_session.start_datetime > datetime.now(timezone.utc):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Henüz saati gelmemiş bir etüdün yoklaması alınamaz.")
 
-    await require_available(db, current_user.tenant_id, [study_session])
+    await require_available(db, current_user.tenant_id, [study_session], scheduling=False)
     study_session.status = payload.status
     study_session.attendance_status = attendance.LEGACY[payload.status]
+    if study_session.attendance_status == "absent":
+        await attendance.notify_absences(db, current_user.tenant_id, [(study_session.student_id, session_id)])
     return await commit_session(db, study_session, current_user.tenant_id)
 
 

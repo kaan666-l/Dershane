@@ -12,7 +12,9 @@ from ..schemas.study import StudyAssignment
 from .attendance import member_join, participant_id
 from .study_calendar import ISTANBUL, require_available, lesson_conflict
 
-WEEKLY_LIMIT = 10
+from ..schemas.institution import Rules, preferences
+from ..models.notification import NotificationType
+from .notification_service import notify
 
 
 def active_users(tenant, role):
@@ -43,6 +45,9 @@ async def options(db, actor):
 
 
 async def validate_slot(db, tenant, payload, ids, *, coaching=False):
+    rules = Rules(**(await preferences(db, tenant)).get("rules", {}))
+    if payload.end_datetime is None:
+        payload.end_datetime = payload.start_datetime + timedelta(minutes=rules.minutes)
     start, end = payload.start_datetime, payload.end_datetime
     local = start.astimezone(ISTANBUL)
     if local.date() != end.astimezone(ISTANBUL).date():
@@ -82,7 +87,7 @@ async def validate_slot(db, tenant, payload, ids, *, coaching=False):
     if await db.scalar(select(participant_id).select_from(Session).outerjoin(Member, member_join).where(
         *scope, participant_id.in_(ids), Session.start_datetime >= monday,
         Session.start_datetime < monday + timedelta(days=7),
-    ).group_by(participant_id).having(func.count() >= WEEKLY_LIMIT).limit(1)):
+    ).group_by(participant_id).having(func.count() >= rules.weekly).limit(1)):
         raise HTTPException(400, "Öğrencinin haftalık etüt kotası doldu.")
 
 
@@ -119,6 +124,10 @@ async def assign(db, actor, payload: StudyAssignment):
         await db.flush()
         if not payload.student_id:
             db.add_all(Member(tenant_id=tenant, session_id=session.id, student_id=i) for i in ids)
+        recipients = set(ids) | ({session.teacher_id} - {actor.id})
+        await notify(db, tenant, "session", recipients, "Görüşme planlandı" if coaching else "Etüt planlandı",
+                     f"{session.subject} · {session.start_datetime.astimezone(ISTANBUL):%d.%m.%Y %H:%M}",
+                     NotificationType.SESSION_APPROVED, session.id)
         result = {"id": session.id, "student_count": len(ids)}
         await db.commit()
         return result

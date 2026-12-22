@@ -12,6 +12,7 @@ from backend.app.dependencies import CurrentUser
 from .models import PracticeExam
 from .schemas import ExamInput, ExamResult, Resolution
 from .services import GuidanceService
+from ..schemas.institution import Rules, preferences
 from backend.app.guidance.models import StudentRiskLog
 from backend.app.guidance.schemas import RiskLogResponse
 
@@ -80,7 +81,8 @@ async def save_exam(data: ExamInput, user: User = Depends(require_roles(exam_sta
     ).with_for_update())
     if not student:
         raise HTTPException(404, "Aktif öğrenci bulunamadı.")
-    exam = PracticeExam(tenant_id=user.tenant_id, **data.model_dump())
+    rules = Rules(**(await preferences(db, user.tenant_id)).get("rules", {}))
+    exam = PracticeExam(tenant_id=user.tenant_id, divisor=rules.divisor, **data.model_dump())
     db.add(exam)
     try:
         await db.flush()
@@ -89,6 +91,6 @@ async def save_exam(data: ExamInput, user: User = Depends(require_roles(exam_sta
             raise HTTPException(409, "Bu isim ve tarihte bir deneme zaten var.") from exc
         raise
     recent = (await db.scalars(exam_list(user.tenant_id, student).limit(3))).all()
-    await GuidanceService.analyze_student_performance(db, user.tenant_id, student, recent)
+    await GuidanceService.analyze_student_performance(db, user.tenant_id, student, recent, rules)
     await db.commit()
     return exam

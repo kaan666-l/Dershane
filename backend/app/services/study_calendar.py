@@ -9,6 +9,7 @@ from sqlalchemy import or_, select
 
 from ..models.etut import ClassSchedule as Lesson, StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member
 from ..models.user import StudentProfile
+from ..schemas.institution import Hours, preferences
 from ..models import TeacherAvailability, TeacherLeave, TenantHoliday, User, UserRole
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
@@ -29,12 +30,15 @@ async def check_teacher(db, tenant, teacher_id, lock=False, allow_coach=True):
         raise HTTPException(404, "Aktif öğretmen bulunamadı.")
 
 
-def conflict(start, end, closures, windows):
+def conflict(start, end, closures, windows, hours=None):
     local = start.astimezone(ISTANBUL)
     finish = end.astimezone(ISTANBUL)
     day = local.date()
     if start >= end or finish.date() != day:
         return "Etüt aynı gün içinde başlayıp bitmeli."
+    if hours and (day.weekday() not in hours.days or local.time() < time.fromisoformat(hours.start)
+                  or finish.time() > time.fromisoformat(hours.end)):
+        return "Kurumun açık olduğu gün ve saatleri seçin."
     name = official_days(day.year, "public").get(day)
     if not name and finish.time() > time(13):
         name = official_days(day.year, "half_day").get(day)
@@ -55,7 +59,7 @@ def conflict(start, end, closures, windows):
     return None
 
 
-async def conflicts(db, tenant, slots):
+async def conflicts(db, tenant, slots, *, scheduling=True):
     # One batch per roster, regardless of group size.
     if not slots:
         return {}
@@ -63,9 +67,10 @@ async def conflicts(db, tenant, slots):
     first = min(start for _, start, _ in slots)
     last = max(end for _, _, end in slots)
     windows, closed, leaves = await calendar_data(db, tenant, teachers, first, last)
+    hours = Hours(**(await preferences(db, tenant)).get("hours", {})) if scheduling else None
     result = {}
     for teacher, start, end in slots:
-        reason = conflict(start, end, closed + leaves[teacher], windows[teacher])
+        reason = conflict(start, end, closed + leaves[teacher], windows[teacher], hours)
         if reason:
             result[teacher, start, end] = reason
     return result
@@ -75,8 +80,8 @@ def slot(session):
     return session.teacher_id, session.start_datetime, session.end_datetime
 
 
-async def require_available(db, tenant, sessions):
-    blocked = await conflicts(db, tenant, {slot(session) for session in sessions})
+async def require_available(db, tenant, sessions, *, scheduling=True):
+    blocked = await conflicts(db, tenant, {slot(session) for session in sessions}, scheduling=scheduling)
     if blocked:
         raise HTTPException(400, next(iter(blocked.values())))
 
@@ -141,6 +146,7 @@ async def openings(db, tenant, teacher, day, days, room=None, student=None):
         Session.start_datetime < last, Session.end_datetime > first, or_(*conditions))))
     lessons = (await db.scalars(select(Lesson).where(
         Lesson.tenant_id == tenant, or_(Lesson.teacher_id == teacher, Lesson.classroom_id.in_(rooms))))).all()
+    hours_rule = Hours(**(await preferences(db, tenant)).get("hours", {}))
     result = []
     weekly = defaultdict(list)
     for weekday, left, right in windows[teacher]:
@@ -151,10 +157,11 @@ async def openings(db, tenant, teacher, day, days, room=None, student=None):
             ranges.append((left, right))
     for index in range(days):
         date = day + timedelta(days=index)
-        if date in official_days(date.year, "public"):
+        if date.weekday() not in hours_rule.days or date in official_days(date.year, "public"):
             continue
-        midnight = datetime.combine(date, time.min, ISTANBUL)
         limit = time(13) if date in official_days(date.year, "half_day") else time(23, 59)
+        limit = min(limit, time.fromisoformat(hours_rule.end))
+        midnight = datetime.combine(date, time.fromisoformat(hours_rule.start), ISTANBUL)
         if student:
             midnight = max(midnight, datetime.now(ISTANBUL).replace(second=0, microsecond=0) + timedelta(minutes=1))
         busy = intervals + [(datetime.combine(date, r.start_time, ISTANBUL),
