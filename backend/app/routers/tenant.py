@@ -44,6 +44,7 @@ def settings_view(tenant):
         "identity": Identity(name=tenant.name, search_visible=tenant.search_visible, **prefs.get("identity", {})),
         "rules": Rules(**prefs.get("rules", {})),
         "hours": Hours(**prefs.get("hours", {})),
+        "working_hours_configured": "hours" in prefs,
         "privacy": Policy(**policies[-1]) if policies else Policy(),
         "finance": Finance(**prefs.get("finance", {})),
     }

@@ -1,6 +1,6 @@
 import api, { API_BASE } from './services/api';
 import { HomeworkList, PdfInput, StudentHomeworks } from './pages/Homework';
-import AccountCode from './pages/AccountCode';
+import PasswordReset from './pages/PasswordReset';
 import StudentTransfer from './pages/StudentTransfer';
 import Exams from './pages/Exams';
 import Finance from './pages/Finance';
@@ -149,6 +149,7 @@ function Panel({ me, changeAccount, updateMe }) {
   const [email, setEmail] = useState(me?.email || '');
   const [password, setPassword] = useState('');
   const [subdomain, setSubdomain] = useState('');
+  const [recovery, setRecovery] = useState(null);
   const [signingIn, setSigningIn] = useState(false);
   const currentRoles = me ? [roleNames[me.role]] : [];
   const hasRole = role => currentRoles.includes(role);
@@ -402,6 +403,7 @@ function Panel({ me, changeAccount, updateMe }) {
   const handleLogin = async (e) => {
     e.preventDefault();
     if (signingIn) return;
+    setRecovery(null);
     setSigningIn(true);
     try {
       const response = await fetch(`${API_BASE}/auth/login`, {
@@ -698,6 +700,8 @@ function Panel({ me, changeAccount, updateMe }) {
   });
 
   if (!isLoggedIn) {
+    if (recovery === 'active') return <PasswordReset dark={darkMode}
+      onExit={success => setRecovery(success ? 'done' : null)} />;
     return (
       <div className={`min-h-screen flex items-center justify-center p-4 ${darkMode ? 'scheme-dark bg-slate-950 text-white' : 'bg-slate-100 text-slate-900'}`}>
         <button
@@ -712,6 +716,9 @@ function Panel({ me, changeAccount, updateMe }) {
             <h1 className="text-3xl font-bold tracking-tight">Dershane</h1>
             <p className="mt-2 text-sm opacity-75">Kurum hesabınızla giriş yapın</p>
           </div>
+          {recovery === 'done' && <p role="status" className="mb-4 rounded-xl bg-emerald-500/10 p-3 text-sm">
+            Parolanız güncellendi. Yeni parolanızla giriş yapın.
+          </p>}
           <form onSubmit={handleLogin} className="space-y-4">
             <InstitutionSearch code={subdomain} onChange={setSubdomain} dark={darkMode} />
             <div>
@@ -743,7 +750,13 @@ function Panel({ me, changeAccount, updateMe }) {
               <LogIn className="w-4 h-4" /> Giriş Yap
             </button>
           </form>
-          <AccountCode email={email} subdomain={subdomain} onDone={() => setPassword('')} />
+          <button type="button" className="mt-5 w-full text-sm font-medium text-indigo-700 in-[.scheme-dark]:text-indigo-300"
+            disabled={signingIn} onClick={() => {
+              setPassword('');
+              setEmail('');
+              setSubdomain('');
+              setRecovery('active');
+            }}>Şifremi unuttum / Parola yenile</button>
         </div>
       </div>
     );

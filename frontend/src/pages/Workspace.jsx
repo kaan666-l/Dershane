@@ -125,7 +125,7 @@ export function Profile({ me, role, students, dark }) {
       </div>)}
     </dl>
     <Privacy />
-    {me.email_verified ? <p className="text-sm">E-posta doğrulandı.</p> : <AccountCode verify />}
+    {me.email_verified ? <p className="text-sm">E-posta doğrulandı.</p> : <AccountCode />}
     {students?.length > 0 && <div className="border-t border-slate-500/20 pt-4 space-y-2">
       <h2 className="font-bold">Bağlı öğrenciler</h2>
       {students.map(s => <p key={s.id}>{s.first_name} {s.last_name} {(s.class_branch || s.classroom_name) && '· ' + (s.class_branch || s.classroom_name)}</p>)}

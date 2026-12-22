@@ -1,21 +1,24 @@
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, EmailStr, Field
+from fastapi.responses import JSONResponse
+from limits import RateLimitItemPerMinute
+from pydantic import BaseModel, EmailStr, Field, SecretStr
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.audit import record
 from backend.app.core.jwt import create_access_token
-from backend.app.core.throttle import per_minute
+from backend.app.core.throttle import limiter, per_minute
 from backend.app.database import bind_tenant, get_db_session
 from backend.app.dependencies import CurrentUser
 from backend.app.models import Tenant, User, UserRole
 from backend.app.schemas import Token, UserLogin, UserRegister
 from backend.app.security import hash_password, verify_password
-from backend.app.services.account_grants import consume, issue
+from backend.app.services.account_grants import consume, issue, verify_reset_code
 from backend.app.services.notification_service import _send_real_email, system_smtp_config
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -68,8 +71,20 @@ class Code(BaseModel):
     code: str = Field(min_length=1, max_length=128)
 
 
-class Reset(Code):
-    password: str = Field(min_length=12, max_length=128)
+class RecoveryCode(RecoveryRequest):
+    code: str = Field(max_length=128)
+
+
+class Reset(BaseModel):
+    reset_token: str = Field(default="", max_length=128, repr=False)
+    password: SecretStr
+
+
+def limit_recovery(email: str, step: str, count: int):
+    # Count every submitted address before lookup, including ambiguous or unknown accounts.
+    key = sha256(email.strip().lower().encode()).hexdigest()
+    if not limiter.limiter.hit(RateLimitItemPerMinute(count), "password-reset", step, key):
+        raise HTTPException(429, "Çok fazla istek. Lütfen daha sonra tekrar deneyin.")
 
 
 async def lookup(db: AsyncSession, data: UserLogin | RecoveryRequest):
@@ -88,6 +103,8 @@ async def lookup(db: AsyncSession, data: UserLogin | RecoveryRequest):
         )
         if code:
             stmt = stmt.where(Tenant.subdomain == code)
+        if isinstance(data, RecoveryRequest):
+            stmt = stmt.with_for_update(of=User)
         user = await db.scalar(stmt)
 
     return user
@@ -151,22 +168,42 @@ async def logout(response: Response, user: CurrentUser, db: AsyncSession = Depen
 @router.post("/forgot-password", status_code=202, dependencies=[per_minute(5)])
 async def forgot_password(request: Request, data: RecoveryRequest, tasks: BackgroundTasks,
                           db: AsyncSession = Depends(get_db_session)):
+    limit_recovery(data.email, "send", 3)
     user = await lookup(db, data)
     config = system_smtp_config()
     if config and user and user.is_active:
         code = await issue(db, user, "reset")
+        await db.commit()  # Release the user lock before the background delivery starts.
         tasks.add_task(_send_real_email, user.email, "Parola yenileme",
                        "15 dakika geçerli yenileme kodunuz\n" + code, config)
-    return {"message": "Hesap eşleşir ve e-posta hizmeti açıksa yenileme kodu gönderilir."}
+    return {"message": "Hesap eşleşir ve posta hizmeti açıksa doğrulama kodu gönderilir. Kod 15 dakika geçerlidir."}
+
+
+@router.post("/password-reset/verify", dependencies=[per_minute(15)])
+async def verify_password_code(data: RecoveryCode, response: Response, db: AsyncSession = Depends(get_db_session)):
+    limit_recovery(data.email, "verify", 8)
+    user = await lookup(db, data)
+    token = await verify_reset_code(db, user, data.code.strip()) if user and user.is_active else None
+    await db.commit()  # Commit the attempt counter or token rotation before sending the response.
+    if not token:
+        return JSONResponse(status_code=400, content={
+            "detail": "Kod geçersiz veya süresi dolmuş. Lütfen kontrol edip tekrar deneyin."})
+    response.headers["Cache-Control"] = "no-store"
+    return {"reset_token": token}
 
 
 @router.post("/reset-password", status_code=204, dependencies=[per_minute(5)])
-async def reset_password(request: Request, data: Reset, db: AsyncSession = Depends(get_db_session)):
-    user, _ = await consume(db, data.code, "reset")
+async def reset_password(response: Response, data: Reset, db: AsyncSession = Depends(get_db_session)):
+    password = data.password.get_secret_value()
+    if not 12 <= len(password) <= 128:
+        raise HTTPException(422, "Parola 12 ile 128 karakter arasında olmalı.")
+    user, _ = await consume(db, data.reset_token, "reset")
     record(db, user, "POST", "/auth/reset-password")
-    user.password_hash = hash_password(data.password)
+    user.password_hash = hash_password(password)
     user.session_version += 1
     user.fcm_token = None
+    await db.commit()
+    response.delete_cookie("dershane_refresh", path="/auth/refresh")
 
 
 @router.post("/request-verification", status_code=202, dependencies=[per_minute(5)])

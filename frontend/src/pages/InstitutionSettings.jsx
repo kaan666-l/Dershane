@@ -21,7 +21,7 @@ const hint = 'mt-1.5 block text-xs font-normal leading-5 opacity-75';
 const days = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
 const providers = [
   ['Gmail', 'smtp.gmail.com', 587], ['Yandex Mail', 'smtp.yandex.com', 465],
-  ['Outlook / Microsoft 365', 'smtp.office365.com', 587], ['Diğer (Özel Sunucu)', '', 587],
+  ['Microsoft 365', 'smtp.office365.com', 587], ['Diğer (Özel Sunucu)', '', 587],
 ];
 const events = [
   ['absence', 'Devamsızlık', 'Öğrenci yok yazıldığında velisine haber ver.'],
@@ -32,9 +32,11 @@ const events = [
   ['risk', 'Başarı düşüşü', 'Yeni uyarıları rehberlik ekibine ve koçlara ilet.'],
 ];
 
-function Toggle({ title, help, checked, change }) {
+function Toggle({ title, help, checked, change, channel }) {
   return <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
-    <span className="font-semibold">{title}<small className={hint}>{help}</small></span>
+    <span className="font-semibold">{title}
+      <small className={hint}>{help}</small>
+      {channel && <span className="mt-2 inline-block rounded-md bg-indigo-500/10 px-2 py-1 text-xs font-medium text-indigo-800 in-[.scheme-dark]:text-indigo-200">{channel}</span>}</span>
     <input type="checkbox" role="switch" aria-label={title} checked={checked} onChange={e => change(e.target.checked)}
       className="h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-400 p-1 before:block before:size-4 before:rounded-full before:bg-white before:transition-transform checked:bg-indigo-600 checked:before:translate-x-5" />
   </label>;
@@ -81,6 +83,9 @@ function EmailSettings({ d, saved, change, field, test, dirty }) {
           aria-pressed={current < 0 ? i === 3 && technical : i === current}
           onClick={() => { change({ host, port, password: '' }); setTechnical(!host); }}>{name}</button>)}
       </div>
+      {d.host === 'smtp.office365.com' && <p className={hint}>
+        Bu ayar, uygulama şifresiyle gönderime izin veren kurum hesapları içindir. Kişisel Outlook.com hesapları desteklenmiyor.
+      </p>}
       <div className={grid}>
         {field('sender', 'Gönderen Adı', 'Boş bırakırsanız kurum adınız kullanılır.', { maxLength: 100 })}
         {field('email', 'Kurum E-posta Adresi', 'Gönderim yapacak hesabın adresini yazın.', { type: 'email', required: true })}
@@ -106,9 +111,12 @@ function EmailSettings({ d, saved, change, field, test, dirty }) {
     <p className={hint}>{dirty ? 'Denemeden önce değişiklikleri kaydedin.' : 'Deneme yalnızca kendi giriş adresinize gider.'}</p>
     {testResult && !dirty && <p role="status" className="font-medium">{testResult}</p>}
     <h3 className="border-t border-slate-500/25 pt-5 font-bold">Bildirim tercihleri</h3>
+    <p className="text-sm opacity-80">Her seçeneğin yanında bildirimin hangi yolla iletildiği gösterilir.</p>
     <div className="divide-y divide-slate-500/20">{events.map(([key, title, help]) =>
       <Toggle key={key} title={title} help={help} checked={d.events[key]}
+        channel={key === 'missing' ? 'Uygulama içi + E-posta / Cihaz bildirimi' : 'Uygulama içi bildirim'}
         change={on => change({ events: { ...d.events, [key]: on } })} />)}</div>
+    <p className={hint}>Uygulama içi bildirimler bildirim kutusunda görünür. Eksik ödevde ayrıca gönderim hesabı hazırsa e-posta, kayıtlı cihaz varsa cihaz bildirimi denenir.</p>
   </div>;
 }
 
@@ -149,6 +157,7 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const dirty = file !== undefined || (d !== null && JSON.stringify(d) !== JSON.stringify(data[tab]));
+  const canSave = dirty || (tab === 'hours' && !data?.working_hours_configured);
   const teachers = staff.filter(s => (s.roles.includes('öğretmen') || s.roles.includes('öğrenci koçu')) && s.active !== false);
 
   useEffect(() => {
@@ -206,7 +215,7 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
   }
   async function save(e) {
     e.preventDefault();
-    if (!dirty || busy) return;
+    if (!canSave || busy) return;
     setError('');
     setMessage('');
     if (tab === 'email' && d.custom && !d.host) return setError('E-posta sağlayıcınızı seçin veya özel sunucu adresini yazın.');
@@ -310,6 +319,16 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
           {number('critical', 'Kritik uyarı (%)', 'Yüksek uyarı oranına eşit veya daha büyük olmalı.', 1, 100)}
         </div>}
         {tab === 'hours' && <>
+          {!data.working_hours_configured && <aside className="space-y-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-4">
+            <h3 className="font-semibold">Kurum çalışma saatleri henüz belirlenmedi.</h3>
+            <p className="leading-6">Uygun saatler tüm gün (00:00–23:59) aranır. Ders programı aktarılırken 08:00–19:00 kullanılır.
+              İkisinde de aynı saatleri kullanmak için gün ve saatlerinizi kaydedin.</p>
+            <button type="button" className="rounded-lg border border-amber-500/60 px-3 py-2 text-left font-semibold"
+              onClick={() => change({ days: [0, 1, 2, 3, 4, 5], start: '09:00', end: '19:00' })}>
+              Tipik Saatleri Uygula (Pzt–Cmt, 09:00–19:00)
+            </button>
+            <p className="text-xs">Bu düğme yalnızca formu doldurur. Onaylamak için Kaydet’e basın.</p>
+          </aside>}
           <h3 className="font-semibold">Açık olunan günler</h3>
           <div className="flex flex-wrap gap-2">{days.map((day, i) =>
             <button key={day} type="button" aria-pressed={d.days.includes(i)}
@@ -354,7 +373,7 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
           {error && <p role="alert" className="text-rose-600 in-[.scheme-dark]:text-rose-300">{error}</p>}
           {message && <p role="status" className="text-emerald-700 in-[.scheme-dark]:text-emerald-300">{message}</p>}
         </div>
-        <button type="submit" className={action + ' inline-flex items-center gap-2'} disabled={!dirty || busy}>
+        <button type="submit" className={action + ' inline-flex items-center gap-2'} disabled={!canSave || busy}>
           <Check size={17} />{busy ? 'İşlem sürüyor…' : 'Kaydet'}
         </button>
       </div>
