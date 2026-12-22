@@ -68,6 +68,44 @@ export default function Workspace({ me, role, dark, toggle, active, go, logout, 
   </div>;
 }
 
+function Privacy() {
+  const [state, setState] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get('/users/me/privacy', { signal: controller.signal })
+      .then(res => setState(res.data))
+      .catch(() => { if (!controller.signal.aborted) setError('Bilgilendirme alınamadı.'); });
+    return () => controller.abort();
+  }, []);
+
+  async function change() {
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api.post('/users/me/privacy', { version: state.version, accepted: !state.accepted });
+      setState(res.data);
+    } catch {
+      setError('Tercih kaydedilemedi. Sayfayı yenileyip tekrar deneyin.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="space-y-3 border-t border-slate-500/30 pt-4 text-sm">
+    <h2 className="text-base font-semibold">KVKK bilgilendirmesi</h2>
+    {error && <p role="alert">{error}</p>}
+    {state && <>
+      <p className="max-w-3xl leading-6">{state.notice}</p>
+      {state.changed_at && <p role="status">{state.accepted ? 'Onaylandı' : 'Onay geri alındı'} · {new Date(state.changed_at).toLocaleString('tr-TR')}</p>}
+      <button disabled={busy} onClick={change} className="rounded-xl bg-indigo-600 px-4 py-2 text-white disabled:opacity-50">
+        {state.accepted ? 'Onayı geri al' : 'Bilgilendirmeyi okudum'}
+      </button>
+    </>}
+  </section>;
+}
+
 export function Profile({ me, role, students, dark }) {
   const fields = [['Ad soyad', me.first_name + ' ' + me.last_name], ['E-posta', me.email],
     ['Rol', role], ['Kurum', me.tenant_name], ['Hesap durumu', me.is_active ? 'Aktif' : 'Pasif'],
@@ -79,6 +117,7 @@ export function Profile({ me, role, students, dark }) {
         <dt className="text-sm opacity-70">{label}</dt><dd className="font-semibold break-words">{value}</dd>
       </div>)}
     </dl>
+    <Privacy />
     {me.email_verified ? <p className="text-sm">E-posta doğrulandı.</p> : <AccountCode verify />}
     {students?.length > 0 && <div className="border-t border-slate-500/20 pt-4 space-y-2">
       <h2 className="font-bold">Bağlı öğrenciler</h2>
