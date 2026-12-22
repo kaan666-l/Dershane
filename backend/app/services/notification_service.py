@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import socket
+import ssl
 import uuid
 from dataclasses import dataclass
 from email.message import EmailMessage
@@ -53,7 +54,7 @@ class SmtpConfig:
 async def validate_server(host, port):
     invalid = HTTPException(422, "Yalnızca genel erişime açık bir posta sunucusu ve 465 veya 587 bağlantısı kullanın.")
     if (port not in (465, 587) or not host or len(host) > 253
-            or not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9-]{0,62}\.)+[A-Za-z0-9-]{1,63}", host)
+            or not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9-]{0,62}\.)+[A-Za-z][A-Za-z0-9-]{1,62}", host)
             or host.lower().endswith((".local", ".localhost", ".internal"))):
         raise invalid
     try:
@@ -137,7 +138,10 @@ async def _send_real_email(email: str, subject: str, message: str, config: SmtpC
         return "Giriş reddedildi. Normal parolanız yerine uygulama şifresini kullanın ve gönderim iznini kontrol edin."
     except HTTPException as exc:
         return exc.detail
-    except Exception:
+    except Exception as exc:
+        # The initial TLS handshake can be wrapped in SMTPConnectError.
+        if isinstance(exc, ssl.SSLCertVerificationError) or isinstance(exc.__cause__, ssl.SSLCertVerificationError):
+            return "Posta sunucusunun sertifikası doğrulanamadı. Sunucu adresini ve sağlayıcının ayarlarını kontrol edin."
         logger.error("E-posta gönderimi başarısız oldu.")
         return "E-posta gönderilemedi. Bağlantı ayarlarını ve gönderim iznini kontrol edin."
     finally:

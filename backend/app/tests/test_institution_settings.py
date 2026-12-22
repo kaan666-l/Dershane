@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 from PIL import Image
+from openpyxl import Workbook
 from sqlalchemy import text
 
 from backend.app.services import homework_files, notification_service
@@ -201,6 +202,47 @@ async def test_consent_versions_and_filtered_export(portal):
     assert (await api.patch(SETTINGS, json=dict(privacy=future))).status_code == 200
     await login(2)
     assert (await api.get(url)).json()["accepted"]
+
+
+async def test_unconfigured_hours_and_saved_program_limits(portal):
+    api, login, ids, _ = portal
+    day = "2024-06-03"  # Monday
+    params = dict(teacher_id=ids[0], day=day, include_settings=True)
+    url = "/availability/openings"
+    initial = (await api.get(SETTINGS)).json()
+    assert initial["working_hours_configured"] is False
+    assert (await api.get(url, params=params)).json() == {
+        "working_hours_configured": False, "slots": [dict(day=day, start="00:00", end="23:59")]}
+    hours = dict(days=list(range(6)), start="09:00", end="19:00")
+    assert (await api.patch(SETTINGS, json=dict(hours=hours))).status_code == 200
+    assert (await api.get(SETTINGS)).json()["working_hours_configured"] is True
+    book = Workbook()
+    book.active.append(["Gün", "Başlangıç", "Bitiş"])
+    book.active.append([0, "11:00", "12:00"])
+    content = BytesIO()
+    book.save(content)
+    uploaded = await api.post("/availability/upload-document/" + ids[0],
+                              files={"file": ("ders.xlsx", content.getvalue())})
+    assert uploaded.status_code == 201
+    windows = (await api.get("/availability/", params=dict(teacher_id=ids[0]))).json()
+    assert {w["day_of_week"] for w in windows} == set(range(6))
+    assert all("09:00:00" <= w["start_time"] < w["end_time"] <= "19:00:00" for w in windows)
+    result = (await api.get(url, params=params)).json()
+    assert result == {"working_hours_configured": True, "slots": [
+        dict(day=day, start="09:00", end="11:00"), dict(day=day, start="12:00", end="19:00")]}
+    assert not (await api.get(url, params=dict(params, day="2024-06-09"))).json()["slots"]
+    target = dict(teacher_id=ids[0], student_id=ids[2], subject="Fen")
+    assert (await api.post(ASSIGN, json=dict(target, **interval(day, "08:00", "09:00")))).status_code == 400
+    assert (await api.post(ASSIGN, json=dict(target, **interval(day, "18:00", "19:00")))).status_code == 201
+    await login(2)
+    future = datetime.now(ISTANBUL).date() + timedelta(days=2)
+    while future.weekday() == 6 or future in official_days(future.year, "public"):
+        future += timedelta(days=1)
+    booking = dict(teacher_id=ids[0], subject="Fen")
+    assert (await api.post("/study-sessions/book", json=dict(booking, **interval(future, "18:01", "19:01")))).status_code == 400
+    assert (await api.post("/study-sessions/book", json=dict(booking, **interval(future)))).status_code == 201
+    await login(5)
+    assert (await api.get(SETTINGS)).json()["working_hours_configured"] is False
 
 
 async def test_scheduling_hours_duration_quota_and_attendance(portal):

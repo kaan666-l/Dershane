@@ -73,7 +73,7 @@ async def booking_teachers(actor: User = Depends(require_roles([UserRole.OGRENCI
 
 @router.get("/openings")
 async def available_hours(
-    teacher_id: uuid.UUID, day: date, days: int = Query(1, ge=1, le=7), classroom_id: uuid.UUID | None = None,
+    teacher_id: uuid.UUID, day: date, include_settings: bool = False, days: int = Query(1, ge=1, le=7), classroom_id: uuid.UUID | None = None,
     actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.OGRENCI])),
     db: AsyncSession = Depends(get_db_session),
 ):
@@ -83,8 +83,11 @@ async def available_hours(
     if classroom_id and (actor.role == UserRole.OGRENCI or not await db.scalar(select(Classroom.id).where(
         Classroom.tenant_id == actor.tenant_id, Classroom.id == classroom_id, Classroom.is_deleted.is_(False)))):
         raise HTTPException(404, "Derslik bulunamadı.")
-    return await openings(db, actor.tenant_id, teacher_id, day, days, classroom_id,
-                          actor.id if actor.role == UserRole.OGRENCI else None)
+    slots, configured = await openings(db, actor.tenant_id, teacher_id, day, days, classroom_id,
+                                       actor.id if actor.role == UserRole.OGRENCI else None)
+    if include_settings:
+        return {"slots": slots, "working_hours_configured": configured}
+    return slots
 
 
 @router.get("/check")

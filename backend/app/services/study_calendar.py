@@ -146,7 +146,8 @@ async def openings(db, tenant, teacher, day, days, room=None, student=None):
         Session.start_datetime < last, Session.end_datetime > first, or_(*conditions))))
     lessons = (await db.scalars(select(Lesson).where(
         Lesson.tenant_id == tenant, or_(Lesson.teacher_id == teacher, Lesson.classroom_id.in_(rooms))))).all()
-    hours_rule = Hours(**(await preferences(db, tenant)).get("hours", {}))
+    prefs = await preferences(db, tenant)
+    hours_rule = Hours(**prefs.get("hours", {}))
     result = []
     weekly = defaultdict(list)
     for weekday, left, right in windows[teacher]:
@@ -178,4 +179,4 @@ async def openings(db, tenant, teacher, day, days, room=None, student=None):
                 cursor = max(cursor, end.astimezone(ISTANBUL))
                 if cursor >= finish:
                     break
-    return result
+    return result, "hours" in prefs
