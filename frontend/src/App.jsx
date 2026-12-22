@@ -1,6 +1,7 @@
 import api, { API_BASE } from './services/api';
 import { HomeworkList, PdfInput, StudentHomeworks } from './pages/Homework';
 import AccountCode from './pages/AccountCode';
+import Exams from './pages/Exams';
 import Finance from './pages/Finance';
 import Notifications from './pages/Notifications';
 import InstitutionSettings from './pages/InstitutionSettings';
@@ -160,7 +161,7 @@ function Panel({ me, changeAccount }) {
   const scope = me ? `${me.tenant_id}:${me.id}` : '';
   const [activeTab, setActiveTab] = useState(() => {
     const saved = sessionStorage.getItem(`studyTab:${scope}`);
-    if (saved === 'profile') return saved;
+    if (saved === 'profile' || saved === 'exams') return saved;
     if (saved === 'weekly' && (isTeacher || isMudur || isStudent || isParent)) return saved;
     if (saved === 'finance' && isParent) return saved;
     if (saved === 'students' && !isParent && !isStudent) return saved;
@@ -822,6 +823,7 @@ function Panel({ me, changeAccount }) {
               </div>
             )}
 
+            {activeTab === 'exams' && person && <Exams key={person.id} studentId={person.id} />}
             {activeTab === 'attendance' && person && (
               <AttendanceHistory key={person.id} studentId={person.id} childId={childId} dark={darkMode} />
             )}
@@ -912,6 +914,7 @@ function Panel({ me, changeAccount }) {
         {activeTab === 'studyAttendance' && attendanceUser && (
           <StudyAttendance userId={attendanceUser} dark={darkMode} coach={isCoach} teacher={isTeacher} />
         )}
+        {activeTab === 'exams' && <Exams students={students} />}
         {activeTab === 'dashboard' && (
           <section className="space-y-6">
             <h1 className="text-3xl font-bold">Genel Bakış</h1>
