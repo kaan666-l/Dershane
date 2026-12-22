@@ -9,16 +9,17 @@ export function endTime(start, minutes) {
 }
 
 export function Openings({ minutes, teacher, day, room, choose }) {
-  const [rows, setRows] = useState(null);
+  const [suggestions, setSuggestions] = useState(null);
+  const rows = suggestions?.slots;
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   async function show() {
     setLoading(true);
     setFailed(false);
-    setRows(null);
+    setSuggestions(null);
     try {
-      const { data } = await api.get('/availability/openings', { params: { teacher_id: teacher, day, classroom_id: room || undefined } });
-      setRows(data);
+      const { data } = await api.get('/availability/openings', { params: { include_settings: true, teacher_id: teacher, day, classroom_id: room || undefined } });
+      setSuggestions(data);
     } catch {
       setFailed(true);
     } finally {
@@ -30,6 +31,9 @@ export function Openings({ minutes, teacher, day, room, choose }) {
       {loading ? 'Kontrol ediliyor…' : 'Müsait Saatleri Göster'}
     </button>
     {failed && 'Saatler alınamadı. Tekrar deneyin.'}
+    {suggestions?.working_hours_configured === false && <p className="basis-full text-xs opacity-80">
+      Kurum çalışma saatleri henüz belirlenmedi. Uygun saatler tüm gün içinde aranıyor.
+    </p>}
     {rows?.length === 0 && 'Seçilen gün için uygun aralık yok.'}
     {rows?.map(s => <button type="button" className="rounded-lg bg-emerald-500/15 px-3 py-2 tabular-nums" key={s.start}
       onClick={() => {
