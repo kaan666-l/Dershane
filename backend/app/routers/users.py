@@ -262,15 +262,32 @@ async def deactivate_student(
 ):
     if user_id == current_user.id:
         raise HTTPException(409, "Kendi hesabınızı pasifleştiremezsiniz.")
+    await set_student_active(db, current_user.tenant_id, user_id, False)
+
+
+@router.patch("/{user_id}/reactivate", status_code=status.HTTP_204_NO_CONTENT)
+async def reactivate_student(
+    user_id: uuid.UUID,
+    current_user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    await set_student_active(db, current_user.tenant_id, user_id, True)
+
+
+async def set_student_active(db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, active: bool):
     student = await db.scalar(select(User).where(
-        User.id == user_id, User.tenant_id == current_user.tenant_id, User.is_deleted.is_(False),
+        User.id == user_id, User.tenant_id == tenant_id, User.is_deleted.is_(False),
     ).with_for_update())
     if student is None:
         raise HTTPException(404, "Öğrenci bulunamadı.")
     if student.role != UserRole.OGRENCI:
-        raise HTTPException(409, "Yalnızca öğrenci hesapları pasifleştirilebilir.")
-    student.is_active = False
-    await db.commit()
+        raise HTTPException(409, "Yalnızca öğrenci hesaplarının durumu değiştirilebilir.")
+    if student.is_active != active:
+        student.is_active = active
+        student.session_version += 1
+        if not active:
+            student.fcm_token = None
+        await db.commit()
 
 
 @router.patch("/{user_id}/role", response_model=UserOut)

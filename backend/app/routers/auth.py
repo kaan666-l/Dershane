@@ -93,6 +93,7 @@ async def login(request: Request, data: UserLogin, db: AsyncSession = Depends(ge
         subject=str(user.id),
         tenant_id=str(user.tenant_id),
         role=user.role.value,
+        session_version=user.session_version,
     )
 
     return Token(
