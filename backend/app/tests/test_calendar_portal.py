@@ -25,10 +25,10 @@ pytestmark = pytest.mark.asyncio
 async def portal(monkeypatch):
     async with account_fixture(monkeypatch) as (app, conn, ids, password, _, _):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as api:
-            async def login(index):
+            async def login(index, code=None):
                 api.headers.pop("Authorization", None)
                 response = await api.post("/auth/login", json={
-                    "email": email_for(ids[index]), "password": password,
+                    "email": email_for(ids[index]), "password": password, "subdomain": code,
                 })
                 assert response.status_code == 200
                 api.headers["Authorization"] = "Bearer " + response.json()["access_token"]
@@ -497,6 +497,30 @@ async def test_coach_meeting_and_attendance(portal):
     await scope(conn, tenant)
     payroll = await PayrollService.calculate_teacher_payroll(conn, tenant, ids[4], 1)
     assert payroll["completed_lessons_count"] == 0
+
+
+async def test_hidden_institution_still_accepts_code(portal):
+    api, login, _, _ = portal
+    url = "/tenants/me/visibility"
+    code = UUID((await api.get("/users/me")).json()["tenant_id"]).hex
+
+    async def visible():
+        rows = (await api.get("/auth/institutions?q=Fixture")).json()
+        return any(r["code"] == code for r in rows)
+
+    assert await visible()
+    assert (await api.patch(url, json={"search_visible": False})).status_code == 200
+    assert not await visible()
+    await login(1, code)
+    assert (await api.get(url)).json() == {"search_visible": False}
+    await login(5)
+    assert (await api.get(url)).json() == {"search_visible": True}
+    await login(0)
+    assert (await api.patch(url, json={"search_visible": True})).status_code == 403
+    assert not await visible()
+    await login(1)
+    assert (await api.patch(url, json={"search_visible": True})).status_code == 200
+    assert await visible()
 
 
 async def test_public_institution_prefix_and_permissions(portal):

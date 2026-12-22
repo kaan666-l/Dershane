@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import api from '../services/api';
 import CalendarSettings from './CalendarSettings';
 
-const tabs = ['Müsaitlik & Tatil', 'Derslikler', 'Veli bağlantısı', 'E-posta'];
+const tabs = ['Müsaitlik & Tatil', 'Derslikler', 'Veli bağlantısı', 'E-posta', 'Görünürlük'];
+const visibility = '/tenants/me/visibility';
 const smtp = '/tenants/me/smtp-settings';
 const action = 'rounded-xl bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50';
 
@@ -18,17 +19,18 @@ export default function InstitutionSettings({ dark, staff, students }) {
   const field = `mt-1 block w-full rounded-xl border p-2.5 text-sm ${dark ? 'bg-slate-950 border-slate-700' : 'bg-white border-slate-300'}`;
   const rooms = tab === 'Derslikler';
   const mail = tab === 'E-posta';
+  const directory = tab === 'Görünürlük';
 
   useEffect(() => {
-    if (!rooms && !mail) return;
+    if (!rooms && !mail && !directory) return;
     const controller = new AbortController();
-    api.get(rooms ? '/classrooms/' : smtp, { signal: controller.signal }).then(res => {
+    api.get(rooms ? '/classrooms/' : directory ? visibility : smtp, { signal: controller.signal }).then(res => {
       if (!controller.signal.aborted) setData(res.data);
     }).catch(() => {
       if (!controller.signal.aborted) setError('Ayarlar alınamadı. Yeniden denemek için sekmeye tıklayın.');
     });
     return () => controller.abort();
-  }, [rooms, mail, version]);
+  }, [rooms, mail, directory, version]);
 
   async function submit(event) {
     event.preventDefault();
@@ -42,6 +44,10 @@ export default function InstitutionSettings({ dark, staff, students }) {
         const created = await api.post('/classrooms/', { ...fields, name: fields.name.trim() });
         setData(old => [...old, created.data]);
         setMessage('Derslik eklendi.');
+      } else if (directory) {
+        const result = await api.patch(visibility, { search_visible: fields.visible === 'on' });
+        setData(result.data);
+        setMessage('Görünürlük kaydedildi.');
       } else if (mail) {
         const clear = event.nativeEvent.submitter?.value === 'clear';
         if (clear) {
@@ -78,8 +84,16 @@ export default function InstitutionSettings({ dark, staff, students }) {
     <div className={`space-y-4 rounded-2xl border p-6 ${dark ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white'}`}>
       {error && <p role="alert" className="text-rose-500">{error}</p>}
       {message && <p role="status" className="text-emerald-500">{message}</p>}
-      {(rooms || mail) && !data && !error && <p>Yükleniyor…</p>}
+      {(rooms || mail || directory) && !data && !error && <p>Yükleniyor…</p>}
       {tab === tabs[0] && <CalendarSettings teachers={teachers} dark={dark} />}
+      {directory && data && <form onSubmit={submit} key={String(data.search_visible)} className="space-y-4">
+        <label className="flex items-center gap-3 font-medium">
+          <input type="checkbox" name="visible" defaultChecked={data.search_visible} disabled={saving} />
+          Kurum adını giriş ekranındaki aramada göster
+        </label>
+        <p className="text-sm opacity-80">Gizli kurumlara kurum koduyla giriş yapılabilir.</p>
+        <button disabled={saving} className={action}>Görünürlüğü kaydet</button>
+      </form>}
       {rooms && data && <>
         <form onSubmit={submit}>
           <fieldset disabled={saving} className="grid items-end gap-3 md:grid-cols-4">
