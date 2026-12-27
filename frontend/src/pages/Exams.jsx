@@ -66,7 +66,7 @@ function Results({ studentId, editable, divisor }) {
       {topics.map(i => <div key={i} className="grid grid-cols-3 items-end gap-2 sm:grid-cols-[2fr_1fr_1fr_1fr_auto]">
         <label className="col-span-3 sm:col-span-1">Ders ve konu<input className={field} name={'topic' + i} maxLength={100} required /></label>
         {Object.entries(counts).map(([name, label]) => <label key={name}>{label}
-          <input className={field} type="number" name={name + i} min="0" max="500" required defaultValue="0" />
+          <input className={field + ' tabular-nums'} type="number" name={name + i} min="0" max="500" required defaultValue="0" />
         </label>)}
         {topics.length > 1 && <button type="button" onClick={() => setTopics(topics.filter(t => t !== i))} className="p-2 text-sm">Kaldır</button>}
       </div>)}
@@ -81,11 +81,11 @@ function Results({ studentId, editable, divisor }) {
     {rows?.map(row => <article key={row.id} className={card}>
       <header className="flex flex-wrap justify-between gap-3">
         <strong className="break-all">{row.title} · {row.exam_date.split('-').reverse().join('.')}</strong>
-        <span>{row.net.toLocaleString('tr-TR')} net · %{row.percent.toFixed(1)} net oranı</span>
+        <span className="tabular-nums">{row.net.toLocaleString('tr-TR')} net · %{row.percent.toFixed(1)} net oranı</span>
       </header>
       {row.topics.map(t => <div key={t.topic} className="flex flex-wrap justify-between gap-2 border-t border-slate-500/20 pt-3 text-sm">
         <span className="break-all">{t.topic}</span>
-        <span>{t.correct} D · {t.wrong} Y · {t.blank} B · {(t.correct - t.wrong / row.divisor).toLocaleString('tr-TR')} net</span>
+        <span className="tabular-nums">{t.correct} D · {t.wrong} Y · {t.blank} B · {(t.correct - t.wrong / row.divisor).toLocaleString('tr-TR')} net</span>
       </div>)}
     </article>)}
   </>;
