@@ -1,1 +1,44 @@
 @import "tailwindcss";
+
+/* Ortak tasarım değişkenleri. Tailwind'in kendi renkleri değişmez, bu adları kullanmayan ekranlar etkilenmez. */
+@theme {
+  --color-surface: #ffffff;
+  --color-line: #e2e8f0;
+  --color-line-strong: #7c8aa0;
+  --color-ink: #0f172a;
+  --color-ink-muted: #475569;
+  --color-accent: #0047ab;
+  --color-accent-hover: #003a8c;
+  --color-accent-soft: #e8f0fb;
+  --color-accent-text: #0047ab;
+  --color-danger: #be123c;
+
+  --radius-control: 0.5rem;
+  --radius-panel: 0.75rem;
+
+  --text-title: 1.5rem;
+  --text-title--line-height: 2rem;
+  --text-title--letter-spacing: -0.01em;
+  --text-title--font-weight: 600;
+}
+
+/* Mevcut koyu görünüm sınıfı aynı adların yalnız değerini değiştirir. */
+.scheme-dark {
+  --color-surface: #0f172b;
+  --color-line: #314158;
+  --color-line-strong: #62748e;
+  --color-ink: #f1f5f9;
+  --color-ink-muted: #a3b1c6;
+  --color-accent: #1f5fd0;
+  --color-accent-hover: #2f6fe0;
+  --color-accent-soft: #172c54;
+  --color-accent-text: #93b8fa;
+  --color-danger: #fda4af;
+}
+
+@utility focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--color-accent-text);
+    outline-offset: 2px;
+  }
+}
