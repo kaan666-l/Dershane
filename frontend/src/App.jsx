@@ -11,7 +11,12 @@ import AttendanceHistory from './pages/AttendanceHistory';
 import { getChildren, getSchedule } from './services/studySessionService';
 import StudyAttendance from './pages/StudyAttendance';
 import { useState, useEffect, useRef } from 'react';
-import { Sun, Moon, LogIn, Plus, Search, Eye, X } from 'lucide-react';
+import { Sun, Moon, LogIn, Plus, Eye, TriangleAlert, X } from 'lucide-react';
+import Badge from './components/Badge';
+import Button from './components/Button';
+import DataTable from './components/DataTable';
+import EmptyState from './components/EmptyState';
+import Input from './components/Input';
 import Workspace, { Profile, Risks } from './pages/Workspace';
 import InstitutionSearch from './pages/InstitutionSearch';
 import Weekly from './pages/Weekly';
@@ -32,6 +37,15 @@ const authFetch = (url, options = {}) => {
 const roleNames = {
   MUDUR: 'müdür', OGRETMEN: 'öğretmen', OGRENCI: 'öğrenci', VELI: 'veli',
   OGRENCI_KOCU: 'öğrenci koçu', REHBERLIKCI: 'rehberlik',
+};
+
+// Öğrenci kaydında zorunlu alanlar, formdaki sırayla.
+const studentMessages = {
+  first_name: 'Öğrencinin adını yazın.',
+  last_name: 'Öğrencinin soyadını yazın.',
+  class_branch: 'Sınıfı veya şubeyi yazın, en çok 20 karakter.',
+  email: 'Geçerli bir e-posta adresi yazın.',
+  password: 'Öğrenci için bir şifre belirleyin.',
 };
 
 export default function App() {
@@ -195,8 +209,11 @@ function Panel({ me, changeAccount, updateMe }) {
   }, [isParent, scope]);
 
   const [staffList, setStaffList] = useState([]);
+  const [staffLoading, setStaffLoading] = useState(true);
+  const [staffError, setStaffError] = useState('');
 
   const [students, setStudents] = useState([]);
+  const [studentsLoading, setStudentsLoading] = useState(true);
   const [studentVersion, refreshStudents] = useState(0);
   const [homeworks, setHomeworks] = useState([]);
   const [portalData, setPortalData] = useState(null);
@@ -274,7 +291,8 @@ function Panel({ me, changeAccount, updateMe }) {
   const [hwTargetValue, setHwTargetValue] = useState('');
   const [studentSearchQuery, setStudentSearchQuery] = useState('');
 
-  const [searchTerm, setSearchTerm] = useState('');
+  const [studentErrors, setStudentErrors] = useState({});
+  const [studentSaving, setStudentSaving] = useState(false);
   const [selectedStudentForModal, setSelectedStudentForModal] = useState(null);
   const [selectedStaffForRoles, setSelectedStaffForRoles] = useState(null);
   const [newStudentEmail, setNewStudentEmail] = useState('');
@@ -297,33 +315,34 @@ function Panel({ me, changeAccount, updateMe }) {
   useEffect(() => {
     if (!isMudur && !isTeacher && !['OGRENCI_KOCU', 'REHBERLIKCI'].includes(me?.role)) return;
     setStudentError('');
+    setStudentsLoading(true);
     authFetch(`${API_BASE}/users/?role=OGRENCI`, { method: 'GET' })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
         return res.json();
       })
       .then((data) => {
-        if (Array.isArray(data)) {
-          const formatted = data.map((s) => ({
-            id: s.id || s.user_id,
-            firstName: s.first_name || 'İsimsiz',
-            lastName: s.last_name || '',
-            name: `${s.first_name || ''} ${s.last_name || ''}`.trim() || 'Öğrenci',
-            grade: s.class_branch || (s.grade_level ? `${s.grade_level}. Sınıf` : '—'),
-            phone: s.phone || '—',
-            status: s.is_active !== false ? 'Aktif' : 'Pasif',
-            targetUniversity: s.target_university || 'Belirtilmemiş',
-            targetDepartment: s.target_department || 'Belirtilmemiş',
-            exams: `Hedef: ${s.target_university || 'Seçilmedi'} / ${s.target_department || 'Seçilmedi'}`,
-          }));
-          setStudents(formatted);
-        }
+        const formatted = data.map((s) => ({
+          id: s.id || s.user_id,
+          firstName: s.first_name || 'İsimsiz',
+          lastName: s.last_name || '',
+          name: `${s.first_name || ''} ${s.last_name || ''}`.trim() || 'Öğrenci',
+          grade: s.class_branch || (s.grade_level ? `${s.grade_level}. Sınıf` : '—'),
+          phone: s.phone || '—',
+          status: s.is_active !== false ? 'Aktif' : 'Pasif',
+          targetUniversity: s.target_university || 'Belirtilmemiş',
+          targetDepartment: s.target_department || 'Belirtilmemiş',
+          exams: `Hedef: ${s.target_university || 'Seçilmedi'} / ${s.target_department || 'Seçilmedi'}`,
+        }));
+        setStudents(formatted);
       })
-      .catch(() => setStudentError('Öğrenci listesi alınamadı. Sayfayı yenileyin.'));
+      .catch(() => setStudentError('Öğrenci listesi alınamadı. Sayfayı yenileyin.'))
+      .finally(() => setStudentsLoading(false));
   }, [isMudur, isTeacher, me?.role, studentVersion]);
 
   useEffect(() => {
     if (!isMudur) return;
+    let failed = false;
 
     const rolesToFetch = [
       { queryRole: 'OGRETMEN', label: 'öğretmen' },
@@ -336,9 +355,15 @@ function Panel({ me, changeAccount, updateMe }) {
     Promise.all(
       rolesToFetch.map(({ queryRole, label }) =>
         authFetch(`${API_BASE}/users/?role=${queryRole}`, { method: 'GET' })
-          .then((res) => (res.ok ? res.json() : []))
-          .then((list) => (Array.isArray(list) ? list.map((u) => ({ ...u, _roleLabel: label })) : []))
-          .catch(() => [])
+          .then((res) => {
+            if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+            return res.json();
+          })
+          .then((list) => list.map((u) => ({ ...u, _roleLabel: label })))
+          .catch(() => {
+            failed = true;
+            return [];
+          })
       )
     )
       .then((results) => {
@@ -378,10 +403,13 @@ function Panel({ me, changeAccount, updateMe }) {
         if (formattedStaff.length > 0) {
           setStaffList(formattedStaff);
         }
+        setStaffError(failed ? 'Personel listesinin tamamı alınamadı. Sayfayı yenileyin.' : '');
       })
       .catch((err) => {
         console.log('Personel/diğer roller çekilemedi, mevcut liste korunuyor:', err);
-      });
+        setStaffError('Personel listesi alınamadı. Sayfayı yenileyin.');
+      })
+      .finally(() => setStaffLoading(false));
   }, [isMudur]);
 
   useEffect(() => {
@@ -437,25 +465,37 @@ function Panel({ me, changeAccount, updateMe }) {
 
   const handleAddStudent = async (e) => {
     e.preventDefault();
-    if (!newFirstName || !newClassBranch) return;
+    if (studentSaving) return;
+    const form = e.currentTarget;
+    const showErrors = errors => {
+      setStudentErrors(errors);
+      // Hata metni alana bağlandıktan sonra odaklanır, ekran okuyucu hatayı da okur.
+      setTimeout(() => form.elements[Object.keys(errors)[0]]?.focus());
+    };
 
     const cleanFirst = newFirstName.trim();
     const cleanLast = newLastName.trim();
     const generatedEmail = newStudentEmail.trim();
+    const values = { first_name: cleanFirst, last_name: cleanLast, class_branch: newClassBranch.trim(),
+      email: form.elements.email.validity.typeMismatch ? '' : generatedEmail, password: newStudentPassword };
+    const missing = Object.keys(studentMessages).filter(name => !values[name]);
+    if (missing.length) return showErrors(Object.fromEntries(missing.map(name => [name, studentMessages[name]])));
 
     const parsedGrade = parseInt(newClassBranch, 10);
     const payload = {
       email: generatedEmail,
       password: newStudentPassword,
       first_name: cleanFirst,
-      last_name: cleanLast || 'Öğrenci',
+      last_name: cleanLast,
       role: 'OGRENCI',
-      phone: newPhone || null,
+      phone: newPhone.trim() || null,
       class_branch: newClassBranch.trim(),
-      classroom_id: new FormData(e.currentTarget).get('classroom_id') || null,
+      classroom_id: new FormData(form).get('classroom_id') || null,
       grade_level: Number.isNaN(parsedGrade) ? null : parsedGrade,
     };
 
+    setStudentErrors({});
+    setStudentSaving(true);
     try {
       const response = await authFetch(`${API_BASE}/users/`, {
         method: 'POST',
@@ -492,12 +532,22 @@ function Panel({ me, changeAccount, updateMe }) {
         setNewStudentPassword('');
         alert('Öğrenci veritabanına kaydedildi!');
       } else {
-        const errData = await response.json().catch(() => ({}));
-        alert('Öğrenci veritabanına eklenemedi: ' + (errData.detail || response.status));
+        const { detail } = await response.json().catch(() => ({}));
+        const rejected = {};
+        if (Array.isArray(detail)) detail.forEach(({ loc }) => {
+          const name = loc?.at(-1);
+          if (Object.hasOwn(studentMessages, name)) rejected[name] = studentMessages[name];
+        });
+        else if (response.status === 400 && typeof detail === 'string') rejected.email = detail;
+        else if (response.status === 404) rejected.classroom_id = 'Bu derslik artık kayıtlı değil. Başka bir derslik seçin.';
+        if (Object.keys(rejected).length) showErrors(rejected);
+        else alert('Öğrenci eklenemedi: ' + (typeof detail === 'string' ? detail : 'Bilgileri kontrol edip tekrar deneyin.'));
       }
     } catch (err) {
       console.error('Öğrenci ekleme hatası:', err);
       alert('Sunucuya bağlanılamadı.');
+    } finally {
+      setStudentSaving(false);
     }
   };
 
@@ -688,17 +738,6 @@ function Panel({ me, changeAccount, updateMe }) {
     if (localStorage.getItem('access_token') === current) changeAccount(null);
   };
 
-  const filteredStudents = students.filter((s) => {
-    const query = searchTerm.toLowerCase();
-    return (
-      (s.firstName && s.firstName.toLowerCase().includes(query)) ||
-      (s.lastName && s.lastName.toLowerCase().includes(query)) ||
-      (s.name && s.name.toLowerCase().includes(query)) ||
-      (s.grade && s.grade.toLowerCase().includes(query)) ||
-      (s.phone && s.phone.includes(query))
-    );
-  });
-
   if (!isLoggedIn) {
     if (recovery === 'active') return <PasswordReset dark={darkMode}
       onExit={success => setRecovery(success ? 'done' : null)} />;
@@ -843,7 +882,7 @@ function Panel({ me, changeAccount, updateMe }) {
 
             {activeTab === 'exams' && person && <Exams key={person.id} studentId={person.id} />}
             {activeTab === 'attendance' && person && (
-              <AttendanceHistory key={person.id} studentId={person.id} childId={childId} dark={darkMode} />
+              <AttendanceHistory key={person.id} studentId={person.id} childId={childId} />
             )}
 
             {person && ['homeworks', 'finance'].includes(activeTab) && (
@@ -887,7 +926,7 @@ function Panel({ me, changeAccount, updateMe }) {
                           <span className="sm:hidden">Yoklama · </span>
                           {{ present: 'Var', absent: 'Yok', late: 'Geç', excused: 'İzinli' }[session.attendance] || 'İşaretlenmedi'}
                         </td>}
-                        <td className="sm:p-4 sm:text-right text-indigo-700 in-[.scheme-dark]:text-indigo-300 font-semibold">{session.date}</td>
+                        <td className="sm:p-4 sm:text-right tabular-nums text-indigo-700 in-[.scheme-dark]:text-indigo-300 font-semibold">{session.date}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -899,19 +938,19 @@ function Panel({ me, changeAccount, updateMe }) {
               <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-6">
                 <div className={`p-6 rounded-2xl border shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                   <p className="text-xs font-semibold opacity-75 uppercase">Toplam Tutar</p>
-                  <h3 className="text-3xl font-bold mt-2 text-indigo-700 in-[.scheme-dark]:text-indigo-300">
+                  <h3 className="text-3xl font-bold tabular-nums mt-2 text-indigo-700 in-[.scheme-dark]:text-indigo-300">
                     {studentProfile.totalDebt?.toLocaleString() ?? '—'} TL
                   </h3>
                 </div>
                 <div className={`p-6 rounded-2xl border shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                   <p className="text-xs font-semibold opacity-75 uppercase">Ödenen</p>
-                  <h3 className="text-3xl font-bold mt-2 text-emerald-700 in-[.scheme-dark]:text-emerald-300">
+                  <h3 className="text-3xl font-bold tabular-nums mt-2 text-emerald-700 in-[.scheme-dark]:text-emerald-300">
                     {studentProfile.paidAmount?.toLocaleString() ?? '—'} TL
                   </h3>
                 </div>
                 <div className={`p-6 rounded-2xl border shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                   <p className="text-xs font-semibold opacity-75 uppercase">Kalan Borç</p>
-                  <h3 className="text-3xl font-bold mt-2 text-amber-700 in-[.scheme-dark]:text-amber-300">
+                  <h3 className="text-3xl font-bold tabular-nums mt-2 text-amber-700 in-[.scheme-dark]:text-amber-300">
                     {studentProfile.totalDebt == null || studentProfile.paidAmount == null ? '—' : (studentProfile.totalDebt - studentProfile.paidAmount).toLocaleString()} TL
                   </h3>
                 </div>
@@ -953,7 +992,7 @@ function Panel({ me, changeAccount, updateMe }) {
               <h2 className="font-bold text-lg">Yaklaşan oturumlar</h2>
               {!upcoming.length && <p className="opacity-75 text-sm">Yaklaşan etüt veya görüşme yok.</p>}
               {upcoming.map(s => <div key={s.id} className="flex flex-wrap justify-between gap-2 rounded-xl p-4 bg-slate-500/10">
-                <strong>{s.subject} · {s.topic}</strong><span>{s.date} · {s.classroomName}</span>
+                <strong>{s.subject} · {s.topic}</strong><span className="tabular-nums">{s.date} · {s.classroomName}</span>
               </div>)}
             </section>}
           </section>
@@ -961,160 +1000,61 @@ function Panel({ me, changeAccount, updateMe }) {
 
         {activeTab === 'students' && (
           <div className="space-y-6">
-            <div className="flex flex-wrap gap-3 justify-between items-center">
-              <h1 className="text-3xl font-bold">Öğrenci Yönetimi</h1>
-              {studentError && <p role="alert">{studentError}</p>}
-              <div className="relative w-full sm:w-auto">
-                <Search className="absolute left-3.5 top-3 w-4 h-4 text-slate-400" />
-                <input
-                  type="text"
-                  aria-label="Öğrenci ara" placeholder="İsim, sınıf veya telefon ara"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className={`pl-10 pr-4 py-2.5 rounded-xl border text-sm focus:outline-none w-full sm:w-80 ${darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200'}`}
-                />
-              </div>
-            </div>
+            <h1 className="text-title">Öğrenci Yönetimi</h1>
+            {studentError && students.length > 0 && <p role="alert" className="text-sm font-medium text-danger">{studentError}</p>}
 
             {isMudur && <StudentTransfer onImport={() => refreshStudents(v => v + 1)} />}
             {isMudur && <form
-              onSubmit={handleAddStudent}
-              className={`p-6 rounded-2xl border grid sm:grid-cols-2 xl:grid-cols-3 gap-4 items-end shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
+              onSubmit={handleAddStudent} noValidate aria-label="Öğrenci kayıt formu"
+              onChange={e => setStudentErrors(prev => ({ ...prev, [e.target.name]: undefined }))}
+              className="grid items-start gap-4 rounded-panel border border-line bg-surface p-4 sm:grid-cols-2 sm:p-6 xl:grid-cols-3"
             >
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Ad</label>
-                <input
-                  type="text"
-                  placeholder="Örn: Ayşe"
-                  value={newFirstName}
-                  onChange={(e) => setNewFirstName(e.target.value)}
-                  required
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
+              <Input label="Ad" name="first_name" required maxLength={100} placeholder="Örn. Ayşe" error={studentErrors.first_name}
+                value={newFirstName} onChange={e => setNewFirstName(e.target.value)} />
+              <Input label="Soyad" name="last_name" required maxLength={100} placeholder="Örn. Demir" error={studentErrors.last_name}
+                value={newLastName} onChange={e => setNewLastName(e.target.value)} />
+              <Input label="Kayıtlı derslik" name="classroom_id"
+                error={studentErrors.classroom_id || (!classrooms && 'Derslikler alınamadı. Öğrenciyi dersliksiz kaydedebilirsiniz.')}>
+                <option value="">Derslik seçilmedi</option>
+                {classrooms?.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
+              </Input>
+              <Input label="Sınıf / Şube" name="class_branch" required maxLength={20} placeholder="Örn. 12-A" error={studentErrors.class_branch}
+                value={newClassBranch} onChange={e => setNewClassBranch(e.target.value)} />
+              <Input label="Telefon" name="phone" type="tel" placeholder="0555 000 0000" help="İsteğe bağlı."
+                value={newPhone} onChange={e => setNewPhone(e.target.value)} />
+              <Input label="E-posta" name="email" type="email" required maxLength={320} placeholder="ornek@example.com" error={studentErrors.email}
+                help="Öğrenci bu adresle giriş yapar." value={newStudentEmail} onChange={e => setNewStudentEmail(e.target.value)} />
+              <Input label="Şifre" name="password" type="password" required autoComplete="new-password" error={studentErrors.password}
+                value={newStudentPassword} onChange={e => setNewStudentPassword(e.target.value)} />
+              <div className="col-span-full flex justify-end">
+                <Button type="submit" variant="primary" icon={Plus} aria-disabled={studentSaving}>{studentSaving ? 'Kaydediliyor…' : 'Öğrenci Ekle'}</Button>
               </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Soyad</label>
-                <input
-                  type="text"
-                  placeholder="Örn: Demir"
-                  value={newLastName}
-                  onChange={(e) => setNewLastName(e.target.value)}
-                  required
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Kayıtlı derslik</label>
-                <select name="classroom_id" className={`w-full rounded-xl border px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-300'}`}>
-                  <option value="">Derslik seçilmedi</option>
-                  {classrooms?.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
-                </select>
-                {!classrooms && <p role="alert">Derslikler alınamadı.</p>}
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Sınıf / Şube</label>
-                <input
-                  type="text"
-                  placeholder="Örn: 12-A"
-                  maxLength={20} value={newClassBranch}
-                  onChange={(e) => setNewClassBranch(e.target.value)}
-                  required
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Telefon</label>
-                <input
-                  type="text"
-                  placeholder="0555 000 0000"
-                  value={newPhone}
-                  onChange={(e) => setNewPhone(e.target.value)}
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">E-posta</label>
-                <input
-                  type="email"
-                  placeholder="ornek@example.com"
-                  required value={newStudentEmail}
-                  onChange={(e) => setNewStudentEmail(e.target.value)}
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Şifre</label>
-                <input
-                  type="password"
-                  required autoComplete="new-password"
-                  value={newStudentPassword}
-                  onChange={(e) => setNewStudentPassword(e.target.value)}
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
-              </div>
-              <button
-                type="submit"
-                className="col-span-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2.5 px-4 rounded-xl shadow-lg flex items-center justify-center gap-2"
-              >
-                <Plus className="w-4 h-4" /> Öğrenci Ekle
-              </button>
             </form>}
 
-            <div className={`border rounded-2xl overflow-x-auto shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-              <table className="w-full text-left text-sm">
-                <thead className="max-sm:sr-only">
-                  <tr className={`border-b text-xs uppercase ${darkMode ? 'border-slate-800 text-slate-400 bg-slate-950' : 'border-slate-200 text-slate-500 bg-slate-50'}`}>
-                    <th className="p-4">Ad Soyad</th>
-                    <th className="p-4">Sınıf / Şube</th>
-                    <th className="p-4">Hedef Üniversite</th>
-                    <th className="p-4">Durum</th>
-                    <th className="p-4 text-right">İşlemler</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-500/20">
-                  {filteredStudents.length === 0 ? (
-                    <tr>
-                      <td colSpan="5" className="p-8 text-center text-slate-500">
-                        Öğrenci bulunamadı.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredStudents.map((student) => (
-                      <tr key={student.id} className="max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:items-center max-sm:gap-2 max-sm:p-4">
-                        <td className="sm:p-4 font-bold break-words">{student.name}</td>
-                        <td className="sm:p-4 max-sm:row-start-2">{student.grade}</td>
-                        <td className="sm:p-4 opacity-75 max-sm:col-span-2 max-sm:text-xs">
-                          <span className="sm:hidden">Hedef üniversite · </span>{student.targetUniversity}
-                        </td>
-                        <td className="sm:p-4 max-sm:col-start-2 max-sm:row-start-1 max-sm:text-right">
-                          <span className={`px-3 py-1 rounded-full text-xs font-semibold ${student.status === 'Aktif' ? 'bg-emerald-500/10 text-emerald-700 in-[.scheme-dark]:text-emerald-300' : 'bg-slate-500/10'}`}>
-                            {student.status}
-                          </span>
-                        </td>
-                        <td className="sm:p-4 max-sm:col-start-2 max-sm:row-start-2 flex justify-end gap-2">
-                          <button aria-label={student.name + ' bilgileri'}
-                            onClick={() => setSelectedStudentForModal(student)}
-                            className="p-2 text-indigo-700 in-[.scheme-dark]:text-indigo-300 hover:bg-indigo-500/10 rounded-lg"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
-                          {isMudur && (
-                            <button
-                              onClick={() => toggleStudentAccess(student)}
-                              className={student.status === 'Aktif'
-                                ? 'p-2 text-rose-700 in-[.scheme-dark]:text-rose-300 hover:bg-rose-500/10 rounded-lg'
-                                : 'p-2 text-emerald-700 in-[.scheme-dark]:text-emerald-300 hover:bg-emerald-500/10 rounded-lg'}
-                            >
-                              {student.status === 'Aktif' ? 'Pasifleştir' : 'Etkinleştir'}
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+            {studentError && !students.length ? <EmptyState role="alert" icon={TriangleAlert} title="Öğrenci listesi alınamadı"
+              action={<Button onClick={() => refreshStudents(v => v + 1)}>Tekrar dene</Button>}>
+              Bağlantınızı kontrol edip tekrar deneyin.
+            </EmptyState> : <DataTable label="Öğrenci listesi" rows={students} loading={studentsLoading && !students.length}
+              searchLabel="Öğrenci ara" searchHelp="Ad, sınıf veya telefon yazın."
+              searchText={s => [s.name, s.grade, s.phone, s.phone.replace(/\D/g, '')].join(' ')}
+              emptyText={isMudur ? 'Yukarıdaki formla veya toplu aktarımla ilk öğrenciyi ekleyin.' : 'Kurum öğrenci eklediğinde burada listelenir.'}
+              filters={[
+                { key: 'grade', label: 'Sınıf / Şube', value: s => s.grade === '—' ? 'Belirtilmemiş' : s.grade },
+                { key: 'status', label: 'Durum', value: s => s.status, options: ['Aktif', 'Pasif'] },
+              ]}
+              columns={[
+                { key: 'name', label: 'Ad Soyad', value: s => s.name },
+                { key: 'grade', label: 'Sınıf / Şube', className: 'tabular-nums', value: s => s.grade === '—' ? null : s.grade },
+                { key: 'target', label: 'Hedef Üniversite', value: s => s.targetUniversity === 'Belirtilmemiş' ? null : s.targetUniversity,
+                  render: s => s.targetUniversity },
+                { key: 'status', label: 'Durum', className: 'whitespace-nowrap', value: s => s.status,
+                  render: s => <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${s.status === 'Aktif' ? 'bg-emerald-500/10 text-emerald-700 in-[.scheme-dark]:text-emerald-300' : 'bg-slate-500/10'}`}>{s.status}</span> },
+                { key: 'actions', label: 'İşlemler', className: 'whitespace-nowrap', render: s => <>
+                  <Button variant="quiet" icon={Eye} aria-label={s.name + ' bilgileri'} onClick={() => setSelectedStudentForModal(s)} />
+                  {isMudur && <Button aria-label={(s.status === 'Aktif' ? 'Pasifleştir · ' : 'Etkinleştir · ') + s.name}
+                    onClick={() => toggleStudentAccess(s)}>{s.status === 'Aktif' ? 'Pasifleştir' : 'Etkinleştir'}</Button>}
+                </> },
+              ]} />}
           </div>
         )}
 
@@ -1252,7 +1192,7 @@ function Panel({ me, changeAccount, updateMe }) {
 
         {activeTab === 'staff' && isMudur && (
           <div className="space-y-6">
-            <h1 className="text-3xl font-bold">Personel ve Rol Dağıtımı</h1>
+            <h1 className="text-title">Personel ve Rol Dağıtımı</h1>
 
             <form
               onSubmit={handleAddStaff}
@@ -1333,43 +1273,19 @@ function Panel({ me, changeAccount, updateMe }) {
               </button>
             </form>
 
-            <div className={`border rounded-2xl overflow-x-auto shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className={`border-b text-xs uppercase ${darkMode ? 'border-slate-800 text-slate-400 bg-slate-950' : 'border-slate-200 text-slate-500 bg-slate-50'}`}>
-                    <th className="p-4">Personel</th>
-                    <th className="p-4">E-posta</th>
-                    <th className="p-4">Roller</th>
-                    <th className="p-4 text-right">Yönet</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/30">
-                  {staffList.map((st) => (
-                    <tr key={st.id}>
-                      <td className="p-4 font-bold">{st.name}</td>
-                      <td className="p-4 text-xs text-slate-400">{st.email}</td>
-                      <td className="p-4">
-                        <div className="flex gap-1 flex-wrap">
-                          {st.roles.map((r) => (
-                            <span key={r} className="bg-indigo-500/10 text-indigo-400 px-2 py-0.5 rounded-full text-xs uppercase">
-                              {r}
-                            </span>
-                          ))}
-                        </div>
-                      </td>
-                      <td className="p-4 text-right">
-                        <button
-                          onClick={() => setSelectedStaffForRoles(st)}
-                          className="bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded-xl text-xs font-medium"
-                        >
-                          Rolleri Düzenle
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            {staffError && <p role="alert" className="text-sm font-medium text-danger">{staffError}</p>}
+            {(staffList.length > 0 || !staffError) && <DataTable label="Personel listesi" rows={staffList} loading={staffLoading && !staffList.length}
+              searchLabel="Personel ara" searchHelp="Ad veya e-posta yazın."
+              searchText={st => st.name + ' ' + st.email} emptyText="Yukarıdaki formla ilk personeli ekleyin."
+              filters={[{ key: 'role', label: 'Rol', value: st => st.roles }]}
+              columns={[
+                { key: 'name', label: 'Personel', value: st => st.name },
+                { key: 'email', label: 'E-posta', value: st => st.email === '-' ? null : st.email },
+                { key: 'roles', label: 'Rol', className: 'whitespace-nowrap', value: st => st.roles.join(', '),
+                  render: st => <span className="flex flex-wrap gap-1 max-md:justify-end">{st.roles.map(r => <Badge key={r}>{r}</Badge>)}</span> },
+                { key: 'actions', label: 'İşlemler', className: 'whitespace-nowrap',
+                  render: st => <Button aria-label={'Rolleri Düzenle · ' + st.name} onClick={() => setSelectedStaffForRoles(st)}>Rolleri Düzenle</Button> },
+              ]} />}
           </div>
         )}
 
