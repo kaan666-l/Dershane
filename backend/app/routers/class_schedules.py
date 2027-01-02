@@ -1,8 +1,8 @@
 """Recurring classroom lessons in Istanbul local time."""
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import Time, and_, extract, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,8 +13,9 @@ from ..models import User, UserRole
 from ..models.classroom import Classroom
 from ..models.etut import ClassSchedule as Lesson, StudySession, StudySessionStatus, StudySessionStudent
 from ..models.user import StudentProfile
+from ..schemas.attendance import LessonItem, LessonRow
 from ..schemas.responses import errors
-from ..services import planning
+from ..services import lesson_attendance, planning
 from ..services.attendance import member_join, participant_id
 from ..services.staff_scope import require_class
 from .parent import require_child
@@ -71,9 +72,9 @@ async def lessons(
             await require_child(db, actor, student_id)
         elif student_id and student_id != actor.id:
             raise HTTPException(403, "Yalnızca kendi programınızı görebilirsiniz.")
-        room = await db.scalar(select(StudentProfile.classroom_id).where(
+        room = await db.scalar(select(Classroom.id).join(StudentProfile, planning.in_class(tenant)).where(
             StudentProfile.user_id == (student_id or actor.id), StudentProfile.tenant_id == tenant,
-            StudentProfile.is_deleted.is_(False)))
+            StudentProfile.is_deleted.is_(False)).limit(1))
         if classroom_id and classroom_id != room:
             raise HTTPException(403, "Bu sınıfa erişemezsiniz.")
         if not room:
@@ -101,6 +102,18 @@ async def today_lessons(actor: User = Depends(require_roles([UserRole.OGRETMEN])
                         db: AsyncSession = SESSION):
     """Öğretmenin yalnız kendi bugünkü sınıf dersleri."""
     return await planning.own_lessons(db, actor)
+
+
+@router.get("/attendance", response_model=list[LessonRow])
+async def lesson_rolls(day: date, actor: User = Depends(staff), db: AsyncSession = SESSION):
+    """Students of every lesson on one day. Teachers see their own lessons."""
+    return await lesson_attendance.load(db, actor, day)
+
+
+@router.put("/attendance", response_model=list[LessonRow], responses=errors(400, 404, 422))
+async def mark_lessons(items: list[LessonItem] = Body(..., min_length=1, max_length=500), actor: User = Depends(staff),
+                       db: AsyncSession = SESSION):
+    return await lesson_attendance.save(db, actor, items)
 
 
 @router.post("/", response_model=CreatedLesson, status_code=201, responses=errors(404, 409, 422))

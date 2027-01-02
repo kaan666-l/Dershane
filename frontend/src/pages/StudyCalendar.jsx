@@ -296,6 +296,7 @@ function Details({ item, onClose, onMove, openAttendance, openLessons }) {
     {item.kind === 'session' && !item.movable && <p className="mt-4 text-sm text-ink-muted">Başlamış veya yoklaması alınmış kayıtların saati değiştirilemez.</p>}
     <div className="mt-6 flex flex-wrap justify-end gap-2">
       {item.kind === 'lesson' && <Button onClick={openLessons}>Ders programını aç</Button>}
+      {item.kind === 'lesson' && !item.blocked && started && <Button icon={UserCheck} onClick={() => openAttendance(item.day, item.id.split(':')[0], 'lesson')}>Yoklama</Button>}
       {item.kind === 'session' && item.state !== 'pending' && started && <Button icon={UserCheck} onClick={() => openAttendance(item.day, item.id)}>Yoklama</Button>}
       {item.movable && <Button variant="primary" onClick={() => onMove(item)}>Saatini değiştir</Button>}
     </div>

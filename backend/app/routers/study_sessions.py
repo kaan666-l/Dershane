@@ -29,11 +29,11 @@ from ..schemas.study import (
     MoveCheck, PendingSession, ScheduledSession, StudyAssignment, StudyMove, StudySessionCreate, StudySessionOut,
 )
 
-from ..services import attendance, planning, study_assignment
+from ..services import attendance, attendance_changes, lesson_attendance, planning, study_assignment
 from ..services.staff_scope import limit, require_students
 from ..services.study_calendar import require_available
 from .parent import require_child
-from ..schemas.attendance import AttendanceInput, AttendanceItem, AttendanceRow
+from ..schemas.attendance import AttendanceInput, AttendanceItem, AttendanceRow, MissingRoll
 from ..services.notification_service import create_notification
 from ..schemas.institution import Rules, preferences
 from ..models.notification import NotificationType
@@ -259,8 +259,9 @@ async def take_attendance(
     await require_available(db, current_user.tenant_id, [study_session], scheduling=False)
     study_session.status = payload.status
     study_session.attendance_status = attendance.LEGACY[payload.status]
-    if study_session.attendance_status == "absent":
-        await attendance.notify_absences(db, current_user.tenant_id, [(study_session.student_id, session_id)])
+    await attendance_changes.announce(db, current_user.tenant_id, [attendance_changes.Change(
+        "study", session_id, study_session.student_id, study_session.subject, study_session.start_datetime, study_session.end_datetime,
+        None, study_session.attendance_status)])
     return await commit_session(db, study_session, current_user.tenant_id)
 
 
@@ -325,6 +326,8 @@ async def get_attendance_report(
         elif mark == "absent":
             absent += 1
 
+    lessons = [] if current_user.role == UserRole.OGRENCI_KOCU else await lesson_attendance.history(
+        db, current_user.tenant_id, target_student_id, current_user.id if current_user.role == UserRole.OGRETMEN else None)
     total = attended + absent
     rate = (attended / total * 100) if total > 0 else 0.0
     
@@ -334,6 +337,8 @@ async def get_attendance_report(
         attended_count=attended,
         absent_count=absent,
         attendance_rate_percent=round(rate, 2), records=records,
+        lessons=[AttendanceHistoryItem(session_id=mark.id, subject=mark.subject, start_datetime=mark.start_datetime, status=mark.status)
+                 for mark in lessons],
     )
 
 
@@ -381,6 +386,12 @@ async def save_daily_attendance(
     db: AsyncSession = SESSION,
 ):
     return await attendance.save(db, current_user, items)
+
+
+@router.get("/attendance/missing", response_model=list[MissingRoll])
+async def missing_rolls(current_user: User = Depends(attendance_staff), db: AsyncSession = SESSION):
+    """Finished lessons and sessions of the last 30 days that still wait for a mark."""
+    return await lesson_attendance.missing(db, current_user)
 
 
 @router.get("/{session_id}/attendance", response_model=list[AttendanceRow], responses=errors(404))

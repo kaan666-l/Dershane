@@ -36,7 +36,8 @@ PARTS = {
         ("student_risk_logs", "student_id = {p}"), ("practice_exams", "student_id = {p}"), ("personal_exams", "student_id = {p}"),
         ("teacher_note_recipients", "parent_id = {p}"), ("teacher_notes", "student_id = {p}"), ("homework_submissions", "student_id = {p}")),
     "lessons": (
-        ("study_sessions", "student_id = {p} OR group_member_id = {p}"), ("study_session_students", "student_id = {p}")),
+        ("study_sessions", "student_id = {p} OR group_member_id = {p}"), ("study_session_students", "student_id = {p}"),
+        ("lesson_marks", "student_id = {p}"), ("attendance_corrections", "student_id = {p}")),
     "staff": (
         ("teacher_availabilities", "teacher_id = {p}"), ("teacher_leaves", "teacher_id = {p}"),
         ("staff_scopes", "staff_id = {p} OR student_id = {p}")),

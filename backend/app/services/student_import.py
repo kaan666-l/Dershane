@@ -15,7 +15,7 @@ from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
 
-from ..models import StudentParent, StudentProfile, User, UserRole
+from ..models import Classroom, StudentParent, StudentProfile, User, UserRole
 from ..schemas.student_import import NUMBER
 from ..security import get_password_hash
 from .bulk_exams import name_key
@@ -223,10 +223,13 @@ async def save(db, user, filename, data, approval):
 
     try:
         links, parents = [], {}
+        rooms = {fold(name): room for room, name in await db.execute(select(Classroom.id, Classroom.name).where(
+            Classroom.tenant_id == user.tenant_id, Classroom.is_deleted.is_(False)))}
         for row in added:
             student = account(UserRole.OGRENCI, row["first"], row["last"], row["email"])
             student.student_profile = StudentProfile(tenant_id=user.tenant_id, class_branch=row["grade"] or None,
-                                                     student_number=row["number"] or None)
+                                                     student_number=row["number"] or None,
+                                                     classroom_id=rooms.get(fold(row["grade"])))
             if approval and approval.parents and (email := row["parent_email"]):
                 if email not in parents:
                     parents[email] = row["parent_id"] or account(

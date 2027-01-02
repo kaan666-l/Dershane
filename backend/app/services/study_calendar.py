@@ -60,7 +60,11 @@ def conflict(start, end, closures, windows, hours=None):
 
 
 async def conflicts(db, tenant, slots, *, scheduling=True):
-    # One batch per roster, regardless of group size.
+    """Why each slot is closed. One batch per roster, regardless of group size.
+
+    Opening hours and a teacher's free hours are for planning. Attendance turns `scheduling` off: a later change of those
+    hours must not close, or hide, a session that took place.
+    """
     if not slots:
         return {}
     teachers = {teacher for teacher, _, _ in slots}
@@ -70,7 +74,7 @@ async def conflicts(db, tenant, slots, *, scheduling=True):
     hours = Hours(**(await preferences(db, tenant)).get("hours", {})) if scheduling else None
     result = {}
     for teacher, start, end in slots:
-        reason = conflict(start, end, closed + leaves[teacher], windows[teacher], hours)
+        reason = conflict(start, end, closed + leaves[teacher], windows[teacher] if scheduling else [], hours)
         if reason:
             result[teacher, start, end] = reason
     return result

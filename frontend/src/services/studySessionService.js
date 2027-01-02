@@ -1,20 +1,27 @@
 import api from './api';
 
-const path = '/study-sessions/attendance';
+// Haftalık dersler ve etütler ayrı kaydedilir, ekranda aynı alan adlarıyla kullanılır.
+const rolls = { lesson: ['/class-schedules/attendance', 'lesson_id'], study: ['/study-sessions/attendance', 'session_id'] };
+const withEvent = (rows, key) => rows.map(row => ({ ...row, event: row[key] }));
 
-export async function getAttendance(day, signal) {
+export async function getAttendance(kind, day, signal) {
+  const [path, key] = rolls[kind];
   const { data } = await api.get(path, { params: { day }, signal });
-  return data;
+  return withEvent(data, key);
 }
 
-export async function saveAttendance(rows) {
-  const items = rows.map(({ session_id, student_id, status, note }) => ({
-    session_id, student_id, status, note,
-  }));
-  const { data } = await api.put(path, items);
-  return data;
+export async function saveAttendance(kind, rows) {
+  const [path, key] = rolls[kind];
+  const { data } = await api.put(path, rows.map(({ event, day, student_id, status, note, reason }) => ({
+    [key]: event, ...(kind === 'lesson' ? { day } : {}), student_id, status, note, reason,
+  })));
+  return withEvent(data, key);
 }
 
+export async function getMissingRolls(signal) {
+  const { data } = await api.get('/study-sessions/attendance/missing', { signal });
+  return data;
+}
 
 export async function getAssignmentOptions(signal) {
   const { data } = await api.get('/study-sessions/assignment-options', { signal });
@@ -49,6 +56,7 @@ export async function getTodayLessons(signal) {
   const clock = value => new Date(value).toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit' });
   return data.map(row => ({
     id: row.id, lesson: true, subject: row.subject, topic: 'Sınıf dersi', classroomName: row.classroom,
+    day: new Date(row.start_datetime).toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }),
     startsAt: Date.parse(row.start_datetime), date: `${clock(row.start_datetime)} – ${clock(row.end_datetime)}`, blocked: row.blocked,
   }));
 }

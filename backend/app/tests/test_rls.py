@@ -57,6 +57,10 @@ ROWS = {
         VALUES (:study, :t, :teacher, :u, 'Test', now(), now() + interval '1 hour', 'CONFIRMED')""",
     "study_session_students": """(tenant_id, session_id, student_id, attendance_status)
         VALUES (:t, :study, :u, 'absent')""",
+    "lesson_marks": """(id, tenant_id, student_id, lesson_id, teacher_id, classroom_id, subject, start_datetime, end_datetime, status)
+        VALUES (:id, :t, :u, :id, :teacher, :room, 'Test', now(), now() + interval '1 hour', 'absent')""",
+    "attendance_corrections": """(id, tenant_id, student_id, kind, event_id, subject, start_datetime, old_status, new_status, actor_id)
+        VALUES (:id, :t, :u, 'lesson', :id, 'Test', now(), 'absent', 'present', :teacher)""",
     "teacher_availabilities": """(id, tenant_id, teacher_id, day_of_week, start_time, end_time)
         VALUES (:id, :t, :teacher, 2, '09:00', '11:00')""",
     "teacher_leaves": """(id, tenant_id, teacher_id, start_datetime, end_datetime)
@@ -64,6 +68,9 @@ ROWS = {
     "tenant_holidays": """(id, tenant_id, name, start_datetime, end_datetime)
         VALUES (:id, :t, 'Test', now(), now() + interval '1 day')""",
 }
+
+# Rows that the application may add and, with the data of a person, remove. It may never change them.
+FIXED = {"attendance_corrections"}
 
 
 @pytest_asyncio.fixture
@@ -124,9 +131,11 @@ async def test_tenant_matrix(runtime):
             for tenant in (a["t"], None):
                 await scope(conn, tenant)
                 assert await conn.scalar(count, b) == 0, table
-                assert (await conn.execute(text(
-                    f"UPDATE public.{table} SET {key}={key} WHERE {key}=:t"
-                ), b)).rowcount == 0, table
+                change = f"UPDATE public.{table} SET {key}={key} WHERE {key}=:t"
+                if table in FIXED:
+                    await denied(conn, change, b)
+                else:
+                    assert (await conn.execute(text(change), b)).rowcount == 0, table
                 assert (await conn.execute(text(f"DELETE FROM {where}"), b)).rowcount == 0, table
                 await denied(conn, f"INSERT INTO public.{table} {row}", b)
             await scope(conn, a["t"])

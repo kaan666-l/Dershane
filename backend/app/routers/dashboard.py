@@ -10,7 +10,7 @@ from ..dependencies import require_roles
 from ..models import User, UserRole
 from ..schemas.responses import Timestamp, errors
 from ..schemas.study import CalendarItem, CalendarTeacher, PendingSession, RoomOption
-from ..services import planning
+from ..services import lesson_attendance, planning
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"], responses=errors(401, 403))
 manager = require_roles([UserRole.MUDUR])
@@ -69,6 +69,7 @@ class DailyOverview(BaseModel):
     has_lessons: bool
     attendance: AttendanceDay
     trend: list[AttendanceDay]
+    lessons: list[AttendanceDay]  # Haftalık dersler, aynı yedi gün.
     pending: PendingSummary
     sessions: SessionSummary
     live: LiveCount
@@ -80,7 +81,8 @@ class DailyOverview(BaseModel):
 
 @router.get("/", response_model=DailyOverview)
 async def daily_overview(actor: User = Depends(manager), db: AsyncSession = SESSION):
-    return await planning.dashboard(db, actor)
+    data = await planning.dashboard(db, actor)
+    return dict(data, lessons=await lesson_attendance.trend(db, actor, data["day"]))
 
 
 @router.get("/live", response_model=LiveCount)

@@ -25,7 +25,8 @@ async def exercise_attendance():
     test_engine = create_async_engine(engine.url, poolclass=NullPool)
     async with test_engine.connect() as conn:
         for table in ("users", "classrooms", "student_profiles", "study_sessions", "study_session_students",
-                      "teacher_leaves", "tenant_holidays", "teacher_availabilities", "staff_scopes", "class_schedules"):
+                      "teacher_leaves", "tenant_holidays", "teacher_availabilities", "staff_scopes", "class_schedules",
+                      "lesson_marks", "attendance_corrections"):
             await conn.execute(text(
                 f"CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)"
             ))
@@ -103,9 +104,10 @@ async def exercise_attendance():
 
             assert (await client.patch(single, json={"status": "COMPLETED"})).status_code == 200
             assert (await client.get(single)).json()[0]["status"] == "present"
-            assert (await client.put(path, json=[first, dict(second, status="late")])).status_code == 200
+            assert (await client.put(path, json=[first, dict(second, status="late")])).status_code == 422
+            assert (await client.put(path, json=[first, dict(second, status="late", reason="Derse geç geldi")])).status_code == 200
             for mark in ("present", "late", "absent", "excused"):
-                payload = dict(student_id=first["student_id"], status=mark, note="Örnek not")
+                payload = dict(student_id=first["student_id"], status=mark, note="Örnek not", reason="Deneme")
                 assert (await client.put(single, json=payload)).status_code == 200
                 row = (await client.get(single)).json()[0]
                 assert (row["status"], row["note"]) == (mark, "Örnek not")
@@ -164,7 +166,8 @@ async def exercise_attendance():
                 assert {(r["student_id"], r["status"], r["note"]) for r in saved} == {
                     (r["student_id"], r["status"], r["note"]) for r in marks}
                 if index:
-                    assert (await client.put(endpoint, json=dict(student_id=pair[0], status="absent"))).status_code == 200
+                    assert (await client.put(endpoint, json=dict(
+                        student_id=pair[0], status="absent", reason="Yanlış işaretlenmiş"))).status_code == 200
                     saved = {r["student_id"]: r for r in (await client.get(endpoint)).json()}
                     assert saved[pair[1]]["status"] == "excused" and saved[pair[0]]["note"] == "0"
             report = await client.get("/study-sessions/reports/attendance", params={"student_id": pair[1]})

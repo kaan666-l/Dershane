@@ -35,6 +35,13 @@ def room_join(column, tenant):
     return and_(Classroom.id == column, Classroom.tenant_id == tenant, Classroom.is_deleted.is_(False))
 
 
+def in_class(tenant):
+    """Joins a student's profile with the class. Without a registered class the typed name decides, as in staff_scope."""
+    return and_(Classroom.tenant_id == tenant, Classroom.is_deleted.is_(False), or_(
+        StudentProfile.classroom_id == Classroom.id,
+        and_(StudentProfile.classroom_id.is_(None), StudentProfile.class_branch == Classroom.name)))
+
+
 async def timeline(db, tenant, first_day, days):
     """Expand weekly lessons to dates and merge them with sessions. The query count does not grow with rows."""
     first, last = day_start(first_day), day_start(first_day + timedelta(days=days))
@@ -64,10 +71,10 @@ async def timeline(db, tenant, first_day, days):
         if mark:
             marked.add(session_id)
     enrolled = dict((await db.execute(
-        select(StudentProfile.classroom_id, func.count()).join(User, User.id == StudentProfile.user_id)
-        .where(StudentProfile.tenant_id == tenant, StudentProfile.is_deleted.is_(False),
-               StudentProfile.classroom_id.is_not(None), *active_users(tenant, UserRole.OGRENCI))
-        .group_by(StudentProfile.classroom_id))).all())
+        select(Classroom.id, func.count()).select_from(StudentProfile).join(Classroom, in_class(tenant))
+        .join(User, User.id == StudentProfile.user_id)
+        .where(StudentProfile.tenant_id == tenant, StudentProfile.is_deleted.is_(False), *active_users(tenant, UserRole.OGRENCI))
+        .group_by(Classroom.id))).all())
     staff = (await db.execute(
         select(User.id, User.first_name, User.last_name, User.role, TeacherProfile.branch)
         .select_from(User).outerjoin(TeacherProfile, profile_join(tenant))
@@ -173,21 +180,15 @@ async def live(db, tenant):
     return dict(lessons=kinds["lesson"], sessions=kinds["session"])
 
 
-async def attendance_trend(db, actor, today):
-    """Rate is present or late over present, late and absent. Excused and unmarked rows are only counted.
+def daily_counts(rows, first):
+    """Figures of each day from (day, student, mark). A missing mark is None.
 
-    `students` and `students_attended` count each student once a day, however many sessions they are in.
+    Rate is present or late over present, late and absent. Excused and unmarked rows are only counted.
+    `students` and `students_attended` count each student once a day, however many hours they are in.
     """
-    first = today - timedelta(days=TREND_DAYS - 1)
     counts = {first + timedelta(days=i): Counter() for i in range(TREND_DAYS)}
     listed, came = defaultdict(set), defaultdict(set)
-    rows = await db.execute(roster_query(actor).with_only_columns(
-        Session.start_datetime, Session.status, Session.student_id, Session.attendance_status, Member.attendance_status,
-        participant_id,
-    ).where(Session.start_datetime >= day_start(first), Session.start_datetime < day_start(today + timedelta(days=1))))
-    for start, state, single, own, member, student in rows:
-        mark = (own or LEGACY.get(state)) if single else member
-        day = start.astimezone(ISTANBUL).date()
+    for day, student, mark in rows:
         counts[day][mark or "unmarked"] += 1
         listed[day].add(student)
         if mark in ("present", "late"):
@@ -201,6 +202,17 @@ async def attendance_trend(db, actor, today):
                            students=len(listed[day]), students_attended=len(came[day]),
                            rate=round(100 * attended / judged, 1) if judged else None))
     return result
+
+
+async def attendance_trend(db, actor, today):
+    """Figures of the study sessions and meetings. The lessons have their own in lesson_attendance.trend."""
+    first = today - timedelta(days=TREND_DAYS - 1)
+    rows = await db.execute(roster_query(actor).with_only_columns(
+        Session.start_datetime, Session.status, Session.student_id, Session.attendance_status, Member.attendance_status,
+        participant_id,
+    ).where(Session.start_datetime >= day_start(first), Session.start_datetime < day_start(today + timedelta(days=1))))
+    return daily_counts([(start.astimezone(ISTANBUL).date(), student, (own or LEGACY.get(state)) if single else member)
+                         for start, state, single, own, member, student in rows], first)
 
 
 async def dashboard(db, actor):

@@ -3,7 +3,7 @@ import Badge from '../components/Badge';
 import Button from '../components/Button';
 import Skeleton from '../components/Skeleton';
 import api from '../services/api';
-import { parseAttendance } from '../services/attendanceReport';
+import { attendanceRate, parseAttendance } from '../services/attendanceReport';
 import { getAttendanceReport, getSchedule } from '../services/studySessionService';
 import { Pdf } from './Homework';
 
@@ -13,9 +13,8 @@ const moment = value => new Date(value).toLocaleString('tr-TR', { timeZone: 'Eur
 
 // childId yalnız velide doludur. Öğrenci kendi oturumuyla okur.
 const loadAttendance = async (signal, studentId, childId) => {
-  const report = await getAttendanceReport(childId, signal);
-  parseAttendance(report, studentId, Boolean(childId));
-  return report;
+  const report = parseAttendance(await getAttendanceReport(childId, signal), studentId, Boolean(childId));
+  return [['ders', report.lessons], ['etüt', report.records]].map(([name, rows]) => ({ name, ...attendanceRate(rows || []) })).filter(row => row.total);
 };
 const loadStudies = async (signal, studentId, childId) => (await getSchedule(signal, childId))
   .filter(row => row.startsAt > Date.now()).sort((a, b) => a.startsAt - b.startsAt).slice(0, 4);
@@ -51,10 +50,10 @@ export default function PortalHome({ name, studentId, childId, go }) {
     <h1 className="text-title wrap-anywhere">{childId ? name : 'Merhaba, ' + name}</h1>
     <div className="grid items-start gap-4 lg:grid-cols-2">
       <Card {...shared} title="Devam özeti" load={loadAttendance} action={<Button variant="quiet" onClick={() => go('attendance')}>Ayrıntılar</Button>}>
-        {report => !report.total_past_sessions ? <p className="text-sm">Henüz yoklaması alınmış etüt yok.</p> : <>
-          <p className="text-3xl font-semibold tabular-nums">%{Math.round(report.attendance_rate_percent)} <span className="text-base font-medium">katılım</span></p>
-          <p className="text-sm tabular-nums text-ink-muted">{report.total_past_sessions} etüt · {report.attended_count} katıldı · {report.absent_count} gelmedi</p>
-        </>}
+        {rows => !rows.length ? <p className="text-sm">Henüz yoklaması alınmış ders veya etüt yok.</p> : <div className="flex flex-wrap gap-x-10 gap-y-3">{rows.map(row => <div key={row.name}>
+          <p className="text-3xl font-semibold tabular-nums">%{row.rate} <span className="text-base font-medium">{row.name} katılımı</span></p>
+          <p className="text-sm tabular-nums text-ink-muted">{row.total} {row.name} · {row.attended} katıldı · {row.absent} gelmedi</p>
+        </div>)}</div>}
       </Card>
       <Card {...shared} title="Yaklaşan onaylı etütler" load={loadStudies} action={<Button variant="quiet" onClick={() => go('studies')}>Tümü</Button>}>
         {rows => !rows.length ? <p className="text-sm">Yaklaşan onaylı etüt yok.</p> :

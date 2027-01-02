@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bySubject, parseAttendance } from './attendanceReport.js';
+import { attendanceRate, bySubject, needsReason, parseAttendance } from './attendanceReport.js';
 
 test('legacy report with totals only does not invent daily records', () => {
   const report = parseAttendance({ student_id: 'a', attended_count: 4, absent_count: 2 }, 'a', true);
@@ -33,4 +33,25 @@ test('counts each recorded mark once, including old records without a subject', 
     { subject: 'Fizik', present: 0, late: 1, absent: 1, excused: 0 },
     { subject: 'Genel / Belirtilmemiş', present: 1, late: 0, absent: 0, excused: 1 },
   ]);
+});
+
+test('keeps lessons apart from study sessions and leaves excused hours out of the rate', () => {
+  const data = { student_id: 'a', records: [{ status: 'absent' }], lessons: [
+    { session_id: '1', subject: 'Fizik', status: 'present', start_datetime: '2024-06-03T09:00:00+03:00' },
+    { session_id: '2', subject: 'Fizik', status: 'late' }, { session_id: '3', subject: 'Tarih', status: 'absent' },
+    { session_id: '4', subject: 'Tarih', status: 'excused' },
+  ] };
+  const { records, lessons } = parseAttendance(data, 'a', true);
+  assert.deepEqual([records.length, lessons.length], [1, 4]);
+  assert.deepEqual(attendanceRate(lessons), { total: 3, attended: 2, absent: 1, rate: 67 });
+  assert.deepEqual(attendanceRate([{ status: 'excused' }]), { total: 0, attended: 0, absent: 0, rate: null });
+  assert.deepEqual(parseAttendance([], 'a', false).lessons, []);
+});
+
+test('asks for a reason only when a saved mark of a finished hour changes', () => {
+  const row = { dirty: true, before: 'absent', status: 'present', end_datetime: '2024-06-03T10:00:00+03:00' };
+  const after = Date.parse('2024-06-03T10:00:00+03:00');
+  assert.equal(needsReason(row, after), true);
+  assert.equal(needsReason(row, after - 1), false);
+  for (const change of [{ dirty: false }, { before: null }, { status: 'absent' }]) assert.equal(needsReason({ ...row, ...change }, after), false);
 });

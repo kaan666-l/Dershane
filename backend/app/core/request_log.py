@@ -181,7 +181,7 @@ LABELS = {
     "class_branch": "Şube", "student_number": "Öğrenci numarası", "number": "Öğrenci numarası", "classroom_id": "Derslik", "target_classroom_id": "Sınıf", "capacity": "Kapasite",
     "student_id": "Öğrenci", "student_ids": "Öğrenciler", "parent_id": "Veli", "teacher_id": "Öğretmen",
     "subject": "Ders", "title": "Başlık", "description": "Açıklama", "notes": "Not", "note": "Not", "body": "Not",
-    "reason": "Gerekçe", "tags": "Etiketler", "status": "Durum", "day": "Gün", "days": "Günler", "day_of_week": "Gün",
+    "reason": "Gerekçe", "lesson_id": "Ders", "tags": "Etiketler", "status": "Durum", "day": "Gün", "days": "Günler", "day_of_week": "Gün",
     "start": "Başlangıç", "end": "Bitiş", "start_time": "Başlangıç saati", "end_time": "Bitiş saati",
     "start_datetime": "Başlangıç zamanı", "end_datetime": "Bitiş zamanı", "due_date": "Son tarih",
     "exam_date": "Sınav tarihi", "topics": "Konular", "topic": "Konu", "correct": "Doğru", "wrong": "Yanlış",

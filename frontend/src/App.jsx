@@ -298,7 +298,8 @@ function Panel({ me, updateMe, toast, setToast }) {
     return () => controller.abort();
   }, [isTeacher, activeTab]);
 
-  function openAttendance(day, id) {
+  function openAttendance(day, id, kind = 'study') {
+    sessionStorage.setItem(`attendanceKind:${attendanceUser}`, kind);
     sessionStorage.setItem(`attendanceDay:${attendanceUser}`, day);
     sessionStorage.setItem(`attendanceSession:${attendanceUser}`, id);
     setActiveTab('studyAttendance');
@@ -1147,7 +1148,7 @@ function Panel({ me, updateMe, toast, setToast }) {
         {activeTab === 'settings' && isMudur && <InstitutionSettings me={me} dirtyRef={unsaved} updateMe={updateMe} dark={darkMode} staff={staffList}
           onErased={() => { refreshStudents(v => v + 1); refreshStaff(v => v + 1); }} />}
         {activeTab === 'studyAttendance' && attendanceUser && (
-          <StudyAttendance dirtyRef={unsaved} userId={attendanceUser} dark={darkMode} coach={isCoach} teacher={isTeacher} />
+          <StudyAttendance dirtyRef={unsaved} userId={attendanceUser} coach={isCoach} teacher={isTeacher} />
         )}
         {activeTab === 'exams' && <Exams dirtyRef={unsaved} students={students} />}
         {activeTab === 'notes' && (isTeacher || isMudur) && <TeacherNotes role={me.role} dirtyRef={unsaved}
@@ -1185,9 +1186,9 @@ function Panel({ me, updateMe, toast, setToast }) {
                   <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
                     <div className="min-w-0"><strong className="wrap-anywhere">{s.subject} · {s.topic}</strong>
                       <p className="text-sm tabular-nums text-ink-muted">{s.date} · {s.classroomName}</p></div>
-                    {s.lesson ? <Badge tone={s.blocked ? 'warn' : undefined}>{s.blocked || 'Ders'}</Badge>
+                    {s.blocked ? <Badge tone="warn">{s.blocked}</Badge>
                       : s.startsAt <= Date.now() ? <Button variant="primary" icon={ClipboardCheck} aria-label={`Yoklama al · ${s.subject} · ${s.date}`}
-                      onClick={() => openAttendance(s.day, s.id)}>Yoklama al</Button>
+                      onClick={() => openAttendance(s.day, s.id, s.lesson ? 'lesson' : 'study')}>Yoklama al</Button>
                       : <span className="text-sm text-ink-muted">Henüz başlamadı</span>}
                   </li>)}</ul>}
             </section>}

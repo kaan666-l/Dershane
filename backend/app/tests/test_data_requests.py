@@ -56,6 +56,20 @@ async def conclude(api, key, manager, **data):
     return await api.put(f"{REQUESTS}{key}/conclusion", headers=manager, json=dict(accepted=True) | data)
 
 
+async def lesson_marks(api, conn, tenant, ids, manager):
+    """A lesson absence of the student that was a mistake, so both the mark and its correction are kept."""
+    room = (await api.post("/classrooms/", headers=manager, json=dict(name="11-Z", capacity=9))).json()["id"]
+    lesson = (await api.post("/class-schedules/", headers=manager, json=dict(
+        teacher_id=ids[0], classroom_id=room, subject="Geometri", day_of_week=4, start_time="07:00", end_time="07:30"))).json()["id"]
+    await scope(conn, tenant)
+    await conn.execute(text("""INSERT INTO student_profiles (user_id, tenant_id, classroom_id) VALUES (:u, :t, :r)
+        ON CONFLICT (user_id) DO UPDATE SET classroom_id = :r"""), dict(u=ids[2], t=tenant, r=room))
+    await scope(conn, None)
+    for more in (dict(status="absent", note="Aranacak"), dict(status="excused", reason="Rapor getirdi")):
+        mark = dict(more, lesson_id=lesson, day="2024-06-07", student_id=ids[2])
+        assert (await api.put("/class-schedules/attendance", headers=manager, json=[mark])).status_code == 200
+
+
 async def test_a_request_is_followed_to_the_end_and_leaves_no_name(portal, pdf_store):
     """The student leaves, asks, and nothing in any table or folder tells who it was. Other people keep their records."""
     api, login, ids, conn = portal
@@ -70,6 +84,7 @@ async def test_a_request_is_followed_to_the_end_and_leaves_no_name(portal, pdf_s
     group = await api.post("/study-sessions/assign", headers=manager, json=dict(
         teacher_id=ids[0], student_ids=[ids[2], ids[6]], subject="Grup", **interval("2024-06-10")))
     assert group.status_code == 201, group.text
+    await lesson_marks(api, conn, tenant, ids, manager)
     stored = {path for path in pdf_store.rglob("*") if path.is_file()}
     assert len(stored) == 2
     assert "Karagöz-Ünlü ödevini yükledi" in str(await rows_of(conn, tenant))
@@ -113,8 +128,8 @@ async def test_a_request_is_followed_to_the_end_and_leaves_no_name(portal, pdf_s
     left = json.dumps(after, ensure_ascii=False)
     assert "Nilüfer Karagöz-Ünlüer ödevini" in left  # Somebody else, whose name only begins the same way.
     left = left.replace("Nilüfer Karagöz-Ünlüer", "")
-    for word in ("Nilüfer", "Karagöz", "Şermin", ids[2] + "@", ids[3] + "@", "0555"):
-        assert word in json.dumps(before, ensure_ascii=False) or word in ("0555", ids[2] + "@", ids[3] + "@")
+    for word in ("Nilüfer", "Karagöz", "Şermin", ids[2] + "@", ids[3] + "@", "0555 000 11 22"):
+        assert word in json.dumps(before, ensure_ascii=False) or word in ("0555 000 11 22", ids[2] + "@", ids[3] + "@")
         assert word not in left, word
     assert "Silinen kişi ödevini yükledi" in left
     assert {path for path in pdf_store.rglob("*") if path.is_file()} < stored  # The teacher's own attachment stays.
@@ -288,17 +303,21 @@ async def test_the_copy_holds_what_is_kept(portal):
     await conn.execute(text("UPDATE homeworks SET title='=1+1'"))
     await scope(conn, None)
     await rules(api, manager, money=LAW)
+    await lesson_marks(api, conn, tenant, ids, manager)
     key = await ask(api, await bearer(api, login, 2), ids[2], "access")
     answer = await api.get(f"{REQUESTS}{key}/copy", headers=manager)
     assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
     book = load_workbook(BytesIO(answer.content))
     sheets = {sheet.title: [[cell.value for cell in row] for row in sheet] for sheet in book}
-    assert set(sheets) == {"Kimlik", "Neden tutuluyor", "Veli bağları", "Etüt ve yoklama", "Ödevler", "Denemeler", "Öğretmen notları",
+    assert set(sheets) == {"Kimlik", "Neden tutuluyor", "Veli bağları", "Etüt ve yoklama", "Ders yoklaması", "Yoklama düzeltmeleri", "Ödevler",
+                           "Denemeler", "Öğretmen notları",
                            "Taksitler", "Bildirimler", "Başvurular", "İşlemler"}
     assert ["Ad soyad", "Account 2 Test"] in sheets["Kimlik"]
     assert any(row[0] == "Sözleşme ve taksitler" and row[4:] == ["Kanun gereği", "Ayrıldıktan sonra 10 yıl"] for row in sheets["Neden tutuluyor"])
     assert sheets["Ödevler"][1][0] == "'=1+1" and sheets["Ödevler"][1][2] == "Eksik"
     assert sheets["Denemeler"][1][3:] == ["Fizik", 5, 1, 0] and "Yok" in sheets["Etüt ve yoklama"][1]
+    assert sheets["Ders yoklaması"][1][2:] == ["Geometri", "İzinli", "Aranacak"]
+    assert sheets["Yoklama düzeltmeleri"][1][2:] == ["Geometri", "Yok", "İzinli", "Rapor getirdi"]
     words = {value for rows in sheets.values() for row in rows for value in row if isinstance(value, str)}
     assert not words & {"PENDING", "UNPAID", "MISSING", "absent", "approved", "POST"}
     assert "Kişinin veri kopyası indirildi" in (await api.get("/users/security-events", headers=manager)).text

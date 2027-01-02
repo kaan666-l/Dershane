@@ -28,6 +28,23 @@ function Bar({ value, tone = 'bg-accent' }) {
   </span>;
 }
 
+// Ders ve etüt ayrı sayılır. days yedi günü taşır, sonuncusu bugündür.
+function Roll({ title, days, empty }) {
+  const today = days[days.length - 1];
+  return <div className="space-y-1.5 border-b border-line pb-3">
+    <h3 className="text-sm font-semibold">{title}</h3>
+    <div className="flex items-end justify-between gap-4">
+      {today.total ? <div><p className="text-3xl font-semibold tabular-nums">{today.rate == null ? '—' : '%' + today.rate.toLocaleString('tr-TR')}</p>
+        <p className="text-sm tabular-nums">{today.attended} gelen / {today.total} kayıt</p></div> : <p className="text-sm text-ink-muted">{empty}</p>}
+      <div className="w-28 shrink-0"><LineChart label={`${title}, son 7 günün yoklama oranı`} unit="%" height={48} width={130}
+        points={days.map(row => ({ key: row.day, label: formatDay(row.day, { day: 'numeric', month: 'short' }), value: row.rate }))} />
+        <p className="mt-1 text-right text-xs text-ink-muted">Son 7 gün</p></div>
+    </div>
+    {today.total > 0 && <p className="flex flex-wrap gap-1.5 tabular-nums"><Badge tone="bad">{today.absent} yok</Badge> <Badge tone="warn">{today.excused} izinli</Badge> <Badge tone="plain">{today.unmarked} işaretlenmedi</Badge></p>}
+    {today.students > 0 && <p className="text-xs tabular-nums text-ink-muted">{today.students} öğrenciden {today.students_attended} öğrenci geldi. Birden fazla saati olan bir kez sayılır.</p>}
+  </div>;
+}
+
 function stateOf(item, now) {
   if (item.blocked) return [item.blocked, 'text-ink-muted'];
   if (item.state === 'pending') return [item.start <= now ? 'Onaylanmadan saati geçti' : 'Onay bekliyor', 'text-amber-700 in-[.scheme-dark]:text-amber-300'];
@@ -70,7 +87,7 @@ export default function ManagerDashboard({ room, rooms, go, openPending, openCal
         <div className="grid gap-4 lg:grid-cols-2"><Skeleton className="h-64" /><Skeleton className="h-64" /></div></>}
   </section>;
 
-  const { attendance, pending, sessions, homework } = data;
+  const { pending, sessions, homework } = data;
   const now = clock();
   const branches = [...new Set([...data.teachers, ...data.flow].map(row => row.branch).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'tr'));
   const chosen = branches.includes(branch) ? branch : '';
@@ -88,18 +105,9 @@ export default function ManagerDashboard({ room, rooms, go, openPending, openCal
 
     <div className="grid gap-4 lg:grid-cols-3">
       <Card title="Günlük yoklama" icon={ClipboardCheck} action={<Button variant="quiet" onClick={() => go('studyAttendance')}>Yoklamayı aç <ArrowRight size={14} /></Button>}>
-        <div className="flex items-end justify-between gap-4">
-          <div><p className="text-3xl font-semibold tabular-nums">{attendance.rate == null ? '—' : '%' + attendance.rate.toLocaleString('tr-TR')}</p>
-            <p className="text-sm tabular-nums">{attendance.attended} gelen / {attendance.total} kayıt</p>
-            <p className="text-xs text-ink-muted">Yoklama kayıtlarına göre</p></div>
-          <div className="w-32 shrink-0"><LineChart label="Son 7 günün yoklama oranı" unit="%" height={64} width={150}
-            points={data.trend.map(row => ({ key: row.day, label: formatDay(row.day, { day: 'numeric', month: 'short' }), value: row.rate }))} />
-            <p className="mt-1 text-right text-xs text-ink-muted">Son 7 gün</p></div>
-        </div>
-        {attendance.students > 0 && <p className="text-sm tabular-nums"><strong className="font-semibold">{attendance.students_attended} / {attendance.students} öğrenci geldi</strong>
-          <span className="block text-xs text-ink-muted">Birden fazla etüdü olan öğrenci bir kez sayılır.</span></p>}
-        <p className="flex flex-wrap gap-1.5 tabular-nums"><Badge tone="bad">{attendance.absent} yok</Badge> <Badge tone="warn">{attendance.excused} izinli</Badge> <Badge tone="plain">{attendance.unmarked} işaretlenmedi</Badge></p>
-        <p className="text-xs text-ink-muted">{attendance.total ? 'Oran, gelenlerin gelen ve yok toplamına bölümüdür. Geç kalan gelen sayılır.' : 'Bugün onaylı etüt veya görüşme kaydı yok.'}</p>
+        <Roll title="Dersler" days={data.lessons} empty="Bugün başlamış ders yok." />
+        <Roll title="Etüt ve görüşmeler" days={data.trend} empty="Bugün onaylı etüt veya görüşme yok." />
+        <p className="text-xs text-ink-muted">Oran, gelenlerin gelen ve yok toplamına bölümüdür. Geç kalan gelen sayılır.</p>
       </Card>
 
       <Card title="Bekleyen talepler" icon={Inbox} action={pending.count > 0 && <Button variant="primary" onClick={() => openPending(pending.latest[0])}>Talepleri incele</Button>}>

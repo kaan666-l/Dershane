@@ -509,7 +509,8 @@ async def test_coach_meeting_and_attendance(portal):
     history = (await api.get(base + "/reports/attendance")).json()
     assert history["absent_count"] == 1 and history["records"][0]["subject"] == "Koçluk"
     await login(4)
-    assert (await api.put(roster, json=dict(mark, status="present"))).status_code == 200
+    assert (await api.put(roster, json=dict(mark, status="present"))).status_code == 422
+    assert (await api.put(roster, json=dict(mark, status="present", reason="Görüşmeye geldi"))).status_code == 200
     tenant = (await api.get("/users/me")).json()["tenant_id"]
     await scope(conn, tenant)
     payroll = await PayrollService.calculate_teacher_payroll(conn, tenant, ids[4], 1)

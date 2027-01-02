@@ -45,6 +45,7 @@ class ClassSchedule(TenantIsolatedMixin, Base):
     day_of_week: Mapped[int] = mapped_column(SmallInteger)
     start_time: Mapped[time] = mapped_column(Time)
     end_time: Mapped[time] = mapped_column(Time)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (
         CheckConstraint("day_of_week BETWEEN 0 AND 6 AND start_time < end_time"),

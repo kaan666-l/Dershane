@@ -5,6 +5,7 @@ import { getAttendanceReport } from '../services/studySessionService';
 import Button from '../components/Button';
 import EmptyState from '../components/EmptyState';
 import Input from '../components/Input';
+import Segments from '../components/Segments';
 import Skeleton from '../components/Skeleton';
 
 const statuses = {
@@ -17,7 +18,12 @@ const readable = day => day.split('-').reverse().join('.');
 
 export default function AttendanceHistory({ childId, studentId }) {
   const [report, setReport] = useState(null);
-  const { summary, records, skipped } = report || {};
+  const [kind, setKind] = useState('');
+  const { summary, skipped } = report || {};
+  // Önce dersler gösterilir. Ders yoklaması hiç yoksa etütler açılır.
+  const shown = kind || (report?.lessons?.length ? 'lesson' : 'study');
+  const records = shown === 'lesson' ? report?.lessons : report?.records;
+  const word = shown === 'lesson' ? 'ders' : 'etüt';
   const [error, setError] = useState(false);
   const [version, setVersion] = useState(0);
   const [filter, setFilter] = useState(none);
@@ -70,7 +76,9 @@ export default function AttendanceHistory({ childId, studentId }) {
           <strong>Katıldığı etütler {summary.attended} · Devamsızlık {summary.absent}</strong>
           <p>Bu eski raporda tarih bazlı ayrıntı bulunmuyor.</p>
         </div> :
-        !records.length ? <EmptyState icon={CalendarX} title="Henüz yoklama yok">İşaretlenen etüt yoklamaları burada listelenir.</EmptyState> : <>
+        <><Segments label="Yoklama türü" value={shown} options={[['lesson', 'Dersler'], ['study', 'Etüt ve görüşmeler']]}
+          onChange={value => { setKind(value); setFilter(none); }} />
+        {!records.length ? <EmptyState icon={CalendarX} title="Henüz yoklama yok">İşaretlenen {word} yoklamaları burada listelenir.</EmptyState> : <>
           <div role="group" aria-label="Yoklama filtresi" className="flex flex-wrap items-start gap-3">
             <Input label="Başlangıç tarihi" name="from" type="date" className="w-full sm:w-44" value={from} onChange={change} />
             <Input label="Bitiş tarihi" name="to" type="date" className="w-full sm:w-44" value={to} onChange={change}
@@ -84,9 +92,9 @@ export default function AttendanceHistory({ childId, studentId }) {
           {undated > 0 && <p className="text-sm text-ink-muted">Tarihi belirtilmemiş {undated} kayıt, tarih seçiliyken gösterilmez ve sayılmaz.</p>}
           {!inRange.length ? <EmptyState icon={CalendarX} title="Bu tarihlerde yoklama yok">Tarih aralığını değiştirin veya filtreleri temizleyin.</EmptyState> : <>
             <div className="space-y-1">
-              <h2 className="font-semibold tabular-nums">Özet · {scope} · {inRange.length} etüt</h2>
+              <h2 className="font-semibold tabular-nums">Özet · {scope} · {inRange.length} {word}</h2>
               <p className="text-sm text-ink-muted">Özet seçilen tarihlerdeki bütün durumları sayar. Durum seçimi yalnız alttaki listeyi daraltır.
-                Geç gelenler katılmış sayılır. İzinli etütler devamsızlığa eklenmez.</p>
+                Geç gelenler katılmış sayılır. İzinli kayıtlar devamsızlığa eklenmez.</p>
             </div>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               {Object.entries(statuses).map(([key, [label, color]]) => (
@@ -108,7 +116,7 @@ export default function AttendanceHistory({ childId, studentId }) {
                 </tr>)}</tbody>
               </table>
             </div>
-            <h2 className="font-semibold tabular-nums">Etüt kayıtları · <span role="status">{status ? statuses[status][0] + ' · ' : ''}{listed.length} kayıt</span></h2>
+            <h2 className="font-semibold tabular-nums">{shown === 'lesson' ? 'Ders' : 'Etüt'} kayıtları · <span role="status">{status ? statuses[status][0] + ' · ' : ''}{listed.length} kayıt</span></h2>
             {!listed.length ? <p className="text-sm text-ink-muted">Bu tarihlerde seçilen durumda kayıt yok.</p> :
               <ul className="divide-y divide-line">
                 {listed.map(row => <li key={row.session_id} className="flex items-center justify-between gap-3 py-3">
@@ -121,7 +129,7 @@ export default function AttendanceHistory({ childId, studentId }) {
                 </li>)}
               </ul>}
           </>}
-        </>}
+        </>}</>}
     </section>
   );
 }

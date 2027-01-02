@@ -27,7 +27,7 @@ export function linksFor(role) {
     !portal && ['students', 'Öğrenci Yönetimi'],
     (teaching || portal) && ['weekly', portal ? 'Sınıf Programı' : 'Programım'],
     (teaching || coach || portal) && ['studies', coach ? 'Görüşme Planla' : portal ? 'Etütler ve Görüşmeler' : 'Etüt & Derslikler'],
-    (teaching || coach) && ['studyAttendance', coach ? 'Görüşme Yoklaması' : 'Etüt Yoklama'],
+    (teaching || coach) && ['studyAttendance', coach ? 'Görüşme Yoklaması' : 'Yoklama'],
     portal && ['attendance', 'Devamsızlık Takibi'],
     (teaching || portal) && ['homeworks', portal ? 'Ödevler ve Süreler' : 'Ödev & Süre Atama'],
     ['exams', 'Deneme Analizi'],

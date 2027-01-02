@@ -30,10 +30,11 @@ from backend.app.routers import users
 from backend.app.routers.class_schedules import LessonInput, add_lesson
 from backend.app.routers.study_sessions import book_study_session
 from backend.app.routers.users import UserRoleUpdate, update_user_role
+from backend.app.schemas.attendance import LessonItem
 from backend.app.schemas.data_request import Conclusion, OwnRequest
 from backend.app.schemas.staff_scope import ScopeInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
-from backend.app.services import account_grants, data_requests, finance_reminders, second_step, staff_scope, student_import, study_assignment
+from backend.app.services import account_grants, data_requests, finance_reminders, lesson_attendance, second_step, staff_scope, student_import, study_assignment
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -44,7 +45,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("notifications", "data_requests", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("notifications", "attendance_corrections", "lesson_marks", "data_requests", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -419,3 +420,22 @@ async def test_two_managers_send_the_same_list(world):
     waited, winner, loser = await world.race(send, send)
     assert waited and winner[0] == 200 and loser[0] == 409 and "Hiçbir öğrenci eklenmedi" in loser[1]
     assert await world.rows("SELECT count(*) FROM student_profiles WHERE student_number = '77'") == [(1,)]
+
+
+async def test_two_people_mark_the_same_hour(world):
+    """The first mark of a student has no row to lock. The second person waits, sees it, and must explain a change."""
+    lesson = await world.once(lambda db: add_lesson(LessonInput(
+        teacher_id=world.keys["teacher"], classroom_id=world.keys["home"], subject="Fizik", day_of_week=0,
+        start_time=time(9), end_time=time(10)), person(world, "manager"), db))
+
+    def mark(who, status, reason=None):
+        return lambda db: lesson_attendance.save(db, person(world, who), [LessonItem(
+            lesson_id=lesson["id"], day=date(2024, 6, 3), student_id=world.keys["pupil"], status=status, reason=reason)])
+
+    waited, winner, loser = await world.race(mark("teacher", "absent"), mark("manager", "present"))
+    assert waited and winner[0] == 200 and loser[0] == 422 and "düzeltme nedenini" in loser[1]
+    assert await world.rows("SELECT status FROM lesson_marks") == [("absent",)]
+    waited, winner, second = await world.race(mark("teacher", "late", "Geç geldi"), mark("manager", "present", "Gelmişti"))
+    assert waited and winner[0] == second[0] == 200
+    assert await world.rows("SELECT old_status, new_status FROM attendance_corrections ORDER BY created_at") == [
+        ("absent", "late"), ("late", "present")]

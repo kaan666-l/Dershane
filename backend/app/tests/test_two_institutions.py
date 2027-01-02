@@ -30,6 +30,7 @@ pytestmark = pytest.mark.asyncio
 ROLES = ("MUDUR", "OGRETMEN", "OGRENCI_KOCU", "REHBERLIKCI", "OGRENCI", "VELI")
 ANY_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 DAY = "2024-06-03"  # A Monday.
+LESSON_DAY = "2024-06-04"
 # These answers also tell when or how often something was asked, and the public search lists every institution that chose
 # to be found. They are still searched for the other institution's ids.
 MOVING = {"/users/audit", "/users/security-events", "/auth/sessions", "/dashboard/", "/dashboard/live", "/auth/institutions",
@@ -100,6 +101,13 @@ class House:
         own["record_id"] = window["id"]
         own["lesson_id"] = (await do("MUDUR", "POST", "/class-schedules/", json=dict(
             teacher_id=teacher, classroom_id=own["classroom_id"], subject="Fizik", day_of_week=1, start_time="09:00", end_time="10:00")))["id"]
+        await scope(self.conn, self.tenant)
+        await self.conn.execute(text("INSERT INTO student_profiles (user_id, tenant_id, classroom_id) VALUES (:u, :t, :r)"),
+                                dict(u=student, t=self.tenant, r=own["classroom_id"]))
+        await scope(self.conn, None)
+        for mark in (dict(status="absent"), dict(status="late", reason="Derse geç geldi")):
+            await do("MUDUR", "PUT", "/class-schedules/attendance", json=[
+                dict(mark, lesson_id=own["lesson_id"], day=LESSON_DAY, student_id=student)])
         await do("MUDUR", "POST", "/holidays/", json=dict(name="Kapalı", **interval("2031-02-03")))
         await do("MUDUR", "POST", "/holidays/teacher-leaves", json=dict(teacher_id=teacher, **interval("2031-02-10")))
         closed = await do("MUDUR", "GET", "/holidays/")
@@ -237,6 +245,8 @@ BODIES = {
     ("patch", "/study-sessions/{session_id}/attendance"): [lambda o: dict(status="COMPLETED")],
     ("put", "/study-sessions/{session_id}/attendance"): [lambda o: dict(student_id=o["student_id"], status="present")],
     ("put", "/study-sessions/attendance"): [lambda o: [dict(session_id=o["session_id"], student_id=o["student_id"], status="present")]],
+    ("put", "/class-schedules/attendance"): [lambda o: [dict(lesson_id=o["lesson_id"], day=LESSON_DAY, student_id=o["student_id"],
+                                                             status="present")]],
     ("post", "/availability/"): [lambda o: dict(teacher_id=o["teacher_id"], day_of_week=3, start_time="09:00", end_time="10:00")],
     ("post", "/holidays/teacher-leaves"): [lambda o: dict(teacher_id=o["teacher_id"], **interval("2031-03-03"))],
     ("post", "/class-schedules/"): [lambda o: dict(teacher_id=o["teacher_id"], classroom_id=o["classroom_id"], subject="Fen",
@@ -284,7 +294,8 @@ def requests(method, path, operation):
         return [lambda o: {}]
     bodies = BODIES.get((method, path), ())
     wanted = id_fields(content["application/json"]["schema"])
-    own = Own({name: str(uuid4()) for name in ("student_id", "parent_id", "teacher_id", "classroom_id", "session_id", "sibling", "person_id")})
+    own = Own({name: str(uuid4()) for name in ("student_id", "parent_id", "teacher_id", "classroom_id", "session_id", "sibling", "person_id",
+                                            "lesson_id")})
     sent = [body(own) for body in bodies]
     named = {name for body in sent for row in (body if isinstance(body, list) else [body]) for name, value in row.items()
              if ANY_ID.search(json.dumps(value))}

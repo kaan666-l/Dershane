@@ -116,6 +116,7 @@ class AttendanceReportOut(BaseModel):
     absent_count: int
     attendance_rate_percent: float
     records: list[AttendanceHistoryItem] = Field(default_factory=list)
+    lessons: list[AttendanceHistoryItem] = Field(default_factory=list)  # Haftalık dersler. Yukarıdaki sayılar yalnız etütleri sayar.
 
 
 class StudyAssignment(StudySessionCreate):

@@ -24,7 +24,7 @@ WORDS = {
     "access": "Bilgi ve veri kopyası", "correct": "Düzeltme", "erase": "Silme", "object": "İtiraz", "open": "Yanıt bekliyor",
     "answered": "Yanıtlandı", "refused": "Reddedildi", "anne": "Anne", "baba": "Baba", "vasi": "Vasi", "diger": "Diğer", **TITLES,
 }
-CODED = {"Durum", "Yoklama", "Düzey", "Yöntem", "Talep", "Sonuç", "Yakınlık", "Olay"}  # These columns hold a code, never typed text.
+CODED = {"Durum", "Önceki durum", "Yeni durum", "Yoklama", "Düzey", "Yöntem", "Talep", "Sonuç", "Yakınlık", "Olay"}  # These columns hold a code, never typed text.
 DAYS = "(ARRAY['Pazartesi','Salı','Çarşamba','Perşembe','Cuma','Cumartesi','Pazar'])[day_of_week + 1]"
 SHEETS = {
     "Veli bağları": """SELECT o.first_name || ' ' || o.last_name AS "Kişi", l.relation AS "Yakınlık", l.guardian AS "Ders bilgilerini görür",
@@ -35,6 +35,10 @@ SHEETS = {
         coalesce(m.attendance_status, s.attendance_status) AS "Yoklama", coalesce(m.attendance_note, s.attendance_note) AS "Yoklama notu", s.notes AS "Not"
         FROM study_sessions s LEFT JOIN study_session_students m ON m.tenant_id = s.tenant_id AND m.session_id = s.id AND m.student_id = :p
         WHERE s.tenant_id = :t AND (s.student_id = :p OR m.student_id = :p) ORDER BY 1""",
+    "Ders yoklaması": """SELECT start_datetime AS "Başlangıç", end_datetime AS "Bitiş", subject AS "Ders", status AS "Yoklama", note AS "Yoklama notu"
+        FROM lesson_marks WHERE tenant_id = :t AND student_id = :p ORDER BY 1""",
+    "Yoklama düzeltmeleri": """SELECT created_at AS "Düzeltildiği tarih", start_datetime AS "Başlangıç", subject AS "Ders", old_status AS "Önceki durum",
+        new_status AS "Yeni durum", reason AS "Neden" FROM attendance_corrections WHERE tenant_id = :t AND student_id = :p ORDER BY 1""",
     "Verdiği ders ve etütler": """SELECT 'Haftalık ders' AS "Tür", subject AS "Konu", """ + DAYS + """ || ' ' || to_char(start_time, 'HH24:MI') AS "Zaman"
         FROM class_schedules WHERE tenant_id = :t AND teacher_id = :p
         UNION ALL SELECT 'Etüt', subject, to_char(start_datetime AT TIME ZONE 'Europe/Istanbul', 'DD.MM.YYYY HH24:MI')
