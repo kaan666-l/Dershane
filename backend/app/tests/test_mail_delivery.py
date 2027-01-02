@@ -17,8 +17,8 @@ pytestmark = pytest.mark.asyncio
 
 
 @asynccontextmanager
-async def mail_server(folder, monkeypatch, *, direct_tls=False):
-    """Yield the received messages, the requested certificate names and the local port."""
+async def mail_server(folder, monkeypatch, *, direct_tls=False, unknown=()):
+    """Yield the received messages, the requested certificate names and the local port. Unknown recipients are refused."""
     names, messages = [], []
     tls = server_context(folder, monkeypatch, names)
 
@@ -39,6 +39,8 @@ async def mail_server(folder, monkeypatch, *, direct_tls=False):
                 writer.write(b"354 Send data\r\n")
                 messages.append(message_from_bytes(await reader.readuntil(b"\r\n.\r\n"), policy=default))
                 writer.write(b"250 OK\r\n")
+            elif verb == "RCPT" and any(address in line.decode() for address in unknown):
+                writer.write(b"550 No such mailbox\r\n")
             elif verb == "QUIT":
                 writer.write(b"221 Bye\r\n")
                 break

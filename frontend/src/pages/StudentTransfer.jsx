@@ -50,7 +50,7 @@ export default function StudentTransfer({ onImport }) {
     <fieldset className="mt-4 space-y-4" disabled={busy}>
       <p>Ad, Soyad, E-posta ve Sınıf sütunlarını kullanın. Sınıf boş kalabilir. En fazla 100 satır, 1 MB.
         Mevcut e-postalar varsa dosya kaydedilmez.</p>
-      <p>Yeni öğrenciler ilk parolalarını “Parolamı unuttum” ile oluşturur. Sistem e-postası çalışıyor olmalıdır.</p>
+      <p>Yeni öğrenciler ilk şifrelerini giriş sayfasındaki “Şifremi unuttum” ile oluşturur. E-posta gitmiyorsa öğrenciye listeden giriş kodu verin.</p>
       <div className="flex flex-wrap gap-3">
         <button onClick={() => download('xlsx', true)}>Excel şablonu</button>
         <button onClick={() => download('csv', true)}>CSV şablonu</button>

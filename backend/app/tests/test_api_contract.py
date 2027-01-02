@@ -12,9 +12,10 @@ from PIL import Image
 from pydantic import TypeAdapter
 
 from backend.app.main import app
-from backend.app.routers import auth
 from backend.app.schemas.responses import CSV, PDF, XLSX, InvalidRequest, Problem, Timestamp
+from backend.app.services import notification_service
 from backend.app.services.study_calendar import ISTANBUL
+from backend.app.tests.test_attendance_accounts import open_push
 from backend.app.tests.test_calendar_portal import interval, pdf_file, pdf_store, portal, reassign
 from backend.app.tests.test_manager_calendar import add_room, assign, open_day
 
@@ -23,7 +24,7 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 155
+OPERATIONS = 157
 EMPTY = {
     ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
     ("post", "/auth/second-step/disable"), ("delete", "/users/{user_id}/second-step"),
@@ -52,7 +53,7 @@ CREATED = {("post", path) for path in (
     "/study-sessions/assign", "/availability/", "/availability/upload-document/{teacher_id}", "/holidays/",
     "/holidays/teacher-leaves", "/notifications/device-token", "/class-schedules/", "/classrooms/", "/homeworks/",
     "/homeworks/with-attachment", "/my-exams/", "/teacher-notes/", "/teacher-notes/{note_id}/study-request", "/consents/",
-    "/data-requests/", "/data-requests/mine",
+    "/data-requests/", "/data-requests/mine", "/users/{user_id}/login-code",
     FINANCE + "/contracts", GUIDANCE + "/exams", GUIDANCE + "/exams/bulk",
 )}
 UPLOADS = {("post", "/users/students/import"), ("put", "/tenants/me/logo"), ("post", "/my-exams/preview"),
@@ -270,7 +271,7 @@ async def test_calendar_bodies_are_unchanged(portal, same):
 
 @pytest.mark.asyncio
 async def test_institution_and_user_bodies_are_unchanged(portal, same, pdf_store):
-    api, login, ids, _ = portal
+    api, login, ids, conn = portal
     assert await same(api, "GET", "/") == {
         "status": "ok", "message": "Dershane SaaS API zırhlı bir şekilde çalışıyor."}
     settings = await same(api, "GET", SETTINGS)
@@ -282,6 +283,7 @@ async def test_institution_and_user_bodies_are_unchanged(portal, same, pdf_store
     served = await api.get("/tenants/me/logo/" + logo["logo"])
     assert served.status_code == 200 and served.headers["content-type"] in IMAGES
     assert (await same(api, "GET", "/tenants/me/usage"))["files"] == 1
+    assert (await same(api, "GET", "/tenants/me/deliveries"))["push"] == "closed"
     assert await same(api, "DELETE", "/tenants/me/logo") == {"logo": None}
     link = dict(student_id=ids[6], parent_id=ids[3], confirmed=True)
     assert set(await same(api, "POST", "/users/link-parent", 201, json=link)) == {"message"}
@@ -294,6 +296,7 @@ async def test_institution_and_user_bodies_are_unchanged(portal, same, pdf_store
     assert state["effective"] is None and state["changed_at"] is None
     choice = dict(version=state["version"], accepted=True)
     assert (await same(api, "POST", "/users/me/privacy", json=choice))["changed_at"].endswith("+00:00")
+    await open_push(conn, (await api.get("/users/me")).json()["tenant_id"])
     assert (await same(api, "PATCH", "/users/me/fcm-token", json={"fcm_token": "synthetic"}))["fcm_token"] == "synthetic"
     for _ in range(2):
         token = await same(api, "POST", "/notifications/device-token", 201, json={"fcm_token": "synthetic"})
@@ -350,7 +353,7 @@ async def test_public_account_bodies_are_unchanged(portal, same, monkeypatch):
     async def deliver(*message):
         sent.append(message)
 
-    monkeypatch.setattr(auth, "_send_real_email", deliver)
+    monkeypatch.setattr(notification_service, "_send_real_email", deliver)
     monkeypatch.setenv("MAIL_USERNAME", "system@example.com")
     monkeypatch.setenv("MAIL_PASSWORD", uuid4().hex)
     email = (await api.get("/users/me")).json()["email"]

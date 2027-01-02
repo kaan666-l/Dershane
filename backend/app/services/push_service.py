@@ -45,14 +45,20 @@ def _initialize():
     return None
 
 
-async def send_push_notification(tokens: list[str], title: str, body: str, data: dict | None = None) -> None:
+def ready() -> bool:
+    return _initialize() is not None
+
+
+async def send_push_notification(tokens: list[str], title: str, body: str, data: dict | None = None) -> str | None:
+    """Returns the reason when no device took it."""
     if not tokens:
-        return
+        return None
     app = _initialize()
     if app is None:
         logger.info("Firebase yapılandırılmadı. Push gönderilmedi.")
-        return
+        return "Mobil bildirim hizmeti sunucuda hazır değil. Sistem yöneticinizle görüşün."
 
+    taken = 0
     payload = {str(k): str(v) for k, v in (data or {}).items()}
     for start in range(0, len(tokens), 500):
         try:
@@ -61,6 +67,8 @@ async def send_push_notification(tokens: list[str], title: str, body: str, data:
                 data=payload or None, tokens=tokens[start:start + 500],
             )
             result = await asyncio.to_thread(messaging.send_each_for_multicast, message, app=app)
+            taken += result.success_count
             logger.info("FCM başarılı: %d, başarısız: %d", result.success_count, result.failure_count)
         except Exception:
             logger.error("FCM gönderimi başarısız oldu.")
+    return None if taken else "Kişinin kayıtlı cihazlarından hiçbirine ulaşılamadı."

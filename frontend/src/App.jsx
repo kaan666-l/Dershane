@@ -1,7 +1,7 @@
 import api, { API_BASE, authFetch, session } from './services/api';
 import { getChildren, getSchedule, getTodayLessons } from './services/studySessionService';
 import { lazy, useState, useEffect, useRef, useSyncExternalStore } from 'react';
-import { ClipboardCheck, Sun, Moon, LogIn, MessageSquareText, Plus, Eye, TriangleAlert } from 'lucide-react';
+import { ClipboardCheck, KeyRound, Sun, Moon, LogIn, MessageSquareText, Plus, Eye, TriangleAlert } from 'lucide-react';
 import Badge from './components/Badge';
 import Button from './components/Button';
 import ConfirmDialog from './components/ConfirmDialog';
@@ -37,6 +37,7 @@ const Risks = lazy(() => import('./pages/Workspace').then(page => ({ default: pa
 const StudentHomeworks = lazy(() => import('./pages/Homework').then(page => ({ default: page.StudentHomeworks })));
 const RequiredSecondStep = lazy(() => import('./pages/SecondStep').then(page => ({ default: page.RequiredSecondStep })));
 const StaffScope = lazy(() => import('./pages/StaffScope'));
+const LoginCode = lazy(() => import('./pages/LoginCode'));
 const StudentTransfer = lazy(() => import('./pages/StudentTransfer'));
 const StudyAssignment = lazy(() => import('./pages/StudyAssignment'));
 const StudyAttendance = lazy(() => import('./pages/StudyAttendance'));
@@ -349,6 +350,7 @@ function Panel({ me, updateMe, toast, setToast }) {
   const [staffSaving, setStaffSaving] = useState(false);
   const [staffVersion, refreshStaff] = useState(0);
   const [scopeFor, setScopeFor] = useState(null);
+  const [loginCode, setLoginCode] = useState(null);
 
   useEffect(() => {
     localStorage.setItem('theme', darkMode ? 'dark' : 'light');
@@ -371,6 +373,7 @@ function Panel({ me, updateMe, toast, setToast }) {
           lastName: s.last_name || '',
           name: `${s.first_name || ''} ${s.last_name || ''}`.trim() || 'Öğrenci',
           grade: s.class_branch || (s.grade_level ? `${s.grade_level}. Sınıf` : '—'),
+          email: s.email,
           phone: s.phone || '—',
           status: s.is_active !== false ? 'Aktif' : 'Pasif',
           erased: s.erased, // Adı yalnız süresi dolmayan sözleşmesi için duruyor, hesap yeniden açılamaz.
@@ -672,6 +675,25 @@ function Panel({ me, updateMe, toast, setToast }) {
         }
       },
       onDone: () => notify(restore ? 'Öğrenci etkinleştirildi.' : 'Öğrenci pasifleştirildi.'),
+    });
+  };
+
+  const askLoginCode = person => {
+    let given;
+    setConfirming({
+      title: 'Giriş kodu ver',
+      confirmLabel: 'Kod oluştur',
+      children: person.name + ' e-posta alamıyorsa veya ilk kez giriyorsa kullanın. Önce kişinin kimliğinden emin olun, kodu yalnız kendisine verin. '
+        + 'Kişi bu kodla yeni şifresini belirler. Daha önce verilen kod geçersiz olur.',
+      onConfirm: async () => {
+        try {
+          given = (await api.post(`/users/${person.id}/login-code`, undefined, { timeout: 10000 })).data;
+        } catch (err) {
+          if (!(err.response?.status < 500)) throw err;
+          return reasonOf(err, 'Kod oluşturulamadı. Listeyi yenileyip tekrar deneyin.');
+        }
+      },
+      onDone: () => setLoginCode({ ...person, ...given }),
     });
   };
 
@@ -1226,6 +1248,8 @@ function Panel({ me, updateMe, toast, setToast }) {
                   render: s => <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${s.status === 'Aktif' ? 'bg-emerald-500/10 text-emerald-700 in-[.scheme-dark]:text-emerald-300' : 'bg-slate-500/10'}`}>{s.erased ? 'Verileri silindi' : s.status}</span> },
                 { key: 'actions', label: 'İşlemler', className: 'whitespace-nowrap', render: s => <>
                   <Button variant="quiet" icon={Eye} aria-label={s.name + ' bilgileri'} onClick={() => setSelectedStudentForModal(s)} />
+                  {isMudur && s.status === 'Aktif' && <Button variant="quiet" icon={KeyRound} title="Giriş kodu ver" aria-label={'Giriş kodu ver · ' + s.name}
+                    onClick={() => askLoginCode(s)} />}
                   {isMudur && !s.erased && <Button aria-label={(s.status === 'Aktif' ? 'Pasifleştir · ' : 'Etkinleştir · ') + s.name}
                     onClick={() => toggleStudentAccess(s)}>{s.status === 'Aktif' ? 'Pasifleştir' : 'Etkinleştir'}</Button>}
                 </> },
@@ -1383,6 +1407,8 @@ function Panel({ me, updateMe, toast, setToast }) {
                       const current = Object.keys(roleNames).find(role => st.roles.includes(roleNames[role]));
                       setSelectedStaffForRoles({ ...st, current, role: current });
                     }}>Rolleri Düzenle</Button>
+                    {st.active !== false && st.id !== me.id && <Button variant="quiet" icon={KeyRound} title="Giriş kodu ver"
+                      aria-label={'Giriş kodu ver · ' + st.name} onClick={() => askLoginCode(st)} />}
                   </span> },
               ]} />}
           </div>
@@ -1403,6 +1429,8 @@ function Panel({ me, updateMe, toast, setToast }) {
           {(isMudur || me.role === 'REHBERLIKCI') && <PageBoundary section><StudentContacts student={selectedStudentForModal} manager={isMudur}
             parents={staffList.filter(st => st.roles.includes(roleNames.VELI) && st.active !== false)} /></PageBoundary>}
         </Modal>}
+
+        {loginCode && <PageBoundary section><LoginCode person={loginCode} onClose={() => setLoginCode(null)} /></PageBoundary>}
 
         {scopeFor && <PageBoundary section><StaffScope person={scopeFor} onClose={() => setScopeFor(null)} onSaved={() => {
           setScopeFor(null);

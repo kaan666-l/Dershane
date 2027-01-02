@@ -47,10 +47,10 @@ INVENTORY = {
         suggestion="law", tables=("contracts", "installments", "installment_reminders")),
     "messages": dict(
         title="Bildirimler ve e-postalar", people="Bütün kullanıcılar",
-        data="Bildirim başlığı ve metni, okunma durumu, bildirimi açan cihazın adresi",
+        data="Bildirim başlığı ve metni, okunma durumu, bildirimi açan cihazın adresi, gönderilen iletinin başlığı ve sonucu",
         purpose="Devamsızlık, ödev, etüt ve taksit bilgisini iletmek",
-        readers="Yalnız bildirimin alıcısı",
-        suggestion="contract", tables=("notifications", "device_tokens")),
+        readers="Yalnız bildirimin alıcısı. Teslim edilemeyen iletinin başlığını ve nedenini müdür de görür.",
+        suggestion="contract", tables=("notifications", "device_tokens", "deliveries")),
     "security": dict(
         title="Giriş ve işlem kayıtları", people="Bütün kullanıcılar",
         data="Açık oturumlar ve cihaz türü, iki adımlı doğrulama, kimin hangi işlemi yaptığı, reddedilen girişler, "

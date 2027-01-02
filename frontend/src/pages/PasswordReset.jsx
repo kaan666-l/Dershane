@@ -18,6 +18,7 @@ export default function PasswordReset({ dark, onExit }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [wait, setWait] = useState(0);
+  const [given, setGiven] = useState(false); // Kodu kurum müdürü verdi, e-posta beklenmiyor.
   const step = token ? 2 : notice ? 1 : 0;
   const Icon = [Mail, ShieldCheck, KeyRound][step];
 
@@ -33,6 +34,14 @@ export default function PasswordReset({ dark, onExit }) {
     setSubdomain('');
     setNotice('');
     setError('');
+    setGiven(false);
+  }
+
+  function enterGiven(event) {
+    if (!event.currentTarget.form.reportValidity()) return;
+    setError('');
+    setGiven(true);
+    setNotice('Kurum müdürünüzün verdiği kodu yazın. Kod 24 saat geçerlidir ve bir kez kullanılır.');
   }
 
   async function submit(event, resend = false) {
@@ -106,7 +115,7 @@ export default function PasswordReset({ dark, onExit }) {
               value={email} readOnly={step !== 0} onChange={e => setEmail(e.target.value)} />
           </div>
           {step === 1 && <>
-            <label className="block font-semibold">E-posta kodu
+            <label className="block font-semibold">{given ? 'Giriş kodu' : 'E-posta kodu'}
               <input className={input + ' text-center text-xl tracking-[0.35em] tabular-nums'} value={code}
                 inputMode="numeric" autoComplete="one-time-code" autoFocus required pattern="[0-9]{6}"
                 maxLength={6} placeholder="000000" onChange={e => setCode(e.target.value.trim())} />
@@ -130,7 +139,8 @@ export default function PasswordReset({ dark, onExit }) {
           <button type="submit" className="w-full rounded-xl bg-indigo-600 py-3 font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">
             {busy ? 'İşlem sürüyor…' : actions[step]}
           </button>
-          {step === 1 && <button type="button" disabled={wait > 0} className={'w-full py-1 ' + link}
+          {step === 0 && <button type="button" className={'w-full py-1 ' + link} onClick={enterGiven}>Kurumdan giriş kodu aldım</button>}
+          {step === 1 && !given && <button type="button" disabled={wait > 0} className={'w-full py-1 ' + link}
             onClick={e => submit(e, true)}>Kodu tekrar gönder{wait ? ' (' + wait + ' sn)' : ''}</button>}
         </fieldset>
       </form>

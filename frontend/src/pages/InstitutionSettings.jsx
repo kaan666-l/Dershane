@@ -5,6 +5,7 @@ import api from '../services/api';
 import CalendarSettings from './CalendarSettings';
 import Consents from './Consents';
 import DataRequests from './DataRequests';
+import Deliveries from './Deliveries';
 import DataInventory from './DataInventory';
 import InstitutionLogo from './InstitutionLogo';
 import AuditHistory from './AuditHistory';
@@ -118,13 +119,14 @@ function EmailSettings({ d, saved, change, field, test, dirty }) {
     }}>Test E-postası Gönder</button>
     <p className={hint}>{dirty ? 'Denemeden önce değişiklikleri kaydedin.' : 'Deneme yalnızca kendi giriş adresinize gider.'}</p>
     {testResult && !dirty && <p role="status" className="font-medium">{testResult}</p>}
+    <Deliveries />
     <h3 className="border-t border-slate-500/25 pt-5 font-bold">Bildirim tercihleri</h3>
     <p className="text-sm opacity-80">Her seçeneğin yanında bildirimin hangi yolla iletildiği gösterilir.</p>
     <div className="divide-y divide-slate-500/20">{events.map(([key, title, help]) =>
       <Toggle key={key} title={title} help={help} checked={d.events[key]}
-        channel={key === 'missing' ? 'Uygulama içi + E-posta / Cihaz bildirimi' : 'Uygulama içi bildirim'}
+        channel={key === 'missing' ? 'Uygulama içi + E-posta' : 'Uygulama içi bildirim'}
         change={on => change({ events: { ...d.events, [key]: on } })} />)}</div>
-    <p className={hint}>Uygulama içi bildirimler bildirim kutusunda görünür. Eksik ödevde ayrıca gönderim hesabı hazırsa e-posta, kayıtlı cihaz varsa cihaz bildirimi denenir.</p>
+    <p className={hint}>Uygulama içi bildirimler bildirim kutusunda görünür. Mobil bildirim açıksa eksik ödev telefona da gider.</p>
   </div>;
 }
 

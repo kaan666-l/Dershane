@@ -13,12 +13,13 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 from fastapi import BackgroundTasks
 
+from backend.app.models import Tenant
 from backend.app.services import push_service
 from backend.app.models.notification import NotificationType
 from backend.app.services.notification_service import (
     create_notification,
     dispatch_notification,
-    _send_real_email, send_push_notification,
+    deliver_mail, deliver_push, send_push_notification,
 )
 
 
@@ -48,8 +49,10 @@ async def test_create_notification_model():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mail,has_device", [(True, False), (True, True), (False, True), (False, False)])
-async def test_dispatch_notification_adds_background_task(monkeypatch, mail, has_device):
+@pytest.mark.parametrize("mail,has_device,channel", [
+    (True, False, "contract"), (True, True, "contract"), (False, True, "contract"), (False, False, "contract"),
+    (True, True, "unused"), (True, True, None)])
+async def test_dispatch_notification_adds_background_task(monkeypatch, mail, has_device, channel):
     # Do not use the developer's SMTP credentials, even if dotenv loaded them.
     for key in ("MAIL_USERNAME", "MAIL_PASSWORD", "MAIL_FROM", "MAIL_SERVER", "MAIL_PORT"):
         monkeypatch.delenv(key, raising=False)
@@ -58,7 +61,7 @@ async def test_dispatch_notification_adds_background_task(monkeypatch, mail, has
         monkeypatch.setenv("MAIL_PASSWORD", uuid.uuid4().hex)
 
     tenant_result = MagicMock()
-    tenant_result.scalar_one_or_none.return_value = None
+    tenant_result.scalar_one_or_none.return_value = Tenant(name="Kurum", preferences={"data": {"push": channel}})
     devices = MagicMock()
     tokens = [uuid.uuid4().hex] if has_device else []
     devices.scalars.return_value.all.return_value = tokens
@@ -71,11 +74,12 @@ async def test_dispatch_notification_adds_background_task(monkeypatch, mail, has
         send_email=True, user_email="student@example.invalid",
     )
     db.add.assert_called_once_with(notification)
-    assert db.execute.await_count == 2
+    opened = channel == "contract"
+    assert db.execute.await_count == 1 + opened  # A closed channel does not even read the device addresses.
     functions = [task.func for task in tasks.tasks]
-    assert functions.count(_send_real_email) == int(mail)
-    assert functions.count(send_push_notification) == int(has_device)
-    assert len(functions) == int(mail) + int(has_device)
+    assert functions.count(deliver_mail) == int(mail)
+    assert functions.count(deliver_push) == int(has_device and opened)
+    assert len(functions) == int(mail) + int(has_device and opened)
 
 
 @pytest.mark.asyncio
@@ -156,9 +160,14 @@ async def test_firebase_delivery(monkeypatch):
     monkeypatch.setattr(push_service, "firebase_admin", MagicMock())
     delivery = MagicMock()
     monkeypatch.setattr(push_service, "messaging", delivery, raising=False)
-    await send_push_notification(["device"], "Test", "Test", {"id": 3})
+    delivery.send_each_for_multicast.return_value = MagicMock(success_count=1, failure_count=0)
+    assert await send_push_notification(["device"], "Test", "Test", {"id": 3}) is None
     assert delivery.MulticastMessage.call_args.kwargs["data"] == {"id": "3"}
     delivery.send_each_for_multicast.assert_called_once()
+    delivery.send_each_for_multicast.return_value = MagicMock(success_count=0, failure_count=1)
+    assert "hiçbirine ulaşılamadı" in await send_push_notification(["device"], "Test", "Test")
+    delivery.send_each_for_multicast.side_effect = OSError
+    assert "hiçbirine ulaşılamadı" in await send_push_notification(["device"], "Test", "Test")
 
 
 

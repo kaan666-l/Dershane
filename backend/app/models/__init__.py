@@ -11,6 +11,7 @@ from .user import StudentProfile, TeacherProfile, Tenant, User, UserRole, Studen
 from .classroom import Classroom
 from .homework import Homework, HomeworkSubmission, HomeworkStatus
 from .teacher_note import TeacherNote, TeacherNoteRecipient
+from backend.app.models.delivery import Delivery
 from backend.app.models.device_token import DeviceToken
 from backend.app.models.second_factor import SecondFactor
 from backend.app.models.staff_scope import StaffScope

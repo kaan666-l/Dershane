@@ -44,3 +44,7 @@ export function plainText(value) {
     .replace(compound, key => names[key]);
   return text === String(value ?? '') ? text : text.charAt(0).toLocaleUpperCase('tr') + text.slice(1);
 }
+
+export const stamp = value => new Date(value).toLocaleString('tr-TR', {
+  timeZone: 'Europe/Istanbul', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+});

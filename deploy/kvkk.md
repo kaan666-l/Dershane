@@ -33,7 +33,7 @@ Kanun'un 9. maddesi 01.06.2024'te değişti. Sürekli bir aktarım için yeterli
 
 | Hizmet | Ne gider | Nereye | Ne zaman |
 |---|---|---|---|
-| Mobil bildirim (Firebase, Google) | Cihaz adresi, bildirimin başlığı ve metni. Metinde öğrencinin adı geçebilir | Yurt dışı | Yalnız sunucuya Firebase hizmet dosyası konursa ve kişi cihazında bildirime izin verirse |
+| Mobil bildirim (Firebase, Google) | Cihaz adresi, bildirimin başlığı ve metni. Metinde öğrencinin adı geçebilir | Yurt dışı | Yalnız sunucuya Firebase hizmet dosyası konursa, müdür Veri envanteri bölümünde açarsa ve kişi cihazında bildirime izin verirse |
 | E-posta | Alıcının adresi, iletinin metni | Seçilen hizmete bağlı. Gmail ve Microsoft 365 yurt dışıdır | Parola yenileme, doğrulama, eksik ödev, güvenlik uyarısı |
 | Sunucu ve yedekler | Bütün kayıtlar | Kiralanan yere bağlı | Her zaman |
 

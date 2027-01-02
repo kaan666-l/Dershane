@@ -61,7 +61,7 @@ export default function InstitutionSearch({ code, onChange, dark }) {
     <div className="flex items-center justify-between gap-2">
       <label htmlFor="institution">{manual ? 'Kurum kodu' : 'Kurum adı'} (isteğe bağlı)</label>
       <button type="button" className={'font-medium ' + (dark ? 'text-indigo-300' : 'text-indigo-700')} onClick={() => { edit(''); setManual(!manual); }}>
-        {manual ? 'İsimle ara' : 'Kodla gir'}
+        {manual ? 'İsimle ara' : 'Kurum kodunu yaz'}
       </button>
     </div>
     {manual ? <input id="institution" className={input} value={code} onChange={e => onChange(e.target.value)} /> :

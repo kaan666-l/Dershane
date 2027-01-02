@@ -23,7 +23,7 @@ from backend.app.models import User, UserRole
 from backend.app.models.notification import Notification, NotificationType
 from backend.app.models.device_token import DeviceToken
 from backend.app.schemas.responses import Message, StatusMessage, errors
-from backend.app.services import finance_reminders
+from backend.app.services import deliveries, finance_reminders
 from backend.app.services.notification_service import mark_all_as_read
 from backend.app.services.parent_rights import readable
 
@@ -86,6 +86,7 @@ async def register_device_token(
     Mobil veya web uygulamasından gelen Firebase (FCM) token'ını 
     giriş yapan kullanıcıyla eşleştirerek veritabanına kaydeder/günceller.
     """
+    await deliveries.need_push(db, current_user.tenant_id)
     result = await db.execute(
         select(DeviceToken).where(DeviceToken.tenant_id == current_user.tenant_id,
                                   DeviceToken.fcm_token == payload.fcm_token)

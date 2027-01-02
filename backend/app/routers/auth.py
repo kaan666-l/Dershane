@@ -25,7 +25,7 @@ from backend.app.security import hash_password, verify_password
 from backend.app.services import second_step, security_events
 from backend.app.services.account_grants import close_sessions, consume, issue, rotate, verify_reset_code
 from backend.app.services.device_name import device_name
-from backend.app.services.notification_service import _send_real_email, system_smtp_config
+from backend.app.services.notification_service import deliver_mail, system_smtp_config
 from backend.app.services.security_events import Refused, note
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -358,19 +358,22 @@ async def disable_second_step(data: PasswordAndCode, user: User = Depends(staff)
     note(db, user, "second_step_off", user.id)
 
 
-@router.post("/forgot-password", response_model=Message, status_code=202, responses=errors(429),
+@router.post("/forgot-password", response_model=Message, status_code=202, responses=errors(429, 503),
              dependencies=[per_minute(5)])
 async def forgot_password(request: Request, data: RecoveryRequest, tasks: BackgroundTasks,
                           db: AsyncSession = SESSION):
     await limit_recovery(data.email, "send", 3)
-    user = await lookup(db, data)
     config = system_smtp_config()
-    if config and user and user.is_active:
+    if not config:  # The same answer for every address, so it tells nothing about an account.
+        raise HTTPException(503, "E-postayla kod gönderimi açık değil. Kurum müdürünüzden giriş kodu isteyin.")
+    user = await lookup(db, data)
+    if user and user.is_active:
         code = await issue(db, user, "reset")
         await db.commit()  # Release the user lock before the background delivery starts.
-        tasks.add_task(_send_real_email, user.email, "Parola yenileme",
+        tasks.add_task(deliver_mail, user.tenant_id, user.id, user.email, "Parola yenileme",
                        "15 dakika geçerli yenileme kodunuz\n" + code, config)
-    return {"message": "Hesap eşleşir ve posta hizmeti açıksa doğrulama kodu gönderilir. Kod 15 dakika geçerlidir."}
+    return {"message": "Bu adres kayıtlıysa kod gönderildi. Kod 15 dakika geçerlidir. Gelmediyse istenmeyen posta "
+                       "klasörüne bakın veya kurum müdürünüzden giriş kodu isteyin."}
 
 
 @router.post("/password-reset/verify", response_model=ResetTicket, responses=errors(400, 429),
@@ -414,7 +417,7 @@ async def request_verification(request: Request, user: CurrentUser, tasks: Backg
         raise HTTPException(503, "E-posta hizmeti henüz yapılandırılmadı.")
     if not user.email_verified:
         code = await issue(db, user, "verify")
-        tasks.add_task(_send_real_email, user.email, "E-posta doğrulama",
+        tasks.add_task(deliver_mail, user.tenant_id, user.id, user.email, "E-posta doğrulama",
                        "15 dakika geçerli doğrulama kodunuz\n" + code, config)
 
 

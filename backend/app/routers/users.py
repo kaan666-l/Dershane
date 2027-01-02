@@ -25,14 +25,15 @@ from ..core.config import APP_TZ
 from ..schemas.institution import current_policy
 from ..schemas.staff_scope import ScopeInput, ScopeOut, ScopeSummary
 from ..schemas.responses import CSV, Message, Timestamp, XLSX, download as file_docs, errors
-from ..services import erasure, guardians, second_step, security_events, staff_scope
-from ..services.account_grants import close_sessions
+from ..services import deliveries, erasure, guardians, second_step, security_events, staff_scope
+from ..services.account_grants import close_sessions, issue
 from ..services.institution import logo_key
+from ..services.notification_service import create_notification
 from ..services.security_events import note
 from ..database import SESSION
 from ..dependencies import CurrentUser, require_roles
 from ..models.classroom import Classroom
-from ..models import Tenant, User, UserRole, StudentParent, StudentProfile, TeacherProfile
+from ..models import NotificationType, Tenant, User, UserRole, StudentParent, StudentProfile, TeacherProfile
 from ..security import get_password_hash
 from ..services.student_files import MAX_BYTES, export_students, parse_students
 from ..services.uploads import receive
@@ -302,7 +303,7 @@ PARENT_RIGHTS = {"guardian": "ders ve notlar", "payer": "taksitler"}
 
 def audit_title(path):
     for key, title in (
-        ("/auth/login", "Hesaba giriş"), ("/sessions", "Cihaz oturumunu kapatma"),
+        ("/auth/login", "Hesaba giriş"), ("login-code", "Giriş kodu verme"), ("/sessions", "Cihaz oturumunu kapatma"),
         ("second-step", "İki adımlı doğrulama"), ("/scope", "Personel sorumluluğu"), ("reset-password", "Şifre yenileme"),
         ("students/export", "Öğrenci listesini indirme"), ("students/import", "Öğrenci listesi yükleme"),
         ("reactivate", "Hesabı yeniden açma"), ("manual-pay", "Taksit tahsilatı"),
@@ -415,7 +416,7 @@ async def security_history(
     ) for event, actor, subject, related in await security_events.history(db, user.tenant_id, group, alarms, day)]
 
 
-@router.patch("/me/fcm-token", response_model=FCMTokenSaved)
+@router.patch("/me/fcm-token", response_model=FCMTokenSaved, responses=errors(409))
 async def update_fcm_token(
     payload: FCMTokenUpdate,
     current_user: CurrentUser,
@@ -425,6 +426,7 @@ async def update_fcm_token(
     Giriş yapan kullanıcının cihazına ait FCM token'ını kaydeder/günceller.
     Mobil uygulama her açıldığında bu endpoint'e token göndermelidir.
     """
+    await deliveries.need_push(db, current_user.tenant_id)
     current_user.fcm_token = payload.fcm_token
     db.add(current_user)
     await db.commit()
@@ -543,6 +545,37 @@ async def reset_second_step(
     person.session_version += 1
     await close_sessions(db, person)
     note(db, current_user, "second_step_removed", person.id)
+
+
+class LoginCode(BaseModel):
+    code: str
+    expires_at: Timestamp
+
+
+@router.post("/{user_id}/login-code", response_model=LoginCode, status_code=status.HTTP_201_CREATED, responses=errors(404, 409))
+async def give_login_code(
+    user_id: uuid.UUID,
+    response: Response,
+    current_user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = SESSION,
+):
+    """For someone who gets no e-mail. The manager hands the code over, and the person chooses a password with it."""
+    if user_id == current_user.id:
+        raise HTTPException(409, "Kendi şifrenizi giriş sayfasındaki “Şifremi unuttum” ile yenileyin.")
+    person = await db.scalar(select(User).where(
+        User.id == user_id, User.tenant_id == current_user.tenant_id, User.is_deleted.is_(False)).with_for_update())
+    if person is None:
+        raise HTTPException(404, "Kullanıcı bulunamadı.")
+    if not person.is_active:
+        raise HTTPException(409, "Hesap kapalı. Önce hesabı etkinleştirin.")
+    expires = datetime.now(timezone.utc) + timedelta(hours=24)
+    code = await issue(db, person, "reset", deadline=expires)
+    note(db, current_user, "login_code_given", person.id)
+    await create_notification(db, person.tenant_id, person.id, "Giriş kodu verildi",
+                              "Kurum müdürü hesabınız için giriş kodu oluşturdu. Kodu siz istemediyseniz müdürünüzle görüşün.",
+                              NotificationType.SYSTEM, reference_type="security")
+    response.headers["Cache-Control"] = "no-store"
+    return {"code": code, "expires_at": expires}
 
 
 @router.delete("/{user_id}/sessions", status_code=status.HTTP_204_NO_CONTENT, responses=errors(404, 409))

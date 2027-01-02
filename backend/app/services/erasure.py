@@ -46,7 +46,8 @@ PARTS = {
         ("installments", OF_CONTRACTS), ("contracts", "student_id = {p}")),
     "family": (("student_parents", "(student_id = {p} OR parent_id = {p}) AND NOT (" + PAYING + ")"),),
     "messages": (
-        ("notifications", "user_id = {p} OR student_id = {p} OR reference_id = {p}"), ("device_tokens", "user_id = {p}")),
+        ("notifications", "user_id = {p} OR student_id = {p} OR reference_id = {p}"), ("device_tokens", "user_id = {p}"),
+        ("deliveries", "user_id = {p}")),
     "security": (("account_grants", "user_id = {p}"), ("second_factors", "user_id = {p}")),
 }
 CONTACT, IDENTITY = "contact", "identity"  # Everything but the name, or the name as well.

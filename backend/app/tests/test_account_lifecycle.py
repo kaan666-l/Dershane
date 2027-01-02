@@ -8,7 +8,7 @@ from sqlalchemy import text
 from backend.app import security
 from backend.app.services import notification_service
 from backend.app.services.device_name import device_name
-from backend.app.tests.test_attendance_accounts import account_fixture, email_for, scope
+from backend.app.tests.test_attendance_accounts import account_fixture, email_for, open_push, scope
 
 FORGOT = "/auth/forgot-password"
 VERIFY = "/auth/password-reset/verify"
@@ -147,6 +147,7 @@ def test_device_names(agent, name):
 async def test_people_manage_only_their_own_devices(monkeypatch):
     async with account_fixture(monkeypatch) as (app, conn, ids, password, away, home):
         devices = {}
+        await open_push(conn, home)
 
         async def sign_in(name, person, agent="Chrome/160.0 Windows"):
             api = devices[name] = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost",
@@ -301,5 +302,8 @@ async def test_ambiguous_recovery_and_tenant_binding(monkeypatch):
                 assert denied.status_code == 400 and denied.json() == invalid.json()
             assert (await api.post(VERIFY, json=dict(selected, code=code))).status_code == 200
             monkeypatch.delenv("MAIL_PASSWORD")
-            assert (await api.post(FORGOT, json=dict(email=email_for(ids[2])))).json() == expected.json()
+            # Without a mail account nobody gets a code, and the answer still does not tell who has an account.
+            app.state.limiter.reset()
+            known, unknown = [await api.post(FORGOT, json=dict(email=email_for(key))) for key in (ids[2], uuid4())]
+            assert known.status_code == unknown.status_code == 503 and known.json() == unknown.json()
             assert not messages

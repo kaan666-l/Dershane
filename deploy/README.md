@@ -260,9 +260,11 @@ Yedekler kişisel veri içerir. Şifreleyip sunucu dışında da saklayın. Zama
 
 Ayrı bir deneme ortamında, sentetik kurum ve size ait alıcılarla yapın. Geri yüklenmiş gerçek veriyle yapmayın. Otomatik testler dışarıya ileti göndermez, teslim kanıtı sayılmaz.
 
-**E-posta:** İki yol ayrıdır, ikisini de deneyin: kurumun kendi hesabı (Kurum Ayarları'ndaki deneme iletisi) ve `MAIL_*` sistem hesabı (parola sıfırlama). Uygulamadaki başarı mesajı yalnız posta sunucusunun iletiyi kabul ettiğini gösterir. Kanıt, iletinin alıcının gelen kutusunda görünmesi ve özgün başlıklarında alıcı sunucuya ait `Received` satırı ile SPF ve DKIM için `pass` sonucudur.
+**E-posta:** İki yol ayrıdır, ikisini de deneyin: kurumun kendi hesabı (Kurum Ayarları'ndaki deneme iletisi) ve `MAIL_*` sistem hesabı (parola sıfırlama). Uygulamadaki başarı mesajı yalnız posta sunucusunun iletiyi kabul ettiğini gösterir. Kabul edilmeyenler **Kurum Ayarları > E-posta > Gönderim durumu** listesinde kişi ve nedeniyle görünür, sonradan geri dönenler gönderen hesabın gelen kutusuna düşer. Kanıt, iletinin alıcının gelen kutusunda görünmesi ve özgün başlıklarında alıcı sunucuya ait `Received` satırı ile SPF ve DKIM için `pass` sonucudur.
 
-**Push:** Google'ın kabul sayısı da teslim değildir, ayrıca bu kurulumun varsayılan kayıtlarında görünmez. Kanıt, bildirimin gerçek cihazda görünmesidir. Bunun için aynı Firebase projesine bağlı, cihaz anahtarını kaydeden bir mobil uygulama gerekir. Web arayüzü cihaz kaydetmez, bu yüzden mobil istemci hazır olana kadar bu madde **açık** kalır. İstemci hazır olunca sentetik öğrencinin ödevini eksik işaretleyin.
+Sistem hesabı kurulmadıysa "Şifremi unuttum" kod göndermez ve bunu söyler. Müdür, kimliğinden emin olduğu kişiye öğrenci veya personel listesinden 24 saat geçerli, tek kullanımlık giriş kodu verir. Toplu aktarılan öğrenciler ilk şifrelerini de böyle belirler.
+
+**Push:** İki koşul birlikte aranır: aşağıdaki dosya bağlı olmalı ve müdür **Veri envanteri** bölümünde mobil bildirimi "Açık" seçmeli. Google'ın kabul sayısı da teslim değildir, hiçbir cihaza ulaşmayan bildirim aynı listede görünür. Kanıt, bildirimin gerçek cihazda görünmesidir. Bunun için aynı Firebase projesine bağlı, cihaz anahtarını kaydeden bir mobil uygulama gerekir. Web arayüzü cihaz kaydetmez, bu yüzden mobil istemci hazır olana kadar bu madde **açık** kalır. İstemci hazır olunca sentetik öğrencinin ödevini eksik işaretleyin.
 
 Kanıta tarih, ortam, sürüm ve gizlenmiş alıcı yazın. Parola, cihaz anahtarı ve tam adres yazmayın.
 
@@ -270,7 +272,7 @@ Kanıta tarih, ortam, sürüm ve gizlenmiş alıcı yazın. Parola, cihaz anahta
 
 Bu dosya mobil bildirimi açar. Bildirim metni ve cihaz adresi o andan sonra yurt dışına gider. Bağlamadan önce [kvkk.md](kvkk.md) içindeki yurt dışına aktarım bölümüne bakın.
 
-Varsayılan kurulum bu dosyayı bağlamaz ve push kapalıdır. Dosya imaja girmez. `FIREBASE_CREDENTIALS_PATH` mutlak yol olabilir; göreli ad proje kökünde ve `backend` klasöründe aranır, komutun çalıştığı klasöre bakılmaz. Dosya bulunamaz veya okunamazsa uygulama çalışmayı sürdürür ve kayda yol yazmadan uyarı düşer. Açmak için hizmet hesabı dosyasını depo dışındaki `$conf` klasörüne kopyalayın. Konteyner dosyayı salt okunur görür. Linux'ta konteyner hesabı (uid 10001) okuyabilsin diye dosya izni 644'tür, diğer kullanıcıları `$conf` klasörünün 700 izni engeller.
+Varsayılan kurulum bu dosyayı bağlamaz ve push kapalıdır. Dosya bağlansa da müdür açmadıkça hiçbir kurumun bildirimi gönderilmez ve cihaz adresi saklanmaz. Dosya imaja girmez. `FIREBASE_CREDENTIALS_PATH` mutlak yol olabilir; göreli ad proje kökünde ve `backend` klasöründe aranır, komutun çalıştığı klasöre bakılmaz. Dosya bulunamaz veya okunamazsa uygulama çalışmayı sürdürür ve kayda yol yazmadan uyarı düşer. Açmak için hizmet hesabı dosyasını depo dışındaki `$conf` klasörüne kopyalayın. Konteyner dosyayı salt okunur görür. Linux'ta konteyner hesabı (uid 10001) okuyabilsin diye dosya izni 644'tür, diğer kullanıcıları `$conf` klasörünün 700 izni engeller.
 
 ```powershell
 & {

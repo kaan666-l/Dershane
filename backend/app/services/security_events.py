@@ -30,6 +30,7 @@ GROUPS = {
         "second_step_removed": "İki adımlı doğrulama müdür tarafından sıfırlandı",
         "recovery_renewed": "Kurtarma kodları yenilendi",
         "sessions_closed": "Açık oturumlar kapatıldı",
+        "login_code_given": "Müdür kişiye giriş kodu verdi",
     },
     "authority": {
         "role_changed": "Görev değişti",

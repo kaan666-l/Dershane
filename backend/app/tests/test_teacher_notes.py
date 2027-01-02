@@ -16,7 +16,7 @@ from backend.app.main import app
 from backend.app.schemas.teacher_note import NoteVersion
 from backend.app.services import finance_reminders, notification_service, teacher_notes
 from backend.app.services.study_calendar import ISTANBUL, official_days
-from backend.app.tests.test_attendance_accounts import scope
+from backend.app.tests.test_attendance_accounts import open_push, scope
 from backend.app.tests.test_calendar_portal import portal, reassign
 
 pytestmark = pytest.mark.asyncio
@@ -55,6 +55,7 @@ async def test_note_reaches_parent_only_after_approval(portal, pushes):
     api, login, ids, conn = portal
     switch = as_user(login)
     tenant = await tenant_of(api)
+    await open_push(conn, tenant)
     await scope(conn, tenant)
     await conn.execute(text("INSERT INTO device_tokens (id, tenant_id, user_id, fcm_token) VALUES (:i, :t, :u, 'synthetic')"),
                        dict(i=uuid4(), t=tenant, u=ids[3]))

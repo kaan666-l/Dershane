@@ -7,25 +7,25 @@ Kurum müdürlerinin kendi SMTP ve marka ayarlarını güncelleyebileceği uç n
 from __future__ import annotations
 
 import uuid
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from limits import RateLimitItemPerMinute
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.throttle import get_remote_address, hit
 from ..core.data_inventory import INVENTORY
 from ..database import SESSION
 from ..dependencies import CurrentUser, require_roles
-from ..models import Tenant, User, UserRole
+from ..models import DeviceToken, Tenant, User, UserRole
 from ..schemas.institution import DataRecord, Events, Finance, Hours, Identity, Policy, Rules, Security, SettingsChange
-from ..schemas.responses import Message, download as file_docs, errors
-from ..services import second_step
+from ..schemas.responses import Message, Timestamp, download as file_docs, errors
+from ..services import deliveries, second_step
 from ..services.institution import LOGO_LIMIT, change_logo, logo_dir, logo_key, usage
-from ..services.notification_service import _send_real_email, smtp_config, validate_server
+from ..services.notification_service import _send_real_email, push_open, smtp_config, validate_server
 from ..services.security_events import note
 from ..services.uploads import receive
 
@@ -69,6 +69,24 @@ class DataKind(BaseModel):
     purpose: str
     readers: str
     suggestion: str
+
+
+class FailedDelivery(BaseModel):
+    id: uuid.UUID
+    person: str
+    channel: Literal["mail", "push"]
+    title: str
+    reason: str
+    created_at: Timestamp
+
+
+class DeliveriesOut(BaseModel):
+    """Which channels work, and what could not be delivered in the last 30 days."""
+    mail: bool
+    codes: bool
+    push: Literal["open", "closed", "unready"]
+    sent: int
+    failed: list[FailedDelivery]
 
 
 class LogoOut(BaseModel):
@@ -132,6 +150,8 @@ async def save_settings(data: SettingsChange, user: User = Depends(manager), db:
     if data.security and data.security.second_step != Security(**prefs.get("security", {})).second_step:
         note(db, user, "rule_on" if data.security.second_step else "rule_off")
     tenant.preferences = {**prefs, **sections}
+    if not push_open(tenant):  # A closed channel keeps no addresses.
+        await db.execute(delete(DeviceToken).where(DeviceToken.tenant_id == tenant.id))
     await db.commit()
     return settings_view(tenant)
 
@@ -144,6 +164,11 @@ async def read_inventory(_: User = Depends(manager)):
 @router.get("/me/usage", response_model=UsageOut)
 async def read_usage(user: User = Depends(manager), db: AsyncSession = SESSION):
     return await usage(db, user.tenant_id)
+
+
+@router.get("/me/deliveries", response_model=DeliveriesOut)
+async def read_deliveries(user: User = Depends(manager), db: AsyncSession = SESSION):
+    return await deliveries.overview(db, user.tenant_id)
 
 
 @router.put("/me/logo", response_model=LogoOut, responses=errors(413, 415, 422, 429, 503))

@@ -21,7 +21,7 @@ from backend.app.main import app
 from backend.app.security import hash_password
 from backend.app.services import finance_reminders, notification_service
 from backend.app.tests.test_api_contract import FINANCE, GUIDANCE, operations
-from backend.app.tests.test_attendance_accounts import account_fixture, scope
+from backend.app.tests.test_attendance_accounts import account_fixture, open_push, scope
 from backend.app.tests.test_calendar_portal import interval, pdf_file, pdf_store
 from backend.app.tests.test_rls import ROWS
 from backend.app.tests.test_staff_scope import HEADER, csv_file
@@ -64,7 +64,7 @@ class House:
                 VALUES (:u, :t, 'Deniz', :last, :email, :digest, :role, true)"""), dict(
                 u=self.people[role], t=self.tenant, last=role.title(), email=f"{role.lower()}@example.com", digest=digest,
                 role="OGRENCI" if role == "KARDES" else role))
-        await scope(self.conn, None)
+        await open_push(self.conn, self.tenant)
         for role in ROLES:
             app.state.limiter.reset()
             signed = await self.api.post("/auth/login", json=dict(

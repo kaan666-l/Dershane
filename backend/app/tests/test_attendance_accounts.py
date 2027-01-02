@@ -22,6 +22,13 @@ def email_for(user_id):
     return f"account-{user_id}@example.com"
 
 
+async def open_push(conn, tenant):
+    """The institution has settled the transfer abroad and uses mobile notifications. Closed is the default."""
+    await scope(conn, tenant)
+    await conn.execute(text("""UPDATE tenants SET preferences = preferences || '{"data": {"push": "contract"}}' WHERE id = :t"""), dict(t=tenant))
+    await scope(conn, None)
+
+
 @asynccontextmanager
 async def account_fixture(monkeypatch):
     for key in ("MAIL_USERNAME", "MAIL_PASSWORD"):

@@ -7,7 +7,6 @@ from sqlalchemy import text
 
 from backend.app.core.config import settings
 from backend.app.main import app
-from backend.app.routers import auth
 from backend.app.services import notification_service, security_events
 from backend.app.tests.test_attendance_accounts import email_for, scope
 from backend.app.tests.test_calendar_portal import pdf_store, portal
@@ -237,7 +236,7 @@ async def test_password_renewal_and_own_devices(portal, monkeypatch):
     async def deliver(*message):
         sent.append(message[2].splitlines()[-1])
 
-    monkeypatch.setattr(auth, "_send_real_email", deliver)
+    monkeypatch.setattr(notification_service, "_send_real_email", deliver)
     monkeypatch.setenv("MAIL_USERNAME", "system@example.com")
     monkeypatch.setenv("MAIL_PASSWORD", uuid4().hex)
     person = dict(email=email_for(ids[2]))

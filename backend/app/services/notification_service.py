@@ -21,9 +21,11 @@ from typing import Optional
 import aiosmtplib
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app import database
+from backend.app.models.delivery import Delivery
 from backend.app.models.notification import Notification, NotificationType
 from backend.app.models.user import Tenant
 
@@ -34,6 +36,7 @@ from backend.app.models.device_token import DeviceToken
 load_dotenv()
 
 logger = logging.getLogger(__name__)
+KEPT_DAYS = 90
 
 
 # --- 1. YARDIMCI VERİ SINIFLARI (DTOs) ---
@@ -136,6 +139,8 @@ async def _send_real_email(email: str, subject: str, message: str, config: SmtpC
         )
     except aiosmtplib.SMTPAuthenticationError:
         return "Giriş reddedildi. Normal parolanız yerine uygulama şifresini kullanın ve gönderim iznini kontrol edin."
+    except aiosmtplib.SMTPRecipientsRefused:
+        return "Alıcının adresi kabul edilmedi. Kişinin e-posta adresini kontrol edin."
     except HTTPException as exc:
         return exc.detail
     except Exception as exc:
@@ -148,6 +153,29 @@ async def _send_real_email(email: str, subject: str, message: str, config: SmtpC
         if sock:
             sock.close()
     return None
+
+
+def push_open(tenant: Tenant | None) -> bool:
+    """Texts and device addresses go to a company abroad. Nothing is sent until the institution has settled that."""
+    return bool(tenant) and tenant.preferences.get("data", {}).get("push") == "contract"
+
+
+async def deliver_mail(tenant_id, user_id, address, title, message, config):
+    await keep(tenant_id, user_id, "mail", title, await _send_real_email(address, title, message, config))
+
+
+async def deliver_push(tenant_id, user_id, tokens, title, message, data):
+    await keep(tenant_id, user_id, "push", title, await send_push_notification(tokens, title, message, data))
+
+
+async def keep(tenant_id, user_id, channel, title, error):
+    """Runs after the answer, so it has its own transaction. The manager reads it in `deliveries`."""
+    async with database.AsyncSessionLocal() as db:
+        await database.bind_tenant(db, tenant_id)
+        await db.execute(text("""DELETE FROM deliveries WHERE tenant_id = :t
+            AND created_at < clock_timestamp() - make_interval(days => :days)"""), dict(t=tenant_id, days=KEPT_DAYS))
+        db.add(Delivery(tenant_id=tenant_id, user_id=user_id, channel=channel, title=title, error=error))
+        await db.commit()
 
 
 async def notify(db, tenant_id, event, recipients, title, message, kind=NotificationType.SYSTEM, reference=None,
@@ -235,11 +263,13 @@ async def dispatch_notification(
     if send_email and user_email:
         config = smtp_config(tenant)
         if config:
-            background_tasks.add_task(_send_real_email, user_email, title, message, config)
+            background_tasks.add_task(deliver_mail, tenant_id, user_id, user_email, title, message, config)
         else:
             logger.info("SMTP yapılandırılmadı. E-posta gönderilmedi.")
 
     # 3. Push Bildirim Gönderim Mantığı (Tenant ve User Bazlı Güvenli Sorgu)
+    if not push_open(tenant):
+        return notification
     token_result = await db.execute(
         select(DeviceToken.fcm_token).where(
             DeviceToken.tenant_id == tenant_id,
@@ -254,7 +284,7 @@ async def dispatch_notification(
             "reference_type": str(reference_type) if reference_type else "",
             "route": "/homework-detail" if reference_type == "HOMEWORK" else "/"
         }
-        background_tasks.add_task(send_push_notification, fcm_tokens, title, message, payload_data)
+        background_tasks.add_task(deliver_push, tenant_id, user_id, fcm_tokens, title, message, payload_data)
 
     return notification
 

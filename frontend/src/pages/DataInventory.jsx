@@ -8,8 +8,8 @@ const bases = { contract: 'Sözleşmenin yürütülmesi için gerekli', law: 'Ya
   claim: 'Bir hakkın korunması', consent: 'Açık rıza' };
 const undecided = 'Henüz değerlendirilmedi';
 const abroad = [
-  ['push', 'Mobil bildirim (Google)', 'Bildirimin başlığı, metni ve cihaz adresi Google üzerinden iletilir.',
-    { unused: 'Mobil bildirim kullanmıyoruz', contract: 'Standart sözleşme imzalandı ve Kurul’a bildirildi' }],
+  ['push', 'Mobil bildirim (Google)', 'Bildirimin başlığı, metni ve cihaz adresi Google üzerinden iletilir. “Açık” seçilene kadar gönderilmez.',
+    { unused: 'Kapalı, kullanmıyoruz', contract: 'Açık, standart sözleşme imzalandı ve Kurul’a bildirildi' }],
   ['mail', 'E-posta hizmeti', 'Alıcının adresi ve iletinin metni, E-posta bölümünde seçtiğiniz hizmetten geçer.',
     { domestic: 'Hizmet Türkiye’de', contract: 'Yurt dışında, standart sözleşme imzalandı ve Kurul’a bildirildi' }],
   ['storage', 'Sunucu ve yedekler', 'Bütün kayıtlar ve yüklenen dosyalar burada durur.',
