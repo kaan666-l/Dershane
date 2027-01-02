@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..database import get_db_session
+from ..database import SESSION
 from ..dependencies import require_roles
 from ..models import User, UserRole
 from ..models.user import StudentParent, StudentProfile
@@ -99,7 +99,7 @@ TEACHING = (UserRole.OGRETMEN, UserRole.OGRENCI_KOCU)
 async def create_homework(
     payload: HomeworkCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """
     Öğretmen veya Müdür tarafından yeni bir ödev oluşturur. 
@@ -171,7 +171,7 @@ async def update_homework_submission_status(
     payload: HomeworkSubmissionUpdate,
     background_tasks: BackgroundTasks,
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """
     Öğretmenin ödev kontrolünde sadece yapmayanları (MISSING) işaretlemesi için uç nokta.
@@ -247,7 +247,7 @@ async def get_student_homeworks(
     student_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.VELI, UserRole.MUDUR, UserRole.OGRETMEN,
                                                 UserRole.OGRENCI_KOCU, UserRole.OGRENCI])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     if current_user.role == UserRole.VELI:
         await require_child(db, current_user, student_id)
@@ -281,7 +281,7 @@ async def get_student_homeworks(
 @router.get("/", response_model=List[HomeworkOut])
 async def get_all_homeworks(
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """
     Müdür bütün ödevleri, personel kendi verdiklerini ve kendi öğrencilerine verilenleri görür.
@@ -302,7 +302,7 @@ readers = require_roles([UserRole.OGRETMEN, UserRole.MUDUR, UserRole.OGRENCI, Us
              responses=errors(400, 404, 413, 415, 422, 429, 503))
 async def create_attached_homework(
     file: UploadFile, payload: str = Form(...),
-    user: User = Depends(staff), db: AsyncSession = Depends(get_db_session),
+    user: User = Depends(staff), db: AsyncSession = SESSION,
 ):
     try:
         homework = HomeworkCreate.model_validate_json(payload)
@@ -353,13 +353,13 @@ async def _homework(db, user, homework_id, *, edit=False):
 
 @router.get("/{homework_id}/attachment", response_class=FileResponse, responses=file_docs(PDF) | errors(404, 422, 503))
 async def get_attachment(homework_id: uuid.UUID, user: User = Depends(readers),
-                         db: AsyncSession = Depends(get_db_session)):
+                         db: AsyncSession = SESSION):
     return await download(db, await _homework(db, user, homework_id))
 
 
 @router.put("/{homework_id}/attachment", response_model=HomeworkOut, responses=errors(400, 404, 413, 415, 422, 429, 503))
 async def replace_attachment(homework_id: uuid.UUID, file: UploadFile, user: User = Depends(staff),
-                             db: AsyncSession = Depends(get_db_session)):
+                             db: AsyncSession = SESSION):
     await _homework(db, user, homework_id)
     pdf = await receive_pdf(db, user, file)
     homework = await _homework(db, user, homework_id, edit=True)
@@ -369,7 +369,7 @@ async def replace_attachment(homework_id: uuid.UUID, file: UploadFile, user: Use
 
 @router.delete("/{homework_id}/attachment", response_model=HomeworkOut, responses=errors(404))
 async def remove_attachment(homework_id: uuid.UUID, user: User = Depends(staff),
-                            db: AsyncSession = Depends(get_db_session)):
+                            db: AsyncSession = SESSION):
     homework = await _homework(db, user, homework_id, edit=True)
     await commit_file(db, homework, None)
     return homework
@@ -381,7 +381,7 @@ def _delivery(row):
 
 @router.get("/{homework_id}/submissions", response_model=List[StudentDeliveryOut], responses=errors(404))
 async def list_submissions(homework_id: uuid.UUID, user: User = Depends(staff),
-                           db: AsyncSession = Depends(get_db_session)):
+                           db: AsyncSession = SESSION):
     await _homework(db, user, homework_id)
     stmt = (_assignments(user).add_columns(User.first_name, User.last_name)
             .join(User, User.id == HomeworkSubmission.student_id)
@@ -408,14 +408,14 @@ async def _submission(db, user, submission_id, *, edit=False):
 
 @router.get("/submissions/{submission_id}/file", response_class=FileResponse, responses=file_docs(PDF) | errors(404, 422, 503))
 async def get_delivery(submission_id: uuid.UUID, user: User = Depends(readers),
-                       db: AsyncSession = Depends(get_db_session)):
+                       db: AsyncSession = SESSION):
     return await download(db, await _submission(db, user, submission_id))
 
 
 @router.put("/submissions/{submission_id}/file", response_model=DeliveryOut, responses=errors(400, 404, 413, 415, 422, 429, 503))
 async def submit_pdf(submission_id: uuid.UUID, file: UploadFile,
                      user: User = Depends(require_roles([UserRole.OGRENCI])),
-                     db: AsyncSession = Depends(get_db_session)):
+                     db: AsyncSession = SESSION):
     await _submission(db, user, submission_id)
     pdf = await receive_pdf(db, user, file)
     submission = await _submission(db, user, submission_id, edit=True)

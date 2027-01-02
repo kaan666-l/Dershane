@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.throttle import get_remote_address, hit
-from ..database import get_db_session
+from ..database import SESSION
 from ..dependencies import CurrentUser, require_roles
 from ..models import Tenant, User, UserRole
 from ..schemas.institution import Events, Finance, Hours, Identity, Policy, Rules, Security, SettingsChange
@@ -84,12 +84,12 @@ def settings_view(tenant):
 
 
 @router.get("/me/settings", response_model=SettingsOut)
-async def read_settings(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+async def read_settings(user: User = Depends(manager), db: AsyncSession = SESSION):
     return settings_view(await db.get(Tenant, user.tenant_id))
 
 
 @router.patch("/me/settings", response_model=SettingsOut, responses=errors(409, 422))
-async def save_settings(data: SettingsChange, user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+async def save_settings(data: SettingsChange, user: User = Depends(manager), db: AsyncSession = SESSION):
     tenant = await locked_tenant(db, user)
     prefs = tenant.preferences.copy()
     sections = data.model_dump(mode="json", exclude_none=True)
@@ -123,24 +123,24 @@ async def save_settings(data: SettingsChange, user: User = Depends(manager), db:
 
 
 @router.get("/me/usage", response_model=UsageOut)
-async def read_usage(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+async def read_usage(user: User = Depends(manager), db: AsyncSession = SESSION):
     return await usage(db, user.tenant_id)
 
 
 @router.put("/me/logo", response_model=LogoOut, responses=errors(413, 415, 422, 429, 503))
-async def upload_logo(file: UploadFile, user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+async def upload_logo(file: UploadFile, user: User = Depends(manager), db: AsyncSession = SESSION):
     data, _ = await receive(db, user, file, LOGO_LIMIT)
     return await change_logo(db, await locked_tenant(db, user), data, file.filename or "", file.content_type)
 
 
 @router.delete("/me/logo", response_model=LogoOut)
-async def remove_logo(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+async def remove_logo(user: User = Depends(manager), db: AsyncSession = SESSION):
     return await change_logo(db, await locked_tenant(db, user))
 
 
 @router.get("/me/logo/{key}", response_class=FileResponse,
             responses=file_docs("image/png", "image/jpeg", "image/webp") | errors(404))
-async def read_logo(key: str, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+async def read_logo(key: str, user: CurrentUser, db: AsyncSession = SESSION):
     tenant = await db.get(Tenant, user.tenant_id)
     if key != logo_key(tenant) or not (logo_dir(tenant) / key).is_file():
         raise HTTPException(404, "Logo bulunamadı.")
@@ -154,7 +154,7 @@ class Visibility(BaseModel):
 @router.get("/me/visibility", response_model=Visibility)
 async def get_visibility(
     user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     tenant = await db.get(Tenant, user.tenant_id)
     return Visibility(search_visible=tenant.search_visible)
@@ -163,7 +163,7 @@ async def get_visibility(
 @router.patch("/me/visibility", response_model=Visibility)
 async def set_visibility(
     data: Visibility, user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     tenant = await db.get(Tenant, user.tenant_id)
     tenant.search_visible = data.search_visible
@@ -208,7 +208,7 @@ def mail_view(tenant):
 @router.get("/me/smtp-settings", response_model=TenantSettingsOut)
 async def get_tenant_smtp_settings(
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """
     Giriş yapan müdürün bağlı olduğu kurumun mevcut SMTP ayarlarını getirir.
@@ -221,7 +221,7 @@ async def get_tenant_smtp_settings(
 async def update_tenant_smtp_settings(
     payload: TenantSmtpUpdate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """
     Kurum müdürünün kendi özel SMTP sunucu ve şifre bilgilerini güncellemesini sağlar.
@@ -261,7 +261,7 @@ async def update_tenant_smtp_settings(
 
 
 @router.post("/me/test-email", response_model=Message, responses=errors(400, 429, 502, 503))
-async def test_mail(request: Request, user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+async def test_mail(request: Request, user: User = Depends(manager), db: AsyncSession = SESSION):
     if request.query_params or await request.body() not in (b"", b"null", b"{}"):
         raise HTTPException(400, "Deneme iletisi yalnızca kendi hesabınıza gönderilebilir.")
     for scope in (get_remote_address(request), str(user.tenant_id)):

@@ -360,6 +360,10 @@ async def test_finance_roles_and_payment_persistence(portal):
     await login(1)
     saved = (await api.get(contracts)).json()[0]["installments"]
     assert [i["id"] for i in saved if i["status"] == "PAID" and i["paid_at"]] == [item]
+    # PostgreSQL moves a changed row, so without an explicit order the paid instalment would come last.
+    await login(2)
+    for plan in (saved, (await api.get("/api/v1/portal/my-contracts")).json()[0]["installments"]):
+        assert [i["installment_number"] for i in plan] == [1, 2]
     await scope(conn, (await api.get("/users/me")).json()["tenant_id"])
     assert await conn.scalar(text("""
         SELECT count(*) FROM installments WHERE id=:i AND approved_by_id=:u

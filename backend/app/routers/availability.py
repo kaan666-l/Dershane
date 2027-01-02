@@ -17,7 +17,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.database import get_db_session
+from backend.app.database import SESSION
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.models.classroom import Classroom
@@ -63,7 +63,7 @@ class SlotCheck(BaseModel):
 async def list_availability(
     teacher_id: uuid.UUID,
     actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     if actor.role != UserRole.MUDUR and actor.id != teacher_id:
         raise HTTPException(403, "Yalnızca kendi programınızı görebilirsiniz.")
@@ -75,7 +75,7 @@ async def list_availability(
 
 @router.get("/teachers", response_model=list[PersonName])
 async def booking_teachers(actor: User = Depends(require_roles([UserRole.OGRENCI])),
-                           db: AsyncSession = Depends(get_db_session)):
+                           db: AsyncSession = SESSION):
     rows = await db.execute(select(User.id, User.first_name, User.last_name).where(
         User.tenant_id == actor.tenant_id, User.is_active.is_(True),
         User.is_deleted.is_(False), User.role == UserRole.OGRETMEN).order_by(User.first_name))
@@ -87,7 +87,7 @@ async def booking_teachers(actor: User = Depends(require_roles([UserRole.OGRENCI
 async def available_hours(
     teacher_id: uuid.UUID, day: date, include_settings: bool = False, days: int = Query(1, ge=1, le=7), classroom_id: uuid.UUID | None = None,
     actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.OGRENCI])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     if actor.role in (UserRole.OGRETMEN, UserRole.OGRENCI_KOCU) and teacher_id != actor.id:
         raise HTTPException(403, "Yalnızca kendi programınızı görebilirsiniz.")
@@ -106,7 +106,7 @@ async def available_hours(
 async def check_slot(
     teacher_id: uuid.UUID, start_datetime: AwareDatetime, end_datetime: AwareDatetime,
     actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     if actor.role != UserRole.MUDUR and actor.id != teacher_id:
         raise HTTPException(403, "Yalnızca kendi programınızı kontrol edebilirsiniz.")
@@ -128,7 +128,7 @@ async def check_slot(
 
 @router.delete("/{record_id}", status_code=204, responses=errors(404))
 async def remove_availability(record_id: uuid.UUID, actor: User = Depends(require_roles([UserRole.MUDUR])),
-                              db: AsyncSession = Depends(get_db_session)):
+                              db: AsyncSession = SESSION):
     await retire(db, TeacherAvailability, actor.tenant_id, record_id)
 
 
@@ -136,7 +136,7 @@ async def remove_availability(record_id: uuid.UUID, actor: User = Depends(requir
 async def create_teacher_availability(
     payload: AvailabilityCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ) -> TeacherAvailability:
     """Müdür, kurumundaki bir öğretmen için haftanın belirli bir günü müsaitlik aralığı ekler."""
     
@@ -172,7 +172,7 @@ async def upload_teacher_availability_document(
     teacher_id: uuid.UUID,
     file: UploadFile = File(...),
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """
     Müdürün yüklediği ders programından (dolu saatler) yola çıkarak, 

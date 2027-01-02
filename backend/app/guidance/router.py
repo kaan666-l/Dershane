@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from backend.app.database import get_db_session
+from backend.app.database import SESSION
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.routers.parent import require_child
@@ -32,7 +32,7 @@ exam_staff = [*guidance, UserRole.OGRETMEN]
 
 @router.get("/risks", response_model=list[RiskLogResponse], response_model_exclude_none=True)
 async def list_risky_students(
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
     current_user = Depends(require_roles(guidance)),
     resolved: bool = False,
 ):
@@ -49,7 +49,7 @@ async def list_risky_students(
 
 @router.patch("/risks/{risk_id}/resolve", response_model=RiskLogResponse, responses=errors(404, 409))
 async def resolve_risk(risk_id: UUID, data: Resolution, user: User = Depends(require_roles(guidance)),
-                       db: AsyncSession = Depends(get_db_session)):
+                       db: AsyncSession = SESSION):
     risk = await db.scalar(limit(select(StudentRiskLog).where(
         StudentRiskLog.id == risk_id, StudentRiskLog.tenant_id == user.tenant_id,
         StudentRiskLog.is_deleted.is_(False)), user, StudentRiskLog.student_id).with_for_update())
@@ -78,7 +78,7 @@ async def download_template(extension: Literal["csv", "xlsx"], _: User = Depends
 
 @router.post("/exams/preview", response_model=ExamPreview, responses=errors(400, 404, 413, 415, 422, 429, 503))
 async def preview_exam(file: UploadFile, student_id: UUID = Form(...),
-                       user: User = Depends(require_roles(exam_staff)), db: AsyncSession = Depends(get_db_session)):
+                       user: User = Depends(require_roles(exam_staff)), db: AsyncSession = SESSION):
     """Read a result file for review. Nothing is stored until the reviewed result is posted."""
     await require_students(db, user, [student_id])
     student = (await db.execute(select(User.first_name, User.last_name).where(
@@ -102,7 +102,7 @@ async def download_bulk_template(extension: Literal["csv", "xlsx"], _: User = De
 
 @router.post("/exams/bulk/preview", response_model=BulkPreview, responses=errors(400, 413, 415, 422, 429, 503))
 async def preview_bulk(file: UploadFile, user: User = Depends(require_roles(exam_staff)),
-                       db: AsyncSession = Depends(get_db_session)):
+                       db: AsyncSession = SESSION):
     """Read one exam of many students and propose matches. Nothing is stored."""
     data, _ = await receive(db, user, file, MAX_PDF)
     preview, _ = await bulk_exams.read(db, user, file.filename or "", data)
@@ -111,7 +111,7 @@ async def preview_bulk(file: UploadFile, user: User = Depends(require_roles(exam
 
 @router.post("/exams/bulk", response_model=BulkResult, status_code=201, responses=errors(400, 409, 413, 415, 422, 429, 503))
 async def save_bulk(file: UploadFile, payload: str = Form(...), user: User = Depends(require_roles(exam_staff)),
-                    db: AsyncSession = Depends(get_db_session)):
+                    db: AsyncSession = SESSION):
     try:
         form = BulkSave.model_validate_json(payload)
     except ValidationError:
@@ -121,7 +121,7 @@ async def save_bulk(file: UploadFile, payload: str = Form(...), user: User = Dep
 
 
 @router.get("/exams/{student_id}", response_model=list[ExamResult], responses=errors(404))
-async def results(student_id: UUID, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+async def results(student_id: UUID, user: CurrentUser, db: AsyncSession = SESSION):
     if user.role == UserRole.VELI:
         await require_child(db, user, student_id)
     elif user.role not in exam_staff and not (user.role == UserRole.OGRENCI and user.id == student_id):
@@ -133,7 +133,7 @@ async def results(student_id: UUID, user: CurrentUser, db: AsyncSession = Depend
 
 @router.post("/exams", response_model=ExamResult, status_code=201, responses=errors(404, 409))
 async def save_exam(data: ExamInput, user: User = Depends(require_roles(exam_staff)),
-                    db: AsyncSession = Depends(get_db_session)):
+                    db: AsyncSession = SESSION):
     await require_students(db, user, [data.student_id])
     student = await db.scalar(select(User.id).where(
         User.id == data.student_id, User.tenant_id == user.tenant_id, User.role == UserRole.OGRENCI,

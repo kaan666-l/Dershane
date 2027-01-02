@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..database import get_db_session
+from ..database import SESSION
 from ..dependencies import require_roles
 from ..models import User, UserRole
 from ..models.classroom import Classroom
@@ -26,7 +26,7 @@ router = APIRouter(prefix="/classrooms", tags=["Classrooms"], responses=errors(4
 async def create_classroom(
     payload: ClassroomCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """Sadece Müdür yeni derslik ekleyebilir."""
     existing = (
@@ -57,7 +57,7 @@ async def create_classroom(
 @router.get("/", response_model=List[ClassroomOut])
 async def list_classrooms(
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRENCI_KOCU, UserRole.OGRETMEN])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """Kurumdaki aktif derslikleri listeler."""
     result = await db.execute(

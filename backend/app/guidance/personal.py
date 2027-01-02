@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..database import get_db_session
+from ..database import SESSION
 from ..dependencies import require_roles
 from ..models import User, UserRole
 from ..schemas.institution import Rules, preferences
@@ -26,7 +26,7 @@ async def divisor(db, tenant):
 
 
 @router.get("/", response_model=list[ExamResult])
-async def my_exams(user: User = Depends(student), db: AsyncSession = Depends(get_db_session)):
+async def my_exams(user: User = Depends(student), db: AsyncSession = SESSION):
     return (await db.scalars(select(PersonalExam).where(
         PersonalExam.tenant_id == user.tenant_id, PersonalExam.student_id == user.id,
     ).order_by(PersonalExam.exam_date.desc(), PersonalExam.created_at.desc()))).all()
@@ -38,7 +38,7 @@ async def my_template(extension: Literal["csv", "xlsx"], _: User = Depends(stude
 
 
 @router.post("/preview", response_model=ExamPreview, responses=errors(400, 413, 415, 422, 429, 503))
-async def preview_my_exam(file: UploadFile, user: User = Depends(student), db: AsyncSession = Depends(get_db_session)):
+async def preview_my_exam(file: UploadFile, user: User = Depends(student), db: AsyncSession = SESSION):
     """Read the student's own document. Nothing is stored until the reviewed result is posted."""
     data, _ = await receive(db, user, file, MAX_PDF)
     result = await run_in_threadpool(parse_exam, file.filename or "", data)
@@ -49,7 +49,7 @@ async def preview_my_exam(file: UploadFile, user: User = Depends(student), db: A
 
 
 @router.post("/", response_model=ExamResult, status_code=201, responses=errors(409))
-async def save_my_exam(data: PersonalExamInput, user: User = Depends(student), db: AsyncSession = Depends(get_db_session)):
+async def save_my_exam(data: PersonalExamInput, user: User = Depends(student), db: AsyncSession = SESSION):
     exam = PersonalExam(tenant_id=user.tenant_id, student_id=user.id, divisor=await divisor(db, user.tenant_id),
                         **data.model_dump())
     db.add(exam)

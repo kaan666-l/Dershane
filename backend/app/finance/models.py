@@ -32,7 +32,8 @@ class Contract(Base, TenantIsolatedMixin, TimestampMixin):
     
     # İlişkiler
     student = relationship("User", foreign_keys=[student_id])
-    installments = relationship("Installment", back_populates="contract", cascade="all, delete-orphan")
+    installments = relationship("Installment", back_populates="contract", cascade="all, delete-orphan",
+                                order_by="Installment.installment_number")
 
 class Installment(Base, TenantIsolatedMixin, TimestampMixin):
     __tablename__ = "installments"

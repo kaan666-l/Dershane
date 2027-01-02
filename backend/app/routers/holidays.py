@@ -14,7 +14,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.database import get_db_session
+from backend.app.database import SESSION
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.models.holiday import TenantHoliday, TeacherLeave
@@ -64,7 +64,7 @@ class CalendarEntries(BaseModel):
 async def create_tenant_holiday(
     payload: TenantHolidayCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """Sadece MUDUR kurum için resmi tatil/kapalı gün tanımlar."""
     if payload.start_datetime >= payload.end_datetime:
@@ -85,7 +85,7 @@ async def create_tenant_holiday(
 async def create_teacher_leave(
     payload: TeacherLeaveCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """Sadece MUDUR bir öğretmen için izin/rapor kaydı oluşturur."""
     if payload.start_datetime >= payload.end_datetime:
@@ -106,7 +106,7 @@ async def create_teacher_leave(
 
 @router.get("/", response_model=CalendarEntries)
 async def calendar_entries(actor: User = Depends(require_roles([UserRole.MUDUR])),
-                           db: AsyncSession = Depends(get_db_session)):
+                           db: AsyncSession = SESSION):
     result = {}
     for key, model, columns in (
         ("holidays", TenantHoliday, [TenantHoliday.name]),
@@ -121,11 +121,11 @@ async def calendar_entries(actor: User = Depends(require_roles([UserRole.MUDUR])
 
 @router.delete("/{holiday_id}", status_code=204, responses=errors(404))
 async def remove_holiday(holiday_id: uuid.UUID, actor: User = Depends(require_roles([UserRole.MUDUR])),
-                         db: AsyncSession = Depends(get_db_session)):
+                         db: AsyncSession = SESSION):
     await retire(db, TenantHoliday, actor.tenant_id, holiday_id)
 
 
 @router.delete("/teacher-leaves/{leave_id}", status_code=204, responses=errors(404))
 async def remove_leave(leave_id: uuid.UUID, actor: User = Depends(require_roles([UserRole.MUDUR])),
-                       db: AsyncSession = Depends(get_db_session)):
+                       db: AsyncSession = SESSION):
     await retire(db, TeacherLeave, actor.tenant_id, leave_id)

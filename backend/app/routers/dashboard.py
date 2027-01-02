@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..database import get_db_session
+from ..database import SESSION
 from ..dependencies import require_roles
 from ..models import User, UserRole
 from ..schemas.responses import Timestamp, errors
@@ -79,10 +79,10 @@ class DailyOverview(BaseModel):
 
 
 @router.get("/", response_model=DailyOverview)
-async def daily_overview(actor: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+async def daily_overview(actor: User = Depends(manager), db: AsyncSession = SESSION):
     return await planning.dashboard(db, actor)
 
 
 @router.get("/live", response_model=LiveCount)
-async def live_count(actor: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+async def live_count(actor: User = Depends(manager), db: AsyncSession = SESSION):
     return await planning.live(db, actor.tenant_id)

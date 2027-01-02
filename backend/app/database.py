@@ -41,6 +41,7 @@ import uuid
 from typing import AsyncGenerator
 
 from dotenv import load_dotenv
+from fastapi import Depends
 from sqlalchemy import ForeignKey, event, inspect, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.ext.asyncio import (
@@ -142,3 +143,8 @@ async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
         except Exception:
             await session.rollback()
             raise
+
+
+# The scope makes FastAPI commit before the answer is sent. With the default one a client could use a new session before
+# it was stored, and a commit that failed had already been answered with success. Use this name, never Depends() again.
+SESSION = Depends(get_db_session, scope="function")

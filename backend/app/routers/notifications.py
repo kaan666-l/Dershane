@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, ConfigDict
 
-from backend.app.database import get_db_session
+from backend.app.database import SESSION
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.models.notification import Notification, NotificationType
@@ -56,7 +56,7 @@ async def get_my_notifications(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI, UserRole.OGRENCI, UserRole.VELI])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """Giriş yapan kullanıcının bildirimlerini listeler. Zamanı geldiyse önce kurumun taksit hatırlatmalarını tarar."""
     tenant_id, user_id = current_user.tenant_id, current_user.id
@@ -79,7 +79,7 @@ async def register_device_token(
     request: Request,
     payload: DeviceTokenCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI, UserRole.OGRENCI, UserRole.VELI])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """
     Mobil veya web uygulamasından gelen Firebase (FCM) token'ını 
@@ -119,7 +119,7 @@ async def register_device_token(
 async def mark_notification_read(
     notification_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI, UserRole.OGRENCI, UserRole.VELI])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """Tek bir bildirimi okundu olarak işaretler."""
     notification = (
@@ -143,7 +143,7 @@ async def mark_notification_read(
 @router.patch("/read-all", response_model=Message, status_code=status.HTTP_200_OK)
 async def mark_all_notifications_read(
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI, UserRole.OGRENCI, UserRole.VELI])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """Kullanıcının tüm bildirimlerini tek seferde okundu olarak işaretler."""
     updated_count = await mark_all_as_read(db, current_user.tenant_id, current_user.id)

@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import Time, and_, extract, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..database import get_db_session
+from ..database import SESSION
 from ..dependencies import require_roles
 from ..models import User, UserRole
 from ..models.classroom import Classroom
@@ -54,7 +54,7 @@ class CreatedLesson(BaseModel):
 async def lessons(
     classroom_id: UUID | None = None, student_id: UUID | None = None,
     actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI, UserRole.VELI])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     tenant = actor.tenant_id
     query = select(Lesson, Classroom.name, User.first_name, User.last_name).join(
@@ -98,13 +98,13 @@ class TodayLesson(BaseModel):
 
 @router.get("/today", response_model=list[TodayLesson])
 async def today_lessons(actor: User = Depends(require_roles([UserRole.OGRETMEN])),
-                        db: AsyncSession = Depends(get_db_session)):
+                        db: AsyncSession = SESSION):
     """Öğretmenin yalnız kendi bugünkü sınıf dersleri."""
     return await planning.own_lessons(db, actor)
 
 
 @router.post("/", response_model=CreatedLesson, status_code=201, responses=errors(404, 409, 422))
-async def add_lesson(data: LessonInput, actor: User = Depends(staff), db: AsyncSession = Depends(get_db_session)):
+async def add_lesson(data: LessonInput, actor: User = Depends(staff), db: AsyncSession = SESSION):
     if actor.role == UserRole.OGRETMEN and data.teacher_id != actor.id:
         raise HTTPException(403, "Yalnızca kendi dersinizi ekleyebilirsiniz.")
     if actor.role == UserRole.OGRETMEN:
@@ -146,7 +146,7 @@ async def add_lesson(data: LessonInput, actor: User = Depends(staff), db: AsyncS
 
 
 @router.delete("/{lesson_id}", status_code=204, responses=errors(404))
-async def remove_lesson(lesson_id: UUID, actor: User = Depends(staff), db: AsyncSession = Depends(get_db_session)):
+async def remove_lesson(lesson_id: UUID, actor: User = Depends(staff), db: AsyncSession = SESSION):
     query = select(Lesson).where(Lesson.id == lesson_id, Lesson.tenant_id == actor.tenant_id)
     if actor.role == UserRole.OGRETMEN:
         query = query.where(Lesson.teacher_id == actor.id)

@@ -16,7 +16,7 @@ from backend.app.core.audit import record
 from backend.app.core.config import settings
 from backend.app.core.jwt import create_access_token
 from backend.app.core.throttle import hit, per_minute
-from backend.app.database import bind_tenant, get_db_session
+from backend.app.database import bind_tenant, SESSION
 from backend.app.dependencies import CurrentUser, require_roles
 from backend.app.models import Tenant, User, UserRole
 from backend.app.schemas import Token, UserLogin, UserRegister
@@ -48,7 +48,7 @@ class InstitutionMatch(BaseModel):
 @router.post("/register", response_model=RegisteredTenant, status_code=status.HTTP_201_CREATED,
              responses=errors(400, 429), dependencies=[per_minute(5)])
 async def register_tenant(
-    request: Request, data: UserRegister, db: AsyncSession = Depends(get_db_session)
+    request: Request, data: UserRegister, db: AsyncSession = SESSION
 ):
     # Allocate the tenant before the first INSERT. The unique index also handles concurrent signups.
     tenant_id = uuid4()
@@ -135,7 +135,7 @@ async def lookup(db: AsyncSession, data: UserLogin | RecoveryRequest):
 # 428 says that the password is right and the account also wants a code. The client sends the same form again with it.
 @router.post("/login", response_model=Token, responses=errors(401, 403, 428, 429), dependencies=[per_minute(10)])
 async def login(request: Request, response: Response, data: UserLogin, tasks: BackgroundTasks,
-                db: AsyncSession = Depends(get_db_session)):
+                db: AsyncSession = SESSION):
     user = await lookup(db, data)
     valid = verify_password(user.password_hash if user else None, data.password)
     if user is None or not valid:
@@ -200,14 +200,14 @@ async def signed_in(request: Request, response: Response, db: AsyncSession, user
 # The page keeps its access token in memory only, so every page load asks here. The limit covers one shared school address.
 @router.post("/refresh", response_model=Token, responses=errors(401, 403, 429),
              dependencies=[per_minute(120), Depends(same_site_page)])
-async def refresh(request: Request, response: Response, db: AsyncSession = Depends(get_db_session)):
+async def refresh(request: Request, response: Response, db: AsyncSession = SESSION):
     user, code, device = await rotate(db, request.cookies.get("dershane_refresh", ""),
                                       device_name(request.headers.get("user-agent", "")))
     return await signed_in(request, response, db, user, code, device.session_id, device.expires_at)
 
 
 @router.post("/logout", status_code=204, responses=errors(401))
-async def logout(request: Request, response: Response, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+async def logout(request: Request, response: Response, user: CurrentUser, db: AsyncSession = SESSION):
     await db.execute(update(User).where(User.id == user.id, User.tenant_id == user.tenant_id).values(
         session_version=User.session_version + 1))
     await close_sessions(db, user)
@@ -224,7 +224,7 @@ class OpenSession(BaseModel):
 
 @router.get("/sessions", response_model=list[OpenSession], responses=errors(401))
 async def open_sessions(request: Request, response: Response, user: CurrentUser,
-                        db: AsyncSession = Depends(get_db_session)):
+                        db: AsyncSession = SESSION):
     """The devices signed in to the caller's own account, this one first.
 
     Sign-ins older than this list have no device name. They appear once they renew, most of them no longer can.
@@ -241,13 +241,13 @@ async def open_sessions(request: Request, response: Response, user: CurrentUser,
 
 
 @router.delete("/sessions", status_code=204, responses=errors(401))
-async def close_other_sessions(request: Request, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+async def close_other_sessions(request: Request, user: CurrentUser, db: AsyncSession = SESSION):
     if await close_sessions(db, user, keep=request.state.session_id):
         note(db, user, "sessions_closed", user.id)
 
 
 @router.delete("/sessions/{session_id}", status_code=204, responses=errors(401, 404))
-async def close_one_session(session_id: UUID, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+async def close_one_session(session_id: UUID, user: CurrentUser, db: AsyncSession = SESSION):
     if not await close_sessions(db, user, only=session_id):
         raise HTTPException(404, "Bu cihazın oturumu zaten kapalı.")
     note(db, user, "sessions_closed", user.id)
@@ -306,7 +306,7 @@ async def required_for(db: AsyncSession, user: User) -> bool:
 
 
 @router.get("/second-step", response_model=SecondStepState, responses=errors(401, 403))
-async def second_step_state(response: Response, user: User = Depends(staff), db: AsyncSession = Depends(get_db_session)):
+async def second_step_state(response: Response, user: User = Depends(staff), db: AsyncSession = SESSION):
     response.headers["Cache-Control"] = "no-store"
     factor = await second_step.factor_of(db, user)
     ready = bool(factor and factor.confirmed_at)
@@ -316,7 +316,7 @@ async def second_step_state(response: Response, user: User = Depends(staff), db:
 
 @router.post("/second-step/start", response_model=SecondStepKey, responses=errors(400, 401, 403, 409, 429))
 async def start_second_step(data: Password, response: Response, user: User = Depends(staff),
-                            db: AsyncSession = Depends(get_db_session)):
+                            db: AsyncSession = SESSION):
     await check_password(user, data)
     response.headers["Cache-Control"] = "no-store"
     return await second_step.begin(db, user, (await db.get(Tenant, user.tenant_id)).name)
@@ -324,7 +324,7 @@ async def start_second_step(data: Password, response: Response, user: User = Dep
 
 @router.post("/second-step/confirm", response_model=RecoveryCodes, responses=errors(400, 401, 403, 409, 429))
 async def confirm_second_step(request: Request, data: Code, response: Response, user: User = Depends(staff),
-                              db: AsyncSession = Depends(get_db_session)):
+                              db: AsyncSession = SESSION):
     await second_step.limit(user)
     factor = await second_step.factor_of(db, user)
     if not factor or factor.confirmed_at:
@@ -341,7 +341,7 @@ async def confirm_second_step(request: Request, data: Code, response: Response, 
 
 @router.post("/second-step/recovery-codes", response_model=RecoveryCodes, responses=errors(400, 401, 403, 409, 429))
 async def renew_recovery_codes(data: PasswordAndCode, response: Response, user: User = Depends(staff),
-                               db: AsyncSession = Depends(get_db_session)):
+                               db: AsyncSession = SESSION):
     factor = await proven_factor(db, user, data)
     note(db, user, "recovery_renewed", user.id)
     response.headers["Cache-Control"] = "no-store"
@@ -350,7 +350,7 @@ async def renew_recovery_codes(data: PasswordAndCode, response: Response, user: 
 
 @router.post("/second-step/disable", status_code=204, responses=errors(400, 401, 403, 409, 429))
 async def disable_second_step(data: PasswordAndCode, user: User = Depends(staff),
-                              db: AsyncSession = Depends(get_db_session)):
+                              db: AsyncSession = SESSION):
     factor = await proven_factor(db, user, data)
     if await required_for(db, user):
         raise HTTPException(409, "Kurumunuz müdür hesaplarında iki adımlı doğrulama istiyor. Önce kurum ayarından kaldırın.")
@@ -361,7 +361,7 @@ async def disable_second_step(data: PasswordAndCode, user: User = Depends(staff)
 @router.post("/forgot-password", response_model=Message, status_code=202, responses=errors(429),
              dependencies=[per_minute(5)])
 async def forgot_password(request: Request, data: RecoveryRequest, tasks: BackgroundTasks,
-                          db: AsyncSession = Depends(get_db_session)):
+                          db: AsyncSession = SESSION):
     await limit_recovery(data.email, "send", 3)
     user = await lookup(db, data)
     config = system_smtp_config()
@@ -375,7 +375,7 @@ async def forgot_password(request: Request, data: RecoveryRequest, tasks: Backgr
 
 @router.post("/password-reset/verify", response_model=ResetTicket, responses=errors(400, 429),
              dependencies=[per_minute(15)])
-async def verify_password_code(data: RecoveryCode, response: Response, db: AsyncSession = Depends(get_db_session)):
+async def verify_password_code(data: RecoveryCode, response: Response, db: AsyncSession = SESSION):
     await limit_recovery(data.email, "verify", 8)
     user = await lookup(db, data)
     token = await verify_reset_code(db, user, data.code.strip()) if user and user.is_active else None
@@ -390,7 +390,7 @@ async def verify_password_code(data: RecoveryCode, response: Response, db: Async
 
 @router.post("/reset-password", status_code=204, responses=errors(400, 422, 429), dependencies=[per_minute(5)])
 async def reset_password(request: Request, response: Response, data: Reset,
-                         db: AsyncSession = Depends(get_db_session)):
+                         db: AsyncSession = SESSION):
     password = data.password.get_secret_value()
     if not 12 <= len(password) <= 128:
         raise HTTPException(422, "Parola 12 ile 128 karakter arasında olmalı.")
@@ -408,7 +408,7 @@ async def reset_password(request: Request, response: Response, data: Reset,
 @router.post("/request-verification", response_model=type(None), status_code=202, responses=errors(401, 429, 503),
              dependencies=[per_minute(5)])
 async def request_verification(request: Request, user: CurrentUser, tasks: BackgroundTasks,
-                               db: AsyncSession = Depends(get_db_session)):
+                               db: AsyncSession = SESSION):
     config = system_smtp_config()
     if not config:
         raise HTTPException(503, "E-posta hizmeti henüz yapılandırılmadı.")
@@ -419,7 +419,7 @@ async def request_verification(request: Request, user: CurrentUser, tasks: Backg
 
 
 @router.post("/verify-email", status_code=204, responses=errors(400, 401, 429), dependencies=[per_minute(5)])
-async def verify_email(request: Request, data: Code, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+async def verify_email(request: Request, data: Code, user: CurrentUser, db: AsyncSession = SESSION):
     verified = await consume(db, data.code, "verify", actor=user)
     verified.email_verified = True
 
@@ -428,7 +428,7 @@ async def verify_email(request: Request, data: Code, user: CurrentUser, db: Asyn
             dependencies=[per_minute(30)])
 async def search_institutions(
     request: Request, q: str = Query(min_length=1, max_length=100),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     result = await db.execute(text("SELECT code, name FROM public.search_institutions(:prefix)"), {"prefix": q})
     return result.mappings().all()

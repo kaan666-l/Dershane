@@ -32,10 +32,12 @@ def upgrade():
     # The owner reads every tenant only while row security is not forced. The table locks last until this commits.
     for table in ("users", "class_schedules"):
         op.execute(f"ALTER TABLE public.{table} NO FORCE ROW LEVEL SECURITY")
+    # Compared as text: an installation that starts at fb98e4a2173c adds OGRENCI_KOCU to the type in this transaction,
+    # and PostgreSQL refuses a new value as an enum until it is committed.
     op.execute("""
         INSERT INTO public.staff_scopes (tenant_id, staff_id, everyone)
         SELECT u.tenant_id, u.id, true FROM public.users u
-        WHERE NOT u.is_deleted AND (u.role IN ('REHBERLIKCI', 'OGRENCI_KOCU') OR (u.role = 'OGRETMEN' AND NOT EXISTS (
+        WHERE NOT u.is_deleted AND (u.role::text IN ('REHBERLIKCI', 'OGRENCI_KOCU') OR (u.role::text = 'OGRETMEN' AND NOT EXISTS (
             SELECT FROM public.class_schedules l WHERE l.tenant_id = u.tenant_id AND l.teacher_id = u.id)))
     """)
     for table in ("users", "class_schedules"):

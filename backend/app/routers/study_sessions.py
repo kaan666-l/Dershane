@@ -19,7 +19,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..database import get_db_session
+from ..database import SESSION
 from ..dependencies import require_roles
 from ..models import User, UserRole, StudentParent
 from ..models.etut import StudySession, StudySessionStatus, StudySessionStudent
@@ -58,7 +58,7 @@ async def commit_session(db: AsyncSession, session: StudySession, tenant_id: uui
 async def book_study_session(
     payload: StudySessionCreate,
     current_user: User = Depends(require_roles([UserRole.OGRENCI])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ) -> StudySessionOut:
     session = await study_assignment.book(db, current_user.tenant_id, current_user.id, payload)
     return await commit_session(db, session, current_user.tenant_id)
@@ -67,7 +67,7 @@ async def book_study_session(
 @router.get("/requests", response_model=list[PendingSession])
 async def pending_requests(
     actor: User = Depends(require_roles([UserRole.OGRENCI_KOCU])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     query = limit(study_assignment.pending_query(actor.tenant_id), actor, StudySession.student_id).order_by(StudySession.start_datetime)
     return (await db.execute(query)).mappings().all()
@@ -77,7 +77,7 @@ async def pending_requests(
 async def study_calendar(
     start: date, days: int = Query(7, ge=1, le=42),
     actor: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """Müdürün takvimi: dersler, etütler, görüşmeler ve onay bekleyen talepler."""
     return await planning.calendar(db, actor.tenant_id, start, days)
@@ -87,7 +87,7 @@ async def study_calendar(
 async def check_study_session_move(
     session_id: uuid.UUID, target: Annotated[StudyMove, Query()],
     actor: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """Taşımadan önce çakışmayı gösterir. Salt okunurdur, kesin denetimi taşıma işlemi kilit altında yapar."""
     return await study_assignment.preview_move(db, actor, session_id, target)
@@ -97,7 +97,7 @@ async def check_study_session_move(
 async def move_study_session(
     session_id: uuid.UUID, payload: StudyMove,
     actor: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ) -> StudySessionOut:
     """Müdür, başlamamış ve yoklaması alınmamış etüdün saatini değiştirir."""
     session = await study_assignment.move(db, actor, session_id, payload)
@@ -108,7 +108,7 @@ async def move_study_session(
 async def approve_study_session(
     session_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.OGRENCI_KOCU])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ) -> StudySessionOut:
     """Sadece 'OGRENCI_KOCU' rolündeki kullanıcı bekleyen etüt randevusunu onaylar."""
     study_session = (
@@ -165,7 +165,7 @@ async def approve_study_session(
 async def cancel_study_session(
     session_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.OGRENCI, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ) -> StudySessionOut:
     """Bir etüt seansını iptal eder."""
     study_session = (
@@ -225,7 +225,7 @@ async def take_attendance(
     session_id: uuid.UUID,
     payload: AttendanceUpdate,
     current_user: User = Depends(require_roles([UserRole.OGRETMEN])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ) -> StudySessionOut:
     """Sadece dersi veren ÖĞRETMEN, onaylanmış etüt için yoklama alabilir."""
     study_session = (
@@ -267,7 +267,7 @@ async def take_attendance(
 async def get_attendance_report(
     student_id: Optional[uuid.UUID] = None,
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRENCI_KOCU, UserRole.OGRETMEN, UserRole.OGRENCI, UserRole.VELI])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """Rol bazlı devamsızlık raporu getirir."""
     
@@ -359,20 +359,20 @@ async def attendance_staff(
 
 
 @router.get("/assignment-options", response_model=AssignmentOptions)
-async def assignment_options(actor: User = Depends(attendance_staff), db: AsyncSession = Depends(get_db_session)):
+async def assignment_options(actor: User = Depends(attendance_staff), db: AsyncSession = SESSION):
     return await study_assignment.options(db, actor)
 
 
 @router.post("/assign", response_model=AssignedSession, status_code=201, responses=errors(400, 404, 409, 422))
 async def assign_session(payload: StudyAssignment, actor: User = Depends(attendance_staff),
-                         db: AsyncSession = Depends(get_db_session)):
+                         db: AsyncSession = SESSION):
     return await study_assignment.assign(db, actor, payload)
 
 
 @router.get("/schedule", response_model=list[ScheduledSession])
 async def study_schedule(
     actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI, UserRole.OGRENCI_KOCU])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     if actor.is_deleted:
         raise HTTPException(403, "Aktif kullanıcı gerekli.")
@@ -382,7 +382,7 @@ async def study_schedule(
 @router.get("/attendance", response_model=list[AttendanceRow])
 async def daily_attendance(
     day: date, current_user: User = Depends(attendance_staff),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     return await attendance.load(db, current_user, day)
 
@@ -391,7 +391,7 @@ async def daily_attendance(
 async def save_daily_attendance(
     items: list[AttendanceItem] = Body(..., min_length=1, max_length=500),
     current_user: User = Depends(attendance_staff),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     return await attendance.save(db, current_user, items)
 
@@ -399,7 +399,7 @@ async def save_daily_attendance(
 @router.get("/{session_id}/attendance", response_model=list[AttendanceRow], responses=errors(404))
 async def session_attendance(
     session_id: uuid.UUID, current_user: User = Depends(attendance_staff),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     return await attendance.load(db, current_user, session_id)
 
@@ -408,7 +408,7 @@ async def session_attendance(
 async def save_session_attendance(
     session_id: uuid.UUID, payload: AttendanceInput,
     current_user: User = Depends(attendance_staff),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     item = AttendanceItem(session_id=session_id, **payload.model_dump(exclude_unset=True))
     return await attendance.save(db, current_user, [item])

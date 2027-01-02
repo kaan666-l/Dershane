@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .core.audit import record
 from .core.jwt import decode_access_token
-from .database import bind_tenant, current_tenant_id_ctx, get_db_session
+from .database import bind_tenant, current_tenant_id_ctx, SESSION
 from .models import Tenant, User, UserRole
 from .services import second_step
 from .services.security_events import Refused
@@ -31,7 +31,7 @@ oauth2_scheme = HTTPBearer()
 async def get_current_user(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(oauth2_scheme)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    db: Annotated[AsyncSession, SESSION],
 ) -> User:
     """Bearer JWT'yi doğrular, ilgili User'ı yükler ve aktif tenant
     context'ini (hem Python contextvar hem PostgreSQL RLS oturum

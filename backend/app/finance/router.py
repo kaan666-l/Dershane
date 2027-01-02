@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from backend.app.database import get_db_session
+from backend.app.database import SESSION
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.routers.parent import require_child
@@ -33,7 +33,7 @@ def contracts_for(tenant_id):
 
 
 @router.get("/contracts", response_model=list[ManagerContract], responses=errors(401, 403))
-async def list_contracts(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
+async def list_contracts(user: User = Depends(manager), db: AsyncSession = SESSION):
     tenant = await db.get(Tenant, user.tenant_id)
     info = Finance(**tenant.preferences.get("finance", {}))
     info.title = info.title or tenant.name
@@ -51,7 +51,7 @@ async def list_contracts(user: User = Depends(manager), db: AsyncSession = Depen
 
 @router.post("/contracts", response_model=ContractResponse, status_code=201, responses=errors(401, 403, 404))
 async def create_contract(payload: ContractCreate, user: User = Depends(manager),
-                          db: AsyncSession = Depends(get_db_session)):
+                          db: AsyncSession = SESSION):
     student = await db.scalar(select(User.id).where(
         User.tenant_id == user.tenant_id, User.id == payload.student_id,
         User.role == UserRole.OGRENCI, User.is_active.is_(True), User.is_deleted.is_(False),
@@ -75,7 +75,7 @@ def installments_for(tenant_id, installment_id):
 @router.post("/pay-installment/{installment_id}", response_model=Problem, status_code=503,
              response_description="Çevrim içi ödeme devre dışı", responses=errors(401, 403, 404))
 async def pay_installment(
-    installment_id: UUID, db: AsyncSession = Depends(get_db_session),
+    installment_id: UUID, db: AsyncSession = SESSION,
     user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRENCI, UserRole.VELI])),
 ):
     row = (await db.execute(installments_for(user.tenant_id, installment_id))).one_or_none()
@@ -92,7 +92,7 @@ async def pay_installment(
              responses=errors(400, 401, 403, 404, 409))
 async def manual_pay_installment(
     installment_id: UUID, payload: ManualPaymentRequest,
-    user: User = Depends(manager), db: AsyncSession = Depends(get_db_session),
+    user: User = Depends(manager), db: AsyncSession = SESSION,
 ):
     if payload.payment_method == PaymentMethod.CREDIT_CARD:
         raise HTTPException(400, "Kart ödemesi elle kaydedilemez.")

@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.database import get_db_session
+from backend.app.database import SESSION
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.models.user import StudentParent, StudentProfile
@@ -77,7 +77,7 @@ class ChildSessions(BaseModel):
 @router.get("/my-children", response_model=list[ChildOut])
 async def get_my_children(
     current_user: User = Depends(require_roles([UserRole.VELI])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """
     Sisteme giriş yapan velinin, `StudentParent` bağıyla kendisine bağlanmış 
@@ -100,7 +100,7 @@ async def get_my_children(
 async def get_child_study_sessions(
     student_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.VELI])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """
     Velinin, sadece kendi çocuğuna (student_id) ait olan etüt seanslarını 

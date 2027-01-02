@@ -4,7 +4,7 @@ from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from uuid import UUID
 
-from backend.app.database import get_db_session
+from backend.app.database import SESSION
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.routers.parent import require_child
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/v1/portal", tags=["Student & Parent Portal"], re
 @router.get("/my-contracts", response_model=list[ContractResponse], responses=errors(422))
 async def get_my_contracts(
     student_id: UUID | None = None,
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
     current_user: User = Depends(require_roles([UserRole.OGRENCI, UserRole.VELI])),
 ):
     if current_user.role == UserRole.VELI:

@@ -30,7 +30,7 @@ from ..services import second_step, security_events, staff_scope
 from ..services.account_grants import close_sessions
 from ..services.institution import logo_key
 from ..services.security_events import note
-from ..database import get_db_session
+from ..database import SESSION
 from ..dependencies import CurrentUser, require_roles
 from ..models.classroom import Classroom
 from ..models import Tenant, User, UserRole, StudentParent, StudentProfile, TeacherProfile
@@ -119,7 +119,7 @@ class ImportResult(BaseModel):
 async def list_users(
     role: Optional[UserRole] = None,
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRENCI_KOCU, UserRole.OGRETMEN, UserRole.REHBERLIKCI])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """
     Müdür kurumdaki kullanıcıları, diğer personel yalnız sorumlu olduğu öğrencileri listeler.
@@ -130,7 +130,7 @@ async def list_users(
 @router.get("/students/export", response_class=Response, responses=file_docs(CSV, XLSX))
 async def download_students(
     extension: Literal["csv", "xlsx"], template: bool = False,
-    user: User = Depends(require_roles([UserRole.MUDUR])), db: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_roles([UserRole.MUDUR])), db: AsyncSession = SESSION,
 ):
     rows = [] if template else (await db.execute(select(
         User.first_name, User.last_name, User.email, StudentProfile.class_branch
@@ -149,7 +149,7 @@ async def download_students(
              responses=errors(400, 409, 413, 415, 422, 429, 503))
 async def upload_students(
     file: UploadFile, user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     data, _ = await receive(db, user, file, MAX_BYTES)
     rows = await run_in_threadpool(parse_students, file.filename or "", data)
@@ -174,7 +174,7 @@ async def upload_students(
 async def read_current_user(
     request: Request,
     current_user: CurrentUser,
-    db: AsyncSession = Depends(get_db_session)
+    db: AsyncSession = SESSION
 ):
     """Giriş yapan kullanıcının kendi bilgilerini branş ve seviye bilgisiyle birlikte döner."""
     enriched = await enrich_user_response(current_user, db)
@@ -215,7 +215,7 @@ class PrivacyState(BaseModel):
 
 
 @router.get("/me/privacy", response_model=PrivacyState)
-async def privacy(user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+async def privacy(user: CurrentUser, db: AsyncSession = SESSION):
     tenant = await db.get(Tenant, user.tenant_id)
     policy = current_policy(tenant.preferences) or {
         "notice": NOTICE, "label": "v1.0", "effective": None, "retention": ""}
@@ -230,7 +230,7 @@ async def privacy(user: CurrentUser, db: AsyncSession = Depends(get_db_session))
 
 
 @router.post("/me/privacy", response_model=PrivacyState, responses=errors(409))
-async def set_privacy(choice: PrivacyChoice, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+async def set_privacy(choice: PrivacyChoice, user: CurrentUser, db: AsyncSession = SESSION):
     await db.scalar(select(Tenant.id).where(Tenant.id == user.tenant_id).with_for_update(read=True))
     await db.scalar(select(User.id).where(User.tenant_id == user.tenant_id, User.id == user.id).with_for_update())
     state = await privacy(user, db)
@@ -289,7 +289,7 @@ class AuditEntry(BaseModel):
 async def history(
     day: date | None = None, method: str = "", role: str = "", person: str = "", download: bool = False,
     user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     actor = func.coalesce(AuditLog.actor_role, cast(User.role, String))
     query = select(
@@ -341,7 +341,7 @@ class SecurityEventOut(BaseModel):
 async def security_history(
     group: Literal["signin", "authority", "data", "access"] | None = None, alarms: bool = False, day: date | None = None,
     user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """The latest 100 events: failed sign-ins, changes of authority, downloads and refused access."""
     def name(person):
@@ -363,7 +363,7 @@ async def security_history(
 async def update_fcm_token(
     payload: FCMTokenUpdate,
     current_user: CurrentUser,
-    db: AsyncSession = Depends(get_db_session)
+    db: AsyncSession = SESSION
 ):
     """
     Giriş yapan kullanıcının cihazına ait FCM token'ını kaydeder/günceller.
@@ -380,7 +380,7 @@ async def update_fcm_token(
 async def create_user(
     user_in: UserCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """
     Sadece MÜDÜR yetkisine sahip kullanıcılar yeni kullanıcı ekleyebilir.
@@ -453,7 +453,7 @@ async def create_user(
 async def deactivate_student(
     user_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     if user_id == current_user.id:
         raise HTTPException(409, "Kendi hesabınızı pasifleştiremezsiniz.")
@@ -464,7 +464,7 @@ async def deactivate_student(
 async def reactivate_student(
     user_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     await set_student_active(db, current_user, user_id, True)
 
@@ -473,7 +473,7 @@ async def reactivate_student(
 async def reset_second_step(
     user_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """For a colleague who lost both the phone and the recovery codes. The password still protects the account."""
     if user_id == current_user.id:
@@ -493,7 +493,7 @@ async def reset_second_step(
 async def close_sessions_of(
     user_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """Stops someone who got into another person's account. The password stays, so its owner must renew it."""
     if user_id == current_user.id:
@@ -511,7 +511,7 @@ async def close_sessions_of(
 async def get_scope(
     user_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """Personelin sorumlu olduğu sınıf ve öğrenciler."""
     return await staff_scope.read(db, current_user.tenant_id, user_id)
@@ -521,7 +521,7 @@ async def get_scope(
 async def save_scope(
     user_id: uuid.UUID, data: ScopeInput,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     note(db, current_user, "scope_changed", user_id)
     return await staff_scope.replace(db, current_user.tenant_id, user_id, data)
@@ -549,7 +549,7 @@ async def update_user_role(
     user_id: uuid.UUID,
     payload: UserRoleUpdate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     """
     Sadece MÜDÜR yetkisine sahip kullanıcılar kurumdaki bir kullanıcının rolünü güncelleyebilir.
@@ -604,7 +604,7 @@ async def update_user_role(
 async def link_parent_to_student(
     request: StudentParentLinkRequest,
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.REHBERLIKCI])),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncSession = SESSION,
 ):
     await staff_scope.require_students(db, current_user, [request.student_id])
     student = await db.scalar(select(User).where(
