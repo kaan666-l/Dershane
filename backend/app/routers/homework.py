@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Form, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,8 +24,9 @@ from ..services.homework_files import commit_file, download
 from ..models.homework import Homework, HomeworkSubmission, HomeworkStatus
 from ..services.notification_service import dispatch_notification, notify
 from ..models.notification import NotificationType
+from ..schemas.responses import PDF, StatusMessage, Timestamp, download as file_docs, errors
 
-router = APIRouter(prefix="/homeworks", tags=["Homework & Performance"])
+router = APIRouter(prefix="/homeworks", tags=["Homework & Performance"], responses=errors(401, 403))
 
 
 # --- Pydantic Şemaları ---
@@ -71,9 +73,25 @@ class StudentHomeworkStatusOut(BaseModel):
     status: HomeworkStatus
 
 
+class SubmissionChecked(StatusMessage):
+    new_status: HomeworkStatus
+
+
+class DeliveryOut(BaseModel):
+    submission_id: uuid.UUID
+    status: HomeworkStatus
+    submitted_at: Timestamp | None
+    delivery: FileInfo | None
+
+
+class StudentDeliveryOut(DeliveryOut):
+    student_id: uuid.UUID
+    student_name: str
+
+
 # --- Endpoint'ler ---
 
-@router.post("/", response_model=HomeworkOut, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=HomeworkOut, status_code=status.HTTP_201_CREATED, responses=errors(400, 404))
 async def create_homework(
     payload: HomeworkCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU])),
@@ -139,7 +157,8 @@ async def _create(payload, current_user, db, file=None):
     return homework
 
 
-@router.patch("/submissions/{submission_id}", status_code=status.HTTP_200_OK)
+@router.patch("/submissions/{submission_id}", response_model=SubmissionChecked, status_code=status.HTTP_200_OK,
+              responses=errors(404))
 async def update_homework_submission_status(
     submission_id: uuid.UUID,
     payload: HomeworkSubmissionUpdate,
@@ -269,7 +288,8 @@ staff = require_roles([UserRole.OGRETMEN, UserRole.MUDUR])
 readers = require_roles([UserRole.OGRETMEN, UserRole.MUDUR, UserRole.OGRENCI, UserRole.VELI])
 
 
-@router.post("/with-attachment", response_model=HomeworkOut, status_code=201)
+@router.post("/with-attachment", response_model=HomeworkOut, status_code=201,
+             responses=errors(400, 404, 413, 415, 422, 503))
 async def create_attached_homework(
     file: UploadFile, payload: str = Form(...),
     user: User = Depends(staff), db: AsyncSession = Depends(get_db_session),
@@ -308,13 +328,13 @@ async def _homework(db, user, homework_id, *, edit=False):
     return homework
 
 
-@router.get("/{homework_id}/attachment")
+@router.get("/{homework_id}/attachment", response_class=FileResponse, responses=file_docs(PDF) | errors(404))
 async def get_attachment(homework_id: uuid.UUID, user: User = Depends(readers),
                          db: AsyncSession = Depends(get_db_session)):
     return download(await _homework(db, user, homework_id))
 
 
-@router.put("/{homework_id}/attachment", response_model=HomeworkOut)
+@router.put("/{homework_id}/attachment", response_model=HomeworkOut, responses=errors(400, 404, 413, 415, 503))
 async def replace_attachment(homework_id: uuid.UUID, file: UploadFile, user: User = Depends(staff),
                              db: AsyncSession = Depends(get_db_session)):
     homework = await _homework(db, user, homework_id, edit=True)
@@ -322,7 +342,7 @@ async def replace_attachment(homework_id: uuid.UUID, file: UploadFile, user: Use
     return homework
 
 
-@router.delete("/{homework_id}/attachment", response_model=HomeworkOut)
+@router.delete("/{homework_id}/attachment", response_model=HomeworkOut, responses=errors(404))
 async def remove_attachment(homework_id: uuid.UUID, user: User = Depends(staff),
                             db: AsyncSession = Depends(get_db_session)):
     homework = await _homework(db, user, homework_id, edit=True)
@@ -334,7 +354,7 @@ def _delivery(row):
     return dict(submission_id=row.id, status=row.status, submitted_at=row.submitted_at, delivery=row.attachment)
 
 
-@router.get("/{homework_id}/submissions")
+@router.get("/{homework_id}/submissions", response_model=List[StudentDeliveryOut], responses=errors(404))
 async def list_submissions(homework_id: uuid.UUID, user: User = Depends(staff),
                            db: AsyncSession = Depends(get_db_session)):
     await _homework(db, user, homework_id)
@@ -361,13 +381,13 @@ async def _submission(db, user, submission_id, *, edit=False):
     return submission
 
 
-@router.get("/submissions/{submission_id}/file")
+@router.get("/submissions/{submission_id}/file", response_class=FileResponse, responses=file_docs(PDF) | errors(404))
 async def get_delivery(submission_id: uuid.UUID, user: User = Depends(readers),
                        db: AsyncSession = Depends(get_db_session)):
     return download(await _submission(db, user, submission_id))
 
 
-@router.put("/submissions/{submission_id}/file")
+@router.put("/submissions/{submission_id}/file", response_model=DeliveryOut, responses=errors(400, 404, 413, 415, 503))
 async def submit_pdf(submission_id: uuid.UUID, file: UploadFile,
                      user: User = Depends(require_roles([UserRole.OGRENCI])),
                      db: AsyncSession = Depends(get_db_session)):

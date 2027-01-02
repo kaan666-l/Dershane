@@ -18,7 +18,9 @@ from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.models.user import StudentParent, StudentProfile
 from backend.app.models.classroom import Classroom
-from backend.app.models.etut import StudySession, StudySessionStudent
+from backend.app.models.etut import StudySession, StudySessionStatus, StudySessionStudent
+from backend.app.schemas.attendance import Mark
+from backend.app.schemas.responses import Timestamp, errors
 from backend.app.services.attendance import LEGACY, member_join, participant_id
 
 
@@ -36,7 +38,7 @@ async def require_child(db, parent, student_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Öğrenci bu veliye bağlı değil.")
 
 
-router = APIRouter(prefix="/parent", tags=["Parent Portal"])
+router = APIRouter(prefix="/parent", tags=["Parent Portal"], responses=errors(401, 403))
 
 
 class ChildOut(BaseModel):
@@ -52,6 +54,24 @@ class ChildOut(BaseModel):
     classroom_name: str | None
     target_university: str | None
     target_department: str | None
+
+
+class ChildSession(BaseModel):
+    session_id: uuid.UUID
+    title: str
+    subject: str
+    is_coaching: bool
+    start_datetime: Timestamp
+    end_datetime: Timestamp
+    classroom_id: uuid.UUID | None
+    classroom_name: str | None
+    status: StudySessionStatus
+    attendance_status: Mark | None
+
+
+class ChildSessions(BaseModel):
+    student_id: uuid.UUID
+    sessions: list[ChildSession]
 
 
 @router.get("/my-children", response_model=list[ChildOut])
@@ -76,7 +96,7 @@ async def get_my_children(
     return (await db.execute(query)).mappings().all()
 
 
-@router.get("/child-sessions/{student_id}")
+@router.get("/child-sessions/{student_id}", response_model=ChildSessions)
 async def get_child_study_sessions(
     student_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.VELI])),

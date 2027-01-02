@@ -21,13 +21,39 @@ from ..database import get_db_session
 from ..dependencies import CurrentUser, require_roles
 from ..models import Tenant, User, UserRole
 from ..schemas.institution import Events, Finance, Hours, Identity, Policy, Rules, SettingsChange
+from ..schemas.responses import Message, download as file_docs, errors
 from ..services.institution import change_logo, logo_dir, logo_key, usage
 from ..services.notification_service import _send_real_email, smtp_config, validate_server
 
-router = APIRouter(prefix="/tenants", tags=["Tenant Settings"])
+router = APIRouter(prefix="/tenants", tags=["Tenant Settings"], responses=errors(401, 403))
 
 
 manager = require_roles([UserRole.MUDUR])
+
+
+class SettingsOut(BaseModel):
+    code: str
+    logo: str | None
+    identity: Identity
+    rules: Rules
+    hours: Hours
+    working_hours_configured: bool
+    privacy: Policy
+    finance: Finance
+
+
+class UsageOut(BaseModel):
+    students: int
+    staff: int
+    contracts: int
+    homeworks: int
+    sessions: int
+    files: int
+    bytes: int
+
+
+class LogoOut(BaseModel):
+    logo: str | None
 
 
 async def locked_tenant(db, user):
@@ -50,12 +76,12 @@ def settings_view(tenant):
     }
 
 
-@router.get("/me/settings")
+@router.get("/me/settings", response_model=SettingsOut)
 async def read_settings(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
     return settings_view(await db.get(Tenant, user.tenant_id))
 
 
-@router.patch("/me/settings")
+@router.patch("/me/settings", response_model=SettingsOut, responses=errors(409, 422))
 async def save_settings(data: SettingsChange, user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
     tenant = await locked_tenant(db, user)
     prefs = tenant.preferences.copy()
@@ -84,22 +110,23 @@ async def save_settings(data: SettingsChange, user: User = Depends(manager), db:
     return settings_view(tenant)
 
 
-@router.get("/me/usage")
+@router.get("/me/usage", response_model=UsageOut)
 async def read_usage(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
     return await usage(db, user.tenant_id)
 
 
-@router.put("/me/logo")
+@router.put("/me/logo", response_model=LogoOut, responses=errors(413, 415, 503))
 async def upload_logo(file: UploadFile, user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
     return await change_logo(db, await locked_tenant(db, user), file)
 
 
-@router.delete("/me/logo")
+@router.delete("/me/logo", response_model=LogoOut)
 async def remove_logo(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
     return await change_logo(db, await locked_tenant(db, user), None)
 
 
-@router.get("/me/logo/{key}")
+@router.get("/me/logo/{key}", response_class=FileResponse,
+            responses=file_docs("image/png", "image/jpeg", "image/webp") | errors(404))
 async def read_logo(key: str, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
     tenant = await db.get(Tenant, user.tenant_id)
     if key != logo_key(tenant) or not (logo_dir(tenant) / key).is_file():
@@ -177,7 +204,7 @@ async def get_tenant_smtp_settings(
     return mail_view(tenant)
 
 
-@router.patch("/me/smtp-settings", response_model=TenantSettingsOut)
+@router.patch("/me/smtp-settings", response_model=TenantSettingsOut, responses=errors(404, 422))
 async def update_tenant_smtp_settings(
     payload: TenantSmtpUpdate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
@@ -218,7 +245,7 @@ async def update_tenant_smtp_settings(
     return mail_view(tenant)
 
 
-@router.post("/me/test-email")
+@router.post("/me/test-email", response_model=Message, responses=errors(400, 429, 502, 503))
 async def test_mail(request: Request, user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
     if request.query_params or await request.body() not in (b"", b"null", b"{}"):
         raise HTTPException(400, "Deneme iletisi yalnızca kendi hesabınıza gönderilebilir.")

@@ -22,9 +22,11 @@ from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.models.notification import Notification, NotificationType
 from backend.app.models.device_token import DeviceToken
+from backend.app.schemas.responses import Message, StatusMessage, errors
+from backend.app.services import finance_reminders
 from backend.app.services.notification_service import mark_all_as_read
 
-router = APIRouter(prefix="/notifications", tags=["Notifications"])
+router = APIRouter(prefix="/notifications", tags=["Notifications"], responses=errors(401, 403))
 
 
 # --- Pydantic Şemaları ---
@@ -56,10 +58,12 @@ async def get_my_notifications(
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI, UserRole.OGRENCI, UserRole.VELI])),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Giriş yapan kullanıcının bildirimlerini listeler."""
+    """Giriş yapan kullanıcının bildirimlerini listeler. Zamanı geldiyse önce kurumun taksit hatırlatmalarını tarar."""
+    tenant_id, user_id = current_user.tenant_id, current_user.id
+    await finance_reminders.refresh(db, tenant_id)
     query = select(Notification).where(
-        Notification.tenant_id == current_user.tenant_id,
-        Notification.user_id == current_user.id, Notification.is_deleted.is_(False),
+        Notification.tenant_id == tenant_id,
+        Notification.user_id == user_id, Notification.is_deleted.is_(False),
     ).order_by(Notification.created_at.desc(), Notification.id).offset(offset).limit(limit)
 
     if unread_only:
@@ -70,7 +74,7 @@ async def get_my_notifications(
     return notifications
 
 
-@router.post("/device-token", status_code=status.HTTP_201_CREATED)
+@router.post("/device-token", response_model=StatusMessage, status_code=status.HTTP_201_CREATED, responses=errors(409))
 async def register_device_token(
     payload: DeviceTokenCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI, UserRole.OGRENCI, UserRole.VELI])),
@@ -108,7 +112,7 @@ async def register_device_token(
     return {"status": "success", "message": "Cihaz kaydedildi."}
 
 
-@router.patch("/{notification_id}/read", status_code=status.HTTP_200_OK)
+@router.patch("/{notification_id}/read", response_model=Message, status_code=status.HTTP_200_OK, responses=errors(404))
 async def mark_notification_read(
     notification_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI, UserRole.OGRENCI, UserRole.VELI])),
@@ -133,7 +137,7 @@ async def mark_notification_read(
     return {"message": "Bildirim okundu olarak işaretlendi."}
 
 
-@router.patch("/read-all", status_code=status.HTTP_200_OK)
+@router.patch("/read-all", response_model=Message, status_code=status.HTTP_200_OK)
 async def mark_all_notifications_read(
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI, UserRole.OGRENCI, UserRole.VELI])),
     db: AsyncSession = Depends(get_db_session),

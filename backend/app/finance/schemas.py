@@ -1,4 +1,5 @@
 from ..schemas.institution import Finance
+from ..schemas.responses import StatusMessage
 from pydantic import BaseModel, ConfigDict, Field
 from datetime import date
 from decimal import Decimal
@@ -39,3 +40,7 @@ class ManagerContract(ContractResponse):
 class ManualPaymentRequest(BaseModel):
     payment_method: PaymentMethod  # CASH, BANK_TRANSFER, PROMISSORY_NOTE vb.
     provider_ref: Optional[str] = Field(None, max_length=255)  # Dekont no veya makbuz no (opsiyonel)
+
+
+class PaymentRecorded(StatusMessage):
+    installment_id: UUID

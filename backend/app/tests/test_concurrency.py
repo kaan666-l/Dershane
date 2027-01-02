@@ -1,0 +1,286 @@
+"""Two real PostgreSQL transactions compete for one right. One wins, the other gets a business refusal.
+
+The leader runs the real route or service and is held just before COMMIT. The follower then starts, and
+PostgreSQL itself reports whether it waits for the leader. No outcome depends on an assumed delay.
+"""
+import asyncio
+import os
+from datetime import date, datetime, time, timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from fastapi import HTTPException
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from backend.app import database
+from backend.app.finance.models import Contract, Installment
+from backend.app.finance.router import manual_pay_installment
+from backend.app.finance.schemas import ManualPaymentRequest
+from backend.app.models import Tenant, User, UserRole
+from backend.app.models.classroom import Classroom
+from backend.app.models.user import StudentProfile
+from backend.app.routers.class_schedules import LessonInput, add_lesson
+from backend.app.routers.study_sessions import book_study_session
+from backend.app.schemas.study import StudyAssignment, StudySessionCreate
+from backend.app.services import account_grants, study_assignment
+from backend.app.services.study_calendar import ISTANBUL, official_days
+from backend.app.tests.test_attendance_accounts import scope
+
+pytestmark = [
+    pytest.mark.asyncio,
+    pytest.mark.skipif(
+        os.getenv("DERSHANE_ISOLATED_DB") != "1" or database.engine.url.host not in ("localhost", "127.0.0.1"),
+        reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
+]
+# Children first. Only rows of the synthetic tenant are removed.
+TABLES = ("notifications", "account_grants", "installments", "contracts", "study_session_students", "study_sessions",
+          "class_schedules", "student_profiles", "classrooms", "users", "tenants")
+PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
+              coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
+              outsider=UserRole.OGRENCI)
+
+
+class HeldSession(AsyncSession):
+    """Real session. With a gate it reports that it reached COMMIT and waits for permission."""
+
+    async def commit(self):
+        if gate := self.info.get("gate"):
+            reached, release = gate
+            reached.set()
+            await release.wait()
+        await super().commit()
+
+
+async def attempt(db, work):
+    try:
+        await work(db)
+        await db.commit()
+        return 200, ""
+    except HTTPException as exc:
+        await db.rollback()
+        return exc.status_code, exc.detail
+
+
+@pytest_asyncio.fixture
+async def world():
+    engine = create_async_engine(database.engine.url, poolclass=NullPool, hide_parameters=True)
+    factory = async_sessionmaker(engine, class_=HeldSession, expire_on_commit=False, autoflush=False)
+    keys = {name: uuid4() for name in ("t", *PEOPLE, "home", "lab", "contract", "item")}
+    tenant = keys["t"]
+
+    async def once(work):
+        """Run setup work in its own committed transaction."""
+        async with factory() as db:
+            await database.bind_tenant(db, tenant)
+            result = await work(db)
+            await db.commit()
+            return result
+
+    async def rows(sql):
+        """Read the committed state on a separate connection. Row security limits it to this tenant."""
+        async with engine.connect() as conn:
+            await scope(conn, tenant)
+            return [tuple(row) for row in await conn.execute(text(sql))]
+
+    async def waits(follower, pid, leader_pid):
+        """True once PostgreSQL shows the follower blocked by the leader, False if it finishes first."""
+        async with engine.connect() as conn:
+            while not follower.done():
+                if await conn.scalar(text("SELECT :leader = ANY(pg_blocking_pids(:pid))"),
+                                     dict(leader=leader_pid, pid=pid)):
+                    return True
+                await asyncio.wait({follower}, timeout=0.02)
+        return False
+
+    async def race(first, second):
+        """Return whether the second transaction had to wait, then both outcomes."""
+        reached, release = asyncio.Event(), asyncio.Event()
+        async with asyncio.timeout(30), factory() as one, factory() as two:
+            pids = []
+            for db in (one, two):
+                await database.bind_tenant(db, tenant)
+                # Each connection keeps this transaction, so the pid stays valid until its COMMIT.
+                pids.append(await db.scalar(text("SELECT pg_backend_pid(), set_config('lock_timeout', '10s', true)")))
+            assert pids[0] != pids[1]
+            one.info["gate"] = reached, release
+            leader, arrival = asyncio.create_task(attempt(one, first)), asyncio.create_task(reached.wait())
+            tasks = [leader, arrival]
+            try:
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                assert reached.is_set(), f"İlk işlem COMMIT aşamasına ulaşmadı: {leader.result()}"
+                follower = asyncio.create_task(attempt(two, second))
+                tasks.append(follower)
+                waited = await waits(follower, pids[1], pids[0])
+                release.set()
+                return waited, await leader, await follower
+            finally:
+                # Both tasks end before their sessions close, also after a timeout or a failed assertion.
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def seed(db):
+        db.add(Tenant(id=tenant, name="Fixture", subdomain=tenant.hex, preferences={"rules": {"weekly": 2}}))
+        await db.flush()
+        db.add_all(User(id=keys[name], tenant_id=tenant, first_name="Eş", last_name="Zamanlı", role=role,
+                        email=f"{keys[name]}@example.com", password_hash="disabled") for name, role in PEOPLE.items())
+        db.add_all(Classroom(id=keys[name], tenant_id=tenant, name=name, capacity=20) for name in ("home", "lab"))
+        await db.flush()
+        db.add_all(StudentProfile(user_id=keys[name], tenant_id=tenant, classroom_id=keys["home"])
+                   for name in ("pupil", "classmate"))
+        db.add(Contract(id=keys["contract"], tenant_id=tenant, student_id=keys["pupil"], total_amount=1,
+                        installment_count=1))
+        await db.flush()
+        db.add(Installment(id=keys["item"], tenant_id=tenant, contract_id=keys["contract"], installment_number=1,
+                           amount=1, due_date=date(2030, 1, 10)))
+
+    try:
+        await once(seed)
+        async with engine.connect() as conn:
+            assert not await conn.scalar(text(
+                "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user"))
+            await scope(conn, None)
+            assert await conn.scalar(text("SELECT count(*) FROM users WHERE tenant_id=:t"), {"t": tenant}) == 0
+        yield SimpleNamespace(keys=keys, once=once, rows=rows, race=race)
+    finally:
+        try:
+            async with engine.begin() as conn:
+                await scope(conn, tenant)
+                await conn.execute(text("SELECT set_config('lock_timeout', '10s', true)"))
+                for table in TABLES:
+                    column = "id" if table == "tenants" else "tenant_id"
+                    await conn.execute(text(f"DELETE FROM {table} WHERE {column}=:t"), {"t": tenant})
+        finally:
+            await engine.dispose()
+
+
+def person(world, name):
+    return SimpleNamespace(id=world.keys[name], tenant_id=world.keys["t"], role=PEOPLE[name])
+
+
+def study_day():
+    day = datetime.now(ISTANBUL).date() + timedelta(days=7)
+    while any(day in official_days(day.year, kind) for kind in ("public", "half_day")):
+        day += timedelta(days=1)
+    return day
+
+
+def interval(hour):
+    start = datetime.combine(study_day(), time(hour), ISTANBUL)
+    return dict(subject="Etüt", start_datetime=start, end_datetime=start + timedelta(minutes=45))
+
+
+def assigning(world, teacher, student, hour=9, room=None, actor="manager"):
+    async def work(db):
+        await study_assignment.assign(db, person(world, actor), StudyAssignment(
+            teacher_id=world.keys[teacher], student_id=world.keys[student],
+            classroom_id=world.keys[room] if room else None, **interval(hour)))
+    return work
+
+
+def booking(world, teacher, student, hour=9):
+    async def work(db):
+        await book_study_session(StudySessionCreate(teacher_id=world.keys[teacher], **interval(hour)),
+                                 person(world, student), db)
+    return work
+
+
+def teaching(world, teacher, room):
+    async def work(db):
+        await add_lesson(LessonInput(
+            teacher_id=world.keys[teacher], classroom_id=world.keys[room], subject="Ders",
+            day_of_week=study_day().weekday(), start_time=time(9), end_time=time(10)), person(world, "manager"), db)
+    return work
+
+
+async def test_installment_is_collected_once(world):
+    def paying(receipt):
+        async def work(db):
+            await manual_pay_installment(world.keys["item"], ManualPaymentRequest(
+                payment_method="CASH", provider_ref=receipt), person(world, "manager"), db)
+        return work
+
+    waited, winner, loser = await world.race(paying("first"), paying("second"))
+    assert waited and winner[0] == 200
+    assert loser == (409, "Bu taksit zaten tahsil edilmiş.")
+    assert await world.rows("SELECT status::text, payment_provider_ref FROM installments") == [("PAID", "first")]
+
+
+async def test_last_weekly_right_is_used_once(world):
+    """Teacher and hour differ, so only the student's row can serialize the two requests."""
+    await world.once(assigning(world, "teacher", "pupil", hour=9))
+
+    waited, winner, loser = await world.race(
+        booking(world, "teacher", "pupil", hour=11), booking(world, "teacher2", "pupil", hour=14))
+    assert waited and winner[0] == 200
+    assert loser == (400, "Öğrencinin haftalık etüt kotası doldu.")
+    assert await world.rows("SELECT count(*) FROM study_sessions") == [(2,)]
+    assert await world.rows("SELECT count(*) FROM study_sessions WHERE status='PENDING'") == [(1,)]
+
+
+@pytest.mark.parametrize("teacher, room", [("teacher", None), ("teacher2", "lab")], ids=["teacher", "room"])
+async def test_teacher_and_room_are_booked_once(world, teacher, room):
+    waited, winner, loser = await world.race(
+        assigning(world, "teacher", "pupil", room=room), assigning(world, teacher, "outsider", room=room))
+    assert waited and winner[0] == 200
+    assert loser == (400, "Öğretmen, öğrenci veya derslik bu saatte başka bir etütte.")
+    assert await world.rows("SELECT student_id FROM study_sessions") == [(world.keys["pupil"],)]
+
+
+@pytest.mark.parametrize("purpose, status", [("refresh", 401), ("reset", 400)])
+async def test_grant_is_consumed_once(world, purpose, status):
+    async def prepare(db):
+        user = await db.scalar(select(User).where(User.id == world.keys["pupil"]))
+        code = await account_grants.issue(db, user, purpose)
+        return await account_grants.verify_reset_code(db, user, code) if purpose == "reset" else code
+
+    grant = await world.once(prepare)
+    assert grant
+
+    async def consume(db):
+        await account_grants.consume(db, grant, purpose)
+
+    waited, winner, loser = await world.race(consume, consume)
+    assert waited and winner[0] == 200
+    assert loser == (status, "Kod geçersiz veya süresi dolmuş.")
+    assert await world.rows("SELECT count(*) FROM account_grants") == [(0,)]
+
+
+@pytest.mark.parametrize("lesson_first", [False, True], ids=["study-first", "lesson-first"])
+@pytest.mark.parametrize("teacher, student, room", [
+    ("teacher2", "outsider", None),  # Yalnız öğretmen ortak.
+    ("teacher", "pupil", None),      # Yalnız öğrencinin kayıtlı sınıfı ortak, etüt odasız.
+    ("teacher", "pupil", "lab"),     # Yalnız öğrencinin kayıtlı sınıfı ortak, etüt başka odada.
+], ids=["same-teacher", "own-class-no-room", "own-class-other-room"])
+async def test_lesson_and_study_never_overlap(world, teacher, student, room, lesson_first):
+    study, lesson = assigning(world, teacher, student, room=room), teaching(world, "teacher2", "home")
+    waited, winner, loser = await world.race(*((lesson, study) if lesson_first else (study, lesson)))
+    saved = await world.rows("SELECT (SELECT count(*) FROM class_schedules), (SELECT count(*) FROM study_sessions)")
+    refusal = (400, "Ders programıyla çakışıyor.") if lesson_first else (
+        409, "Planlanmış bir etüt veya görüşmeyle çakışıyor.")
+    assert (winner[0], loser, saved) == (200, refusal, [(1, 0) if lesson_first else (0, 1)])
+    assert waited
+
+
+async def test_classmates_do_not_block_each_other(world):
+    """Sharing a registered class is no conflict, even when one session takes place in that room."""
+    waited, *outcomes = await world.race(
+        assigning(world, "teacher", "pupil", hour=9), assigning(world, "teacher2", "classmate", hour=11, room="home"))
+    assert not waited and outcomes == [(200, ""), (200, "")]
+    assert await world.rows("SELECT count(*) FROM study_sessions") == [(2,)]
+
+
+async def test_booking_does_not_wait_for_a_busy_coach(world):
+    """The booking only notifies the coach. That foreign key check must pass the coach's own planning lock."""
+    keys = world.keys
+    waited, *outcomes = await world.race(
+        assigning(world, "coach", "pupil", actor="coach"), booking(world, "teacher", "outsider"))
+    assert not waited and outcomes == [(200, ""), (200, "")]
+    assert set(await world.rows("SELECT teacher_id, student_id, is_coaching, status::text FROM study_sessions")) == {
+        (keys["coach"], keys["pupil"], True, "CONFIRMED"), (keys["teacher"], keys["outsider"], False, "PENDING")}
+    assert await world.rows(f"SELECT title FROM notifications WHERE user_id = '{keys['coach']}'") == [
+        ("Onay Bekleyen Yeni Etüt",)]

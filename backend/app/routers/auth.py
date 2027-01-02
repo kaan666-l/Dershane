@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
@@ -17,6 +17,7 @@ from backend.app.database import bind_tenant, get_db_session
 from backend.app.dependencies import CurrentUser
 from backend.app.models import Tenant, User, UserRole
 from backend.app.schemas import Token, UserLogin, UserRegister
+from backend.app.schemas.responses import Message, errors
 from backend.app.security import hash_password, verify_password
 from backend.app.services.account_grants import consume, issue, verify_reset_code
 from backend.app.services.notification_service import _send_real_email, system_smtp_config
@@ -24,7 +25,22 @@ from backend.app.services.notification_service import _send_real_email, system_s
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
-@router.post("/register", status_code=status.HTTP_201_CREATED, dependencies=[per_minute(5)])
+class RegisteredTenant(Message):
+    subdomain: str
+    tenant_id: UUID
+
+
+class ResetTicket(BaseModel):
+    reset_token: str
+
+
+class InstitutionMatch(BaseModel):
+    code: str
+    name: str
+
+
+@router.post("/register", response_model=RegisteredTenant, status_code=status.HTTP_201_CREATED,
+             responses=errors(400, 429), dependencies=[per_minute(5)])
 async def register_tenant(
     request: Request, data: UserRegister, db: AsyncSession = Depends(get_db_session)
 ):
@@ -110,7 +126,7 @@ async def lookup(db: AsyncSession, data: UserLogin | RecoveryRequest):
     return user
 
 
-@router.post("/login", response_model=Token, dependencies=[per_minute(10)])
+@router.post("/login", response_model=Token, responses=errors(401, 403, 429), dependencies=[per_minute(10)])
 async def login(request: Request, response: Response, data: UserLogin, db: AsyncSession = Depends(get_db_session)):
     user = await lookup(db, data)
     valid = verify_password(user.password_hash if user else None, data.password)
@@ -127,6 +143,11 @@ async def login(request: Request, response: Response, data: UserLogin, db: Async
     return await start_session(request, response, db, user, datetime.now(timezone.utc) + timedelta(days=7))
 
 
+def cookie_path(request: Request):
+    """Browsers return the cookie only to this address, so it follows the version the client signed in through."""
+    return request.scope["path"].rpartition("/")[0] + "/refresh"
+
+
 async def start_session(request: Request, response: Response, db: AsyncSession, user: User, deadline: datetime):
     tenant = await db.get(Tenant, user.tenant_id)
 
@@ -138,7 +159,7 @@ async def start_session(request: Request, response: Response, db: AsyncSession, 
     )
 
     grant = await issue(db, user, "refresh", access=access_token, deadline=deadline)
-    response.set_cookie("dershane_refresh", grant, path="/auth/refresh", httponly=True, samesite="strict",
+    response.set_cookie("dershane_refresh", grant, path=cookie_path(request), httponly=True, samesite="strict",
                         secure=request.url.scheme == "https" or request.url.hostname not in ("localhost", "127.0.0.1"),
                         expires=deadline)
     response.headers["Cache-Control"] = "no-store"
@@ -149,7 +170,7 @@ async def start_session(request: Request, response: Response, db: AsyncSession, 
     )
 
 
-@router.post("/refresh", response_model=Token, dependencies=[per_minute(20)])
+@router.post("/refresh", response_model=Token, responses=errors(401, 429), dependencies=[per_minute(20)])
 async def refresh(request: Request, response: Response, db: AsyncSession = Depends(get_db_session)):
     auth = request.headers.get("authorization", "")
     if not auth.startswith("Bearer "):
@@ -158,14 +179,15 @@ async def refresh(request: Request, response: Response, db: AsyncSession = Depen
     return await start_session(request, response, db, user, deadline)
 
 
-@router.post("/logout", status_code=204)
-async def logout(response: Response, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+@router.post("/logout", status_code=204, responses=errors(401))
+async def logout(request: Request, response: Response, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
     await db.execute(update(User).where(User.id == user.id, User.tenant_id == user.tenant_id).values(
         session_version=User.session_version + 1, fcm_token=None))
-    response.delete_cookie("dershane_refresh", path="/auth/refresh")
+    response.delete_cookie("dershane_refresh", path=cookie_path(request))
 
 
-@router.post("/forgot-password", status_code=202, dependencies=[per_minute(5)])
+@router.post("/forgot-password", response_model=Message, status_code=202, responses=errors(429),
+             dependencies=[per_minute(5)])
 async def forgot_password(request: Request, data: RecoveryRequest, tasks: BackgroundTasks,
                           db: AsyncSession = Depends(get_db_session)):
     limit_recovery(data.email, "send", 3)
@@ -179,7 +201,8 @@ async def forgot_password(request: Request, data: RecoveryRequest, tasks: Backgr
     return {"message": "Hesap eşleşir ve posta hizmeti açıksa doğrulama kodu gönderilir. Kod 15 dakika geçerlidir."}
 
 
-@router.post("/password-reset/verify", dependencies=[per_minute(15)])
+@router.post("/password-reset/verify", response_model=ResetTicket, responses=errors(400, 429),
+             dependencies=[per_minute(15)])
 async def verify_password_code(data: RecoveryCode, response: Response, db: AsyncSession = Depends(get_db_session)):
     limit_recovery(data.email, "verify", 8)
     user = await lookup(db, data)
@@ -192,8 +215,9 @@ async def verify_password_code(data: RecoveryCode, response: Response, db: Async
     return {"reset_token": token}
 
 
-@router.post("/reset-password", status_code=204, dependencies=[per_minute(5)])
-async def reset_password(response: Response, data: Reset, db: AsyncSession = Depends(get_db_session)):
+@router.post("/reset-password", status_code=204, responses=errors(400, 422, 429), dependencies=[per_minute(5)])
+async def reset_password(request: Request, response: Response, data: Reset,
+                         db: AsyncSession = Depends(get_db_session)):
     password = data.password.get_secret_value()
     if not 12 <= len(password) <= 128:
         raise HTTPException(422, "Parola 12 ile 128 karakter arasında olmalı.")
@@ -203,10 +227,12 @@ async def reset_password(response: Response, data: Reset, db: AsyncSession = Dep
     user.session_version += 1
     user.fcm_token = None
     await db.commit()
-    response.delete_cookie("dershane_refresh", path="/auth/refresh")
+    response.delete_cookie("dershane_refresh", path=cookie_path(request))
 
 
-@router.post("/request-verification", status_code=202, dependencies=[per_minute(5)])
+# The body is a JSON null. Older clients may parse it, so it is documented instead of removed.
+@router.post("/request-verification", response_model=type(None), status_code=202, responses=errors(401, 429, 503),
+             dependencies=[per_minute(5)])
 async def request_verification(request: Request, user: CurrentUser, tasks: BackgroundTasks,
                                db: AsyncSession = Depends(get_db_session)):
     config = system_smtp_config()
@@ -218,13 +244,14 @@ async def request_verification(request: Request, user: CurrentUser, tasks: Backg
                        "15 dakika geçerli doğrulama kodunuz\n" + code, config)
 
 
-@router.post("/verify-email", status_code=204, dependencies=[per_minute(5)])
+@router.post("/verify-email", status_code=204, responses=errors(400, 401, 429), dependencies=[per_minute(5)])
 async def verify_email(request: Request, data: Code, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
     verified, _ = await consume(db, data.code, "verify", actor=user)
     verified.email_verified = True
 
 
-@router.get("/institutions", dependencies=[per_minute(30)])
+@router.get("/institutions", response_model=list[InstitutionMatch], responses=errors(429),
+            dependencies=[per_minute(30)])
 async def search_institutions(
     request: Request, q: str = Query(min_length=1, max_length=100),
     db: AsyncSession = Depends(get_db_session),

@@ -15,7 +15,8 @@ from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.routers.parent import require_child
 from .models import Contract, Installment, InstallmentStatus, PaymentMethod
-from .schemas import ContractCreate, ContractResponse, ManagerContract, ManualPaymentRequest
+from backend.app.schemas.responses import Problem, errors
+from .schemas import ContractCreate, ContractResponse, ManagerContract, ManualPaymentRequest, PaymentRecorded
 from .services import FinanceService
 
 router = APIRouter(prefix="/api/v1/finance", tags=["Finance & Payments"])
@@ -30,7 +31,7 @@ def contracts_for(tenant_id):
     )))
 
 
-@router.get("/contracts", response_model=list[ManagerContract])
+@router.get("/contracts", response_model=list[ManagerContract], responses=errors(401, 403))
 async def list_contracts(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
     tenant = await db.get(Tenant, user.tenant_id)
     info = Finance(**tenant.preferences.get("finance", {}))
@@ -47,7 +48,7 @@ async def list_contracts(user: User = Depends(manager), db: AsyncSession = Depen
     return result
 
 
-@router.post("/contracts", response_model=ContractResponse, status_code=201)
+@router.post("/contracts", response_model=ContractResponse, status_code=201, responses=errors(401, 403, 404))
 async def create_contract(payload: ContractCreate, user: User = Depends(manager),
                           db: AsyncSession = Depends(get_db_session)):
     student = await db.scalar(select(User.id).where(
@@ -69,7 +70,9 @@ def installments_for(tenant_id, installment_id):
     )
 
 
-@router.post("/pay-installment/{installment_id}")
+# Online payment is closed. 503 is the declared status, so the documentation never shows a success.
+@router.post("/pay-installment/{installment_id}", response_model=Problem, status_code=503,
+             response_description="Çevrim içi ödeme devre dışı", responses=errors(401, 403, 404))
 async def pay_installment(
     installment_id: UUID, db: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRENCI, UserRole.VELI])),
@@ -84,7 +87,8 @@ async def pay_installment(
     raise HTTPException(503, "Çevrim içi ödeme devre dışı.")
 
 
-@router.post("/installments/{installment_id}/manual-pay")
+@router.post("/installments/{installment_id}/manual-pay", response_model=PaymentRecorded,
+             responses=errors(400, 401, 403, 404, 409))
 async def manual_pay_installment(
     installment_id: UUID, payload: ManualPaymentRequest,
     user: User = Depends(manager), db: AsyncSession = Depends(get_db_session),
@@ -102,6 +106,7 @@ async def manual_pay_installment(
     return {"status": "success", "message": "Tahsilat kaydedildi.", "installment_id": installment.id}
 
 
-@router.post("/webhook/payment-callback")
+@router.post("/webhook/payment-callback", response_model=Problem, status_code=503,
+             response_description="Ödeme sağlayıcısı bildirimleri devre dışı")
 async def payment_webhook():
     raise HTTPException(503, "Ödeme sağlayıcısı bildirimleri devre dışı.")
