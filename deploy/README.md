@@ -227,7 +227,7 @@ Yedekler kişisel veri içerir. Şifreleyip sunucu dışında da saklayın. Zama
 | `/health` | Süreç istek alıyor. Veritabanına bakmaz | 200 |
 | `/ready` | Uygulama rolü veritabanında sorgu çalıştırabiliyor | 200, en geç yaklaşık 2 saniyede 503 |
 
-- İzleme aracını `/ready` adresine bağlayın, bekleme süresi 5 saniye olsun. 503 nedeni yanıtta yazmaz. `docker @run logs api` içindeki istek kaydında yalnız hata sınıfı (`error`) görünür.
+- Hazır izleme betiği, uyarı kanalları ve kabul denemesi [monitoring.md](monitoring.md) içindedir. Başka bir araç kullanıyorsanız onu `/ready` adresine bağlayın, bekleme süresi 5 saniye olsun. 503 nedeni yanıtta yazmaz. `docker @run logs api` içindeki istek kaydında yalnız hata sınıfı (`error`) görünür.
 - Dolu bağlantı havuzu da 503 verir. Kesinti kimse sormadan başlayıp bittiyse ilk `/ready` eski bağlantıya rastlayıp bir kez 503 verebilir.
 - Konteyner denetimi `/health` kullanır. `unhealthy` yalnız durum bilgisidir, Compose konteyneri bu yüzden yeniden başlatmaz.
 - 200, e-posta veya push teslimini göstermez.
@@ -434,6 +434,7 @@ Henüz denenmeyenler:
 - Bu dosyadaki ve `recovery.md` içindeki PowerShell bloklarının birebir çalışması, CA dosyasının konteynere bağlanması.
 - Gerçek alan adıyla sertifika alma ve yenileme, HTTP/3 ve gerçek istemci adresinin sayaçlara ulaşması.
 - Önceki gerçek sürüme geri dönüş.
+- `backup.py` ve `monitor.py` betiklerinin Linux sunucuda zamanlayıcıyla çalışması, yedeğin gerçek ikinci konuma yazılması ve uyarının gerçek bir kanala ulaşması.
 - Firebase dosyasının konteynere bağlanması ve konteynerden gönderim, fiziksel telefonda push, bağımsız bir posta kutusunda SPF ve DKIM sonucu.
 
 Bilinen sınırlar:
