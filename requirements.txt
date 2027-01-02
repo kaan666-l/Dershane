@@ -40,7 +40,7 @@ httpx==0.28.1
 hyperframe==6.1.0
 idna==3.19
 iniconfig==2.3.0
-Mako==1.4.1
+Mako==1.4.3
 MarkupSafe==3.0.3
 msgpack==1.2.3
 numpy==2.5.3
