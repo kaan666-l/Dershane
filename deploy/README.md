@@ -319,6 +319,22 @@ Tarayıcı hazır olunca `runtime.env` dosyasına `FILE_SCANNER=clamav:3310` yaz
 
 Kurulumun tarama yapıp yapmadığı **Kurum Ayarları > Finans ve kullanım** sayfasında yazar.
 
+## Güvenlik olayı
+
+Uygulama şüpheli girişleri, yetki değişikliklerini, indirmeleri, tahsilat kayıtlarını ve reddedilen işlemleri değiştirilemeyen bir kayda yazar. Müdür bunları **Kurum Ayarları > Giriş güvenliği** sayfasında görür. Kayıtta şifre, kod, IP adresi, dosya adı veya not metni bulunmaz.
+
+Uyarı koşulları: aynı hesapta 15 dakikada 5 başarısız deneme, 10 ayrı hesapta başarısız deneme, başarısız denemelerden sonra giriş, oturumun başka kurumun adresinde kullanılması ve zararlı dosya. Uyarı müdürlere uygulama içinde, kayıtlı telefonlarına ve kurumun e-posta hesabı kuruluysa e-postayla gider. Aynı uyarı aynı hesap için saatte en çok bir kez gönderilir.
+
+Bir olayda sırayla:
+
+1. **Sorumlu:** Kurumda müdür, sunucuda sistemi işleten kişi olayı üstlenir. Saati ve kimin fark ettiğini yazın.
+2. **Durdurma:** Müdür hesabın oturumlarını kapatır, hesap sahibi şifresini yeniler. Öğrenci hesabı pasifleştirilebilir.
+3. **Kapsam:** Olay listesinde o saatten sonraki "Veri ve tahsilat" ile "Yetki ve hesap" kayıtlarına bakın. Hangi kayıtların kime açıldığını ve kaç kişinin etkilendiğini yazın. Sunucu kaydındaki `request_id` satırları isteğin saatini ve sayfasını gösterir.
+4. **Bildirim:** Kişisel veriler başkasının eline geçtiyse kurum, öğrendikten sonra en geç 72 saat içinde Kişisel Verileri Koruma Kuruluna bildirir ve etkilenen kişilere haber verir. Bu karar kurumun sorumlusuna aittir, uygulama kendiliğinden bildirim yapmaz.
+5. **Kapanış:** Nedeni ve alınan önlemi yazın. Kayıtlar silinmediği için olay sonradan yeniden incelenebilir.
+
+Kayıtlı olmayan e-posta adresleriyle yapılan denemeler hiçbir kuruma ait olmadığından bu listeye girmez, yalnız sunucunun istek kaydında 401 olarak görünür.
+
 ## İkinci API sunucusu
 
 Oturumlar, iki adımlı doğrulama ve taksit hatırlatmaları zaten veritabanında tutulur. İkinci sunucudan önce üç şey ortak olmalı:

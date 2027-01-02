@@ -10,6 +10,7 @@ from pydantic import BaseModel, EmailStr, Field, SecretStr
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.background import BackgroundTask
 
 from backend.app.core.audit import record
 from backend.app.core.config import settings
@@ -21,10 +22,11 @@ from backend.app.models import Tenant, User, UserRole
 from backend.app.schemas import Token, UserLogin, UserRegister
 from backend.app.schemas.responses import Message, Timestamp, errors
 from backend.app.security import hash_password, verify_password
-from backend.app.services import second_step
+from backend.app.services import second_step, security_events
 from backend.app.services.account_grants import close_sessions, consume, issue, rotate, verify_reset_code
 from backend.app.services.device_name import device_name
 from backend.app.services.notification_service import _send_real_email, system_smtp_config
+from backend.app.services.security_events import Refused, note
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -132,11 +134,12 @@ async def lookup(db: AsyncSession, data: UserLogin | RecoveryRequest):
 
 # 428 says that the password is right and the account also wants a code. The client sends the same form again with it.
 @router.post("/login", response_model=Token, responses=errors(401, 403, 428, 429), dependencies=[per_minute(10)])
-async def login(request: Request, response: Response, data: UserLogin, db: AsyncSession = Depends(get_db_session)):
+async def login(request: Request, response: Response, data: UserLogin, tasks: BackgroundTasks,
+                db: AsyncSession = Depends(get_db_session)):
     user = await lookup(db, data)
     valid = verify_password(user.password_hash if user else None, data.password)
     if user is None or not valid:
-        raise HTTPException(401, "Giriş bilgileri hatalı. Gerekirse kurum kodunu da girin.")
+        raise Refused(401, "Giriş bilgileri hatalı. Gerekirse kurum kodunu da girin.", "password_failed", account=user)
 
     if not user.is_active:
         raise HTTPException(
@@ -150,9 +153,10 @@ async def login(request: Request, response: Response, data: UserLogin, db: Async
             raise HTTPException(428, "Doğrulama uygulamanızdaki kodu girin.")
         await second_step.limit(user)
         if not second_step.accept(user, factor, data.second_code):
-            raise HTTPException(401, second_step.WRONG)
+            raise Refused(401, second_step.WRONG, "code_failed", account=user)
 
     record(db, user, "POST", "/auth/login")
+    await security_events.entered(db, tasks, user)
     deadline, session_id = datetime.now(timezone.utc) + timedelta(days=7), uuid4()
     code = await issue(db, user, "refresh", deadline=deadline, session_id=session_id,
                        device=device_name(request.headers.get("user-agent", "")))
@@ -238,13 +242,15 @@ async def open_sessions(request: Request, response: Response, user: CurrentUser,
 
 @router.delete("/sessions", status_code=204, responses=errors(401))
 async def close_other_sessions(request: Request, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
-    await close_sessions(db, user, keep=request.state.session_id)
+    if await close_sessions(db, user, keep=request.state.session_id):
+        note(db, user, "sessions_closed", user.id)
 
 
 @router.delete("/sessions/{session_id}", status_code=204, responses=errors(401, 404))
 async def close_one_session(session_id: UUID, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
     if not await close_sessions(db, user, only=session_id):
         raise HTTPException(404, "Bu cihazın oturumu zaten kapalı.")
+    note(db, user, "sessions_closed", user.id)
 
 
 staff = require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI])
@@ -281,7 +287,7 @@ async def check_password(user: User, data: Password):
     # An open session alone must not be enough to change how the account is protected.
     await second_step.limit(user)
     if not verify_password(user.password_hash, data.password.get_secret_value()):
-        raise HTTPException(400, "Şifre hatalı.")
+        raise Refused(400, "Şifre hatalı.", "password_failed", account=user)
 
 
 async def proven_factor(db: AsyncSession, user: User, data: PasswordAndCode):
@@ -290,7 +296,7 @@ async def proven_factor(db: AsyncSession, user: User, data: PasswordAndCode):
     if not factor or not factor.confirmed_at:
         raise HTTPException(409, "İki adımlı doğrulama açık değil.")
     if not second_step.accept(user, factor, data.code):
-        raise HTTPException(400, second_step.WRONG)
+        raise Refused(400, second_step.WRONG, "code_failed", account=user)
     return factor
 
 
@@ -326,6 +332,7 @@ async def confirm_second_step(request: Request, data: Code, response: Response, 
     if not second_step.accept(user, factor, data.code, recovery=False):
         raise HTTPException(400, second_step.WRONG)
     factor.confirmed_at = datetime.now(timezone.utc)
+    note(db, user, "second_step_on", user.id)
     # Other devices signed in with the password alone.
     await close_sessions(db, user, keep=request.state.session_id)
     response.headers["Cache-Control"] = "no-store"
@@ -336,6 +343,7 @@ async def confirm_second_step(request: Request, data: Code, response: Response, 
 async def renew_recovery_codes(data: PasswordAndCode, response: Response, user: User = Depends(staff),
                                db: AsyncSession = Depends(get_db_session)):
     factor = await proven_factor(db, user, data)
+    note(db, user, "recovery_renewed", user.id)
     response.headers["Cache-Control"] = "no-store"
     return {"recovery_codes": second_step.new_recovery_codes(user, factor)}
 
@@ -347,6 +355,7 @@ async def disable_second_step(data: PasswordAndCode, user: User = Depends(staff)
     if await required_for(db, user):
         raise HTTPException(409, "Kurumunuz müdür hesaplarında iki adımlı doğrulama istiyor. Önce kurum ayarından kaldırın.")
     await db.delete(factor)
+    note(db, user, "second_step_off", user.id)
 
 
 @router.post("/forgot-password", response_model=Message, status_code=202, responses=errors(429),
@@ -373,7 +382,8 @@ async def verify_password_code(data: RecoveryCode, response: Response, db: Async
     await db.commit()  # Commit the attempt counter or token rotation before sending the response.
     if not token:
         return JSONResponse(status_code=400, content={
-            "detail": "Kod geçersiz veya süresi dolmuş. Lütfen kontrol edip tekrar deneyin."})
+            "detail": "Kod geçersiz veya süresi dolmuş. Lütfen kontrol edip tekrar deneyin."},
+            background=BackgroundTask(security_events.report, user.tenant_id, "reset_failed", subject=user.id) if user else None)
     response.headers["Cache-Control"] = "no-store"
     return {"reset_token": token}
 
@@ -386,6 +396,7 @@ async def reset_password(request: Request, response: Response, data: Reset,
         raise HTTPException(422, "Parola 12 ile 128 karakter arasında olmalı.")
     user = await consume(db, data.reset_token, "reset")
     record(db, user, "POST", "/auth/reset-password")
+    note(db, user, "password_reset", user.id)
     user.password_hash = hash_password(password)
     user.session_version += 1
     await close_sessions(db, user)

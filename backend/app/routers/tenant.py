@@ -25,6 +25,7 @@ from ..schemas.responses import Message, download as file_docs, errors
 from ..services import second_step
 from ..services.institution import LOGO_LIMIT, change_logo, logo_dir, logo_key, usage
 from ..services.notification_service import _send_real_email, smtp_config, validate_server
+from ..services.security_events import note
 from ..services.uploads import receive
 
 router = APIRouter(prefix="/tenants", tags=["Tenant Settings"], responses=errors(401, 403))
@@ -114,6 +115,8 @@ async def save_settings(data: SettingsChange, user: User = Depends(manager), db:
             if number(policy["label"]) <= number(current["label"]):
                 raise HTTPException(409, "Önceki sürümden daha büyük bir numara yazın.")
         prefs["policies"] = [*previous, policy]
+    if data.security and data.security.second_step != Security(**prefs.get("security", {})).second_step:
+        note(db, user, "rule_on" if data.security.second_step else "rule_off")
     tenant.preferences = {**prefs, **sections}
     await db.commit()
     return settings_view(tenant)
@@ -244,6 +247,8 @@ async def update_tenant_smtp_settings(
     if any(key in update_data and update_data[key] != getattr(tenant, key)
            for key in ("smtp_server", "smtp_port", "smtp_username")) and "smtp_password" not in update_data:
         raise HTTPException(422, "Hesap veya bağlantı değiştiğinde uygulama şifresini yeniden girin.")
+    if any(getattr(tenant, field) != value for field, value in update_data.items()):
+        note(db, current_user, "mail_changed")
     for field, value in update_data.items():
         setattr(tenant, field, value)
 

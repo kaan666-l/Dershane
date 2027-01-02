@@ -21,7 +21,7 @@ ACTIVE_TEXT = re.compile(rb"/(?:JavaScript|Launch|EmbeddedFiles?|RichMedia)\b")
 
 
 class Refused(Exception):
-    """Status code and the sentence for the user."""
+    """Status code, the sentence for the user and, for active content, the kind of security event."""
 
 
 def bound(data, only=None):
@@ -90,7 +90,8 @@ def check(data, _):
         if found:
             break
     if found:
-        raise Refused(415, "PDF içinde çalışabilen içerik veya gömülü dosya var. Belgeyi PDF olarak yazdırıp yeniden yükleyin.")
+        raise Refused(415, "PDF içinde çalışabilen içerik veya gömülü dosya var. Belgeyi PDF olarak yazdırıp yeniden yükleyin.",
+                      "file_refused")
     if not next(PDFPage.create_pages(document), None):
         raise Refused(415, "PDF içinde sayfa yok.")
 

@@ -1,5 +1,6 @@
 """Second sign-in step: setup, signing in, recovery, the institution's rule and help from a colleague."""
 from base64 import b32encode
+from collections import Counter
 from uuid import uuid4
 
 import httpx
@@ -59,6 +60,13 @@ class Site:
         row = (await self.conn.execute(text("SELECT * FROM second_factors"))).mappings().one_or_none()
         await scope(self.conn, None)
         return row
+
+    async def events(self, person):
+        await scope(self.conn, self.home)
+        kinds = (await self.conn.execute(text("SELECT kind FROM security_events WHERE subject_id=:u"),
+                                         {"u": self.ids[person]})).scalars().all()
+        await scope(self.conn, None)
+        return Counter(kinds)
 
 
 @pytest_asyncio.fixture
@@ -133,6 +141,8 @@ async def test_setup_sign_in_and_recovery(site):
         assert (await teacher.post(BASE + "/disable", json=body)).status_code == 400
     assert (await teacher.post(BASE + "/disable", json={"password": site.password, "code": fresh[0]})).status_code == 204
     assert await site.stored() is None and (await site.login(0))[1].status_code == 200
+    assert await site.events(0) == dict(password_failed=3, code_failed=6, second_step_on=1, recovery_renewed=1, second_step_off=1,
+                                        account_attacked=1, entered_after_failures=1)
 
 
 @pytest.mark.asyncio
@@ -200,3 +210,4 @@ async def test_manager_helps_a_colleague_who_lost_the_phone(site):
     assert await site.stored() is None and (await teacher.get("/users/me")).status_code == 401
     assert (await site.login(0))[1].status_code == 200
     assert "İki adımlı doğrulama" in {row["label"] for row in (await manager.get("/users/audit")).json()}
+    assert await site.events(0) == dict(second_step_on=1, second_step_removed=1)

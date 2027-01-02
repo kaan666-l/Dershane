@@ -102,7 +102,7 @@ async def download(db, row: HomeworkFile):
         raise HTTPException(404, "PDF bulunamadı.")
     if settings.FILE_SCANNER and not row.file_scanned_at:
         # Stored before the scanner was set up. It stays closed until a scan succeeds.
-        row.file_scanned_at = await scan(await run_in_threadpool(path.read_bytes))
+        row.file_scanned_at = await scan(await run_in_threadpool(path.read_bytes), "stored_infected")
         await db.commit()
     return FileResponse(path, media_type="application/pdf", filename=row.file_name, headers={
         "Cache-Control": "private, no-store",

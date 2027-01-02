@@ -26,9 +26,10 @@ from ..core.config import APP_TZ
 from ..schemas.institution import current_policy
 from ..schemas.staff_scope import ScopeInput, ScopeOut, ScopeSummary
 from ..schemas.responses import CSV, Message, Timestamp, XLSX, download as file_docs, errors
-from ..services import second_step, staff_scope
+from ..services import second_step, security_events, staff_scope
 from ..services.account_grants import close_sessions
 from ..services.institution import logo_key
+from ..services.security_events import note
 from ..database import get_db_session
 from ..dependencies import CurrentUser, require_roles
 from ..models.classroom import Classroom
@@ -140,6 +141,7 @@ async def download_students(
       .order_by(User.last_name, User.first_name))).all()
     if not template:
         record(db, user, "GET", "/users/students/export")
+        note(db, user, "students_downloaded")
     return await run_in_threadpool(export_students, rows, extension)
 
 
@@ -249,7 +251,7 @@ AUDIT_ROLES = {"OGRENCI": "Öğrenci", "VELI": "Veli", "MUDUR": "Müdür",
 
 def audit_title(path):
     for key, title in (
-        ("/auth/login", "Hesaba giriş"), ("/auth/sessions", "Cihaz oturumunu kapatma"),
+        ("/auth/login", "Hesaba giriş"), ("/sessions", "Cihaz oturumunu kapatma"),
         ("second-step", "İki adımlı doğrulama"), ("/scope", "Personel sorumluluğu"), ("reset-password", "Şifre yenileme"),
         ("students/export", "Öğrenci listesini indirme"), ("students/import", "Öğrenci listesi yükleme"),
         ("reactivate", "Hesabı yeniden açma"), ("manual-pay", "Taksit tahsilatı"),
@@ -309,6 +311,7 @@ async def history(
                    role_name=AUDIT_ROLES.get(r.role, "Personel")) for r in rows.mappings()]
     if not download:
         return result
+    note(db, user, "history_downloaded")
     output = StringIO()
     writer = csv.writer(output, delimiter=";", quoting=csv.QUOTE_ALL)
     writer.writerow(["Tarih", "Kullanıcı", "Rol", "İşlem", "Yöntem"])
@@ -320,6 +323,40 @@ async def history(
                          name, row["role_name"], row["label"], row["method"]])
     return Response(output.getvalue().encode("utf-8-sig"), media_type="text/csv",
                     headers={"Content-Disposition": "attachment; filename=islemler.csv"})
+
+
+class SecurityEventOut(BaseModel):
+    id: uuid.UUID
+    created_at: Timestamp
+    title: str
+    alarm: bool
+    actor: str | None
+    subject_id: uuid.UUID | None
+    subject: str | None
+    related: str | None
+    detail: str | None
+
+
+@router.get("/security-events", response_model=list[SecurityEventOut])
+async def security_history(
+    group: Literal["signin", "authority", "data", "access"] | None = None, alarms: bool = False, day: date | None = None,
+    user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """The latest 100 events: failed sign-ins, changes of authority, downloads and refused access."""
+    def name(person):
+        return person and f"{person.first_name} {person.last_name}".strip()
+
+    def explain(event):
+        if event.kind == "access_refused":
+            return audit_title(event.detail)
+        return event.detail and " → ".join(AUDIT_ROLES[role] for role in event.detail.split(">"))
+
+    return [SecurityEventOut(
+        id=event.id, created_at=event.created_at, title=security_events.TITLES[event.kind],
+        alarm=event.kind in security_events.ALARMS, actor=name(actor), subject_id=event.subject_id, subject=name(subject),
+        related=name(related), detail=explain(event),
+    ) for event, actor, subject, related in await security_events.history(db, user.tenant_id, group, alarms, day)]
 
 
 @router.patch("/me/fcm-token", response_model=FCMTokenSaved)
@@ -402,6 +439,8 @@ async def create_user(
         )
         db.add(teacher_profile)
 
+    if new_user.role not in (UserRole.OGRENCI, UserRole.VELI):
+        note(db, current_user, "staff_added", new_user.id, detail=new_user.role.value)
     await db.commit()
     await db.refresh(new_user)
 
@@ -418,7 +457,7 @@ async def deactivate_student(
 ):
     if user_id == current_user.id:
         raise HTTPException(409, "Kendi hesabınızı pasifleştiremezsiniz.")
-    await set_student_active(db, current_user.tenant_id, user_id, False)
+    await set_student_active(db, current_user, user_id, False)
 
 
 @router.patch("/{user_id}/reactivate", status_code=status.HTTP_204_NO_CONTENT, responses=errors(404, 409))
@@ -427,7 +466,7 @@ async def reactivate_student(
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
     db: AsyncSession = Depends(get_db_session),
 ):
-    await set_student_active(db, current_user.tenant_id, user_id, True)
+    await set_student_active(db, current_user, user_id, True)
 
 
 @router.delete("/{user_id}/second-step", status_code=status.HTTP_204_NO_CONTENT, responses=errors(404, 409))
@@ -447,6 +486,25 @@ async def reset_second_step(
     await db.delete(factor)
     person.session_version += 1
     await close_sessions(db, person)
+    note(db, current_user, "second_step_removed", person.id)
+
+
+@router.delete("/{user_id}/sessions", status_code=status.HTTP_204_NO_CONTENT, responses=errors(404, 409))
+async def close_sessions_of(
+    user_id: uuid.UUID,
+    current_user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Stops someone who got into another person's account. The password stays, so its owner must renew it."""
+    if user_id == current_user.id:
+        raise HTTPException(409, "Kendi cihazlarınızı Profilim sayfasından yönetin.")
+    person = await db.scalar(select(User).where(
+        User.id == user_id, User.tenant_id == current_user.tenant_id, User.is_deleted.is_(False)).with_for_update())
+    if person is None:
+        raise HTTPException(404, "Kullanıcı bulunamadı.")
+    person.session_version += 1
+    await close_sessions(db, person)
+    note(db, current_user, "sessions_closed", person.id)
 
 
 @router.get("/{user_id}/scope", response_model=ScopeOut, responses=errors(404, 409))
@@ -465,12 +523,13 @@ async def save_scope(
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
     db: AsyncSession = Depends(get_db_session),
 ):
+    note(db, current_user, "scope_changed", user_id)
     return await staff_scope.replace(db, current_user.tenant_id, user_id, data)
 
 
-async def set_student_active(db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, active: bool):
+async def set_student_active(db: AsyncSession, manager: User, user_id: uuid.UUID, active: bool):
     student = await db.scalar(select(User).where(
-        User.id == user_id, User.tenant_id == tenant_id, User.is_deleted.is_(False),
+        User.id == user_id, User.tenant_id == manager.tenant_id, User.is_deleted.is_(False),
     ).with_for_update())
     if student is None:
         raise HTTPException(404, "Öğrenci bulunamadı.")
@@ -481,6 +540,7 @@ async def set_student_active(db: AsyncSession, tenant_id: uuid.UUID, user_id: uu
         student.session_version += 1
         if not active:
             await close_sessions(db, student)
+        note(db, manager, "account_opened" if active else "account_closed", student.id)
         await db.commit()
 
 
@@ -511,6 +571,7 @@ async def update_user_role(
     if target_user.role != payload.role:
         # Eski görevin sorumluluğu yeni role taşınmaz. Müdür yeniden belirler.
         await staff_scope.clear(db, current_user.tenant_id, user_id)
+        note(db, current_user, "role_changed", user_id, detail=f"{target_user.role.value}>{payload.role.value}")
     target_user.role = payload.role
     db.add(target_user)
 
@@ -575,6 +636,7 @@ async def link_parent_to_student(
         db.add(StudentParent(
             tenant_id=current_user.tenant_id, student_id=student.id, parent_id=parent.id,
         ))
+    note(db, current_user, "parent_linked", parent.id, related=student.id)
     await db.commit()
 
     return {"message": "Veli, öğrenciye başarıyla bağlandı."}

@@ -21,6 +21,7 @@ from .core.jwt import decode_access_token
 from .database import bind_tenant, current_tenant_id_ctx, get_db_session
 from .models import Tenant, User, UserRole
 from .services import second_step
+from .services.security_events import Refused
 
 # OAuth2PasswordBearer yerine HTTPBearer kullanarak Swagger'da
 # doğrudan token yapıştırabileceğiniz sade bir input kutucuğu sağlıyoruz.
@@ -62,7 +63,8 @@ async def get_current_user(
 
     resolved = current_tenant_id_ctx.get()
     if resolved is not None and str(resolved) != str(tenant_id):
-        raise HTTPException(403, "Oturum ve kurum eşleşmiyor.")
+        request.state.account = tenant_id, user_id
+        raise Refused(403, "Oturum ve kurum eşleşmiyor.", "other_institution")
     if db.info.get("request_tenant", tenant_id) != tenant_id:
         raise HTTPException(403, "Oturum ve kurum eşleşmiyor.")
     await bind_tenant(db, tenant_id)
@@ -91,6 +93,7 @@ async def get_current_user(
     path = request.scope["route"].path
     if request.state.second_step_missing and path != "/users/me" and not path.startswith("/auth/"):
         raise HTTPException(403, "Kurumunuz müdür hesaplarında iki adımlı doğrulama istiyor. Önce kurulumu tamamlayın.")
+    request.state.account = tenant_id, user_id
     if request.method in {"POST", "PATCH", "PUT", "DELETE"} and path != "/users/me/privacy":
         record(db, user, request.method, path)
     return user

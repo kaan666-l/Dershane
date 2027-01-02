@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from backend.app import database
+from backend.app.finance import router as finance
 from backend.app.finance.models import Contract, Installment
 from backend.app.finance.router import manual_pay_installment
 from backend.app.finance.schemas import ManualPaymentRequest
@@ -25,6 +26,7 @@ from backend.app.models import Tenant, User, UserRole
 from backend.app.models.classroom import Classroom
 from backend.app.models.staff_scope import StaffScope
 from backend.app.models.user import StudentProfile
+from backend.app.routers import users
 from backend.app.routers.class_schedules import LessonInput, add_lesson
 from backend.app.routers.study_sessions import book_study_session
 from backend.app.routers.users import UserRoleUpdate, update_user_role
@@ -202,7 +204,16 @@ def teaching(world, teacher, room):
     return work
 
 
-async def test_installment_is_collected_once(world):
+def counted(monkeypatch, module):
+    """Security events outlive every cleanup by design, so the two tests that would write some only count them."""
+    kinds = []
+    monkeypatch.setattr(module, "note", lambda db, user, kind, *people, **more: kinds.append(kind))
+    return kinds
+
+
+async def test_installment_is_collected_once(world, monkeypatch):
+    events = counted(monkeypatch, finance)
+
     def paying(receipt):
         async def work(db):
             await manual_pay_installment(world.keys["item"], ManualPaymentRequest(
@@ -213,6 +224,7 @@ async def test_installment_is_collected_once(world):
     assert waited and winner[0] == 200
     assert loser == (409, "Bu taksit zaten tahsil edilmiş.")
     assert await world.rows("SELECT status::text, payment_provider_ref FROM installments") == [("PAID", "first")]
+    assert events == ["payment_recorded"]
 
 
 async def test_two_servers_send_one_reminder(world):
@@ -364,7 +376,9 @@ async def test_two_managers_saving_a_duty_never_mix(world):
         (world.keys["classmate"], None, False)]
 
 
-async def test_a_duty_is_never_saved_for_a_role_that_just_changed(world):
+async def test_a_duty_is_never_saved_for_a_role_that_just_changed(world, monkeypatch):
+    counted(monkeypatch, users)
+
     async def demote(db):
         await update_user_role(world.keys["teacher"], UserRoleUpdate(role=UserRole.VELI), person(world, "manager"), db)
 

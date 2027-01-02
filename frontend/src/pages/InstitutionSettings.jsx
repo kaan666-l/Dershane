@@ -5,6 +5,7 @@ import api from '../services/api';
 import CalendarSettings from './CalendarSettings';
 import InstitutionLogo from './InstitutionLogo';
 import AuditHistory from './AuditHistory';
+import SecurityEvents from './SecurityEvents';
 import { reasonOf } from '../services/schoolLanguage';
 
 const tabs = [
@@ -162,7 +163,7 @@ function rejectedField(err) {
 
 const failure = err => reasonOf(err, 'İşlem tamamlanamadı. Alanları kontrol edip yeniden deneyin.');
 
-export default function InstitutionSettings({ dark, staff, students, dirtyRef, updateMe }) {
+export default function InstitutionSettings({ dark, me, staff, students, dirtyRef, updateMe }) {
   const [tab, setTab] = useState('identity');
   const [data, setData] = useState(null);
   const [d, setDraft] = useState(null);
@@ -423,6 +424,7 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
     </form>
     {tab === 'hours' && <div className={card}><CalendarSettings teachers={teachers} dark={dark} /></div>}
     {tab === 'privacy' && <div className={card}><AuditHistory key={data.privacy.label} /></div>}
+    {tab === 'security' && <div className={card}><SecurityEvents me={me} /></div>}
     {tab === 'finance' && <div className={card}><Usage /></div>}
     {tab === 'identity' && <>
       <Connections rooms dark={dark} />

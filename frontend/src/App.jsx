@@ -1103,7 +1103,7 @@ function Panel({ me, updateMe, toast, setToast }) {
         {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} />}
         {activeTab === 'weekly' && (isTeacher || isMudur) && <Weekly me={me} dark={darkMode} />}
         {activeTab === 'notifications' && canReadNotifications && <Notifications dark={darkMode} />}
-        {activeTab === 'settings' && isMudur && <InstitutionSettings dirtyRef={unsaved} updateMe={updateMe} dark={darkMode} students={students} staff={staffList} />}
+        {activeTab === 'settings' && isMudur && <InstitutionSettings me={me} dirtyRef={unsaved} updateMe={updateMe} dark={darkMode} students={students} staff={staffList} />}
         {activeTab === 'studyAttendance' && attendanceUser && (
           <StudyAttendance dirtyRef={unsaved} userId={attendanceUser} dark={darkMode} coach={isCoach} teacher={isTeacher} />
         )}

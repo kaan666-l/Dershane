@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from backend.app import database
 from backend.app.core.config import settings
 from backend.app.core.request_log import (
-    HEADER, VERSION, RequestLogMiddleware, SafeErrorMiddleware, http_error, start_access_log, validation_error,
+    HEADER, VERSION, RequestLogMiddleware, SafeErrorMiddleware, start_access_log, validation_error,
 )
 from backend.app.core.throttle import limiter, per_minute
 
@@ -27,6 +27,7 @@ from backend.app.portal.router import router as portal_router
 from backend.app.guidance.personal import router as personal_exams_router
 from backend.app.schemas.responses import StatusMessage, errors
 from backend.app.services.finance_reminders import run_periodically
+from backend.app.services.security_events import refusal
 
 
 @asynccontextmanager
@@ -49,7 +50,7 @@ app = FastAPI(
 )
 
 app.state.limiter = limiter
-app.add_exception_handler(StarletteHTTPException, http_error)
+app.add_exception_handler(StarletteHTTPException, refusal)
 app.add_exception_handler(RequestValidationError, validation_error)
 
 # Son eklenen katman en dışta çalışır. Sıra içten dışa: kurum, beklenmeyen hata, CORS, istek kaydı, güvenlik başlıkları.

@@ -16,6 +16,7 @@ from backend.app.models import User, UserRole
 from backend.app.routers.parent import require_child
 from .models import Contract, Installment, InstallmentStatus, PaymentMethod
 from backend.app.schemas.responses import Problem, errors
+from backend.app.services.security_events import note
 from .schemas import ContractCreate, ContractResponse, ManagerContract, ManualPaymentRequest, PaymentRecorded
 from .services import FinanceService
 
@@ -95,11 +96,13 @@ async def manual_pay_installment(
 ):
     if payload.payment_method == PaymentMethod.CREDIT_CARD:
         raise HTTPException(400, "Kart ödemesi elle kaydedilemez.")
-    installment = await db.scalar(installments_for(user.tenant_id, installment_id).with_for_update(of=Installment))
-    if not installment:
+    row = (await db.execute(installments_for(user.tenant_id, installment_id).with_for_update(of=Installment))).one_or_none()
+    if not row:
         raise HTTPException(404, "Taksit bulunamadı.")
+    installment, student_id = row
     if installment.status == InstallmentStatus.PAID:
         raise HTTPException(409, "Bu taksit zaten tahsil edilmiş.")
+    note(db, user, "payment_recorded", student_id)
     await FinanceService.mark_installment_as_paid(
         db, installment, approved_by_id=user.id, **payload.model_dump(),
     )

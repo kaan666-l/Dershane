@@ -18,6 +18,7 @@ from limits import RateLimitItemPerMinute
 
 from ..core.config import settings
 from ..core.throttle import hit
+from .security_events import Refused
 
 logger = logging.getLogger(__name__)
 WORKER = Path(__file__).with_name("file_worker.py")
@@ -47,7 +48,7 @@ def read_apart(task, data, number=0):
         raise ValueError("Dosya okunamadı.")
     answer = json.loads(done.stdout)
     if "refused" in answer:
-        raise HTTPException(*answer["refused"])
+        raise (Refused if len(answer["refused"]) == 3 else HTTPException)(*answer["refused"])
     return answer["result"]
 
 
@@ -68,7 +69,7 @@ async def ask_scanner(data):
         writer.close()
 
 
-async def scan(data):
+async def scan(data, found="file_infected"):
     """Return the time of a clean scan, or None when this installation has no scanner. Any doubt refuses the file."""
     if not settings.FILE_SCANNER:
         return None
@@ -82,7 +83,7 @@ async def scan(data):
         return datetime.now(timezone.utc)
     if answer.endswith(" FOUND"):
         logger.warning("Zararlı dosya reddedildi.")
-        raise HTTPException(422, "Dosyada zararlı içerik bulundu. Dosya kabul edilmedi.")
+        raise Refused(422, "Dosyada zararlı içerik bulundu. Dosya kabul edilmedi.", found)
     if answer:
         logger.error("Dosya tarayıcısı taramayı tamamlamadı.")
     raise HTTPException(503, "Dosya şu anda taranamıyor. Biraz sonra yeniden deneyin.")

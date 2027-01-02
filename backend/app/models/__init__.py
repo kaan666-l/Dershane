@@ -15,6 +15,7 @@ from backend.app.models.device_token import DeviceToken
 from backend.app.models.second_factor import SecondFactor
 from backend.app.models.staff_scope import StaffScope
 from backend.app.models.request_counter import RequestCounter
+from backend.app.models.security_event import SecurityEvent
 __all__ = [
     "TeacherNote",
     "TeacherNoteRecipient",
