@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Building2, Mail, SlidersHorizontal, CalendarDays, ShieldCheck, Landmark, Check, Upload, LockKeyhole, ClipboardList, ClipboardCheck } from 'lucide-react';
+import { Building2, Mail, SlidersHorizontal, CalendarDays, ShieldCheck, Landmark, Check, Upload, LockKeyhole, ClipboardList, ClipboardCheck, Files } from 'lucide-react';
 import ConfirmDialog from '../components/ConfirmDialog';
 import api from '../services/api';
 import CalendarSettings from './CalendarSettings';
@@ -10,6 +10,7 @@ import DataInventory from './DataInventory';
 import EnrolmentRules, { EnrolmentSample } from './EnrolmentRules';
 import InstitutionLogo from './InstitutionLogo';
 import AuditHistory from './AuditHistory';
+import PaperRules from './PaperRules';
 import SecurityEvents from './SecurityEvents';
 import { reasonOf } from '../services/schoolLanguage';
 
@@ -19,6 +20,7 @@ const tabs = [
   ['rules', 'Eğitim kuralları', 'Etüt, Yoklama ve Sınav Kuralları', SlidersHorizontal],
   ['hours', 'Çalışma saatleri', 'Takvim ve Çalışma Saatleri', CalendarDays],
   ['enrolment', 'Kayıt ve ayrılma', 'Kayıt ve Ayrılma İşlemleri', ClipboardCheck],
+  ['papers', 'Öğrenci belgeleri', 'Öğrencilerden İstenen Belgeler', Files],
   ['privacy', 'Gizlilik', 'Gizlilik (KVKK) ve İşlem Geçmişi', ShieldCheck],
   ['data', 'Veri envanteri', 'Veri Envanteri ve KVKK Değerlendirmesi', ClipboardList],
   ['security', 'Giriş güvenliği', 'Giriş Güvenliği', LockKeyhole],
@@ -413,6 +415,7 @@ export default function InstitutionSettings({ dark, me, staff, dirtyRef, updateM
           </div>
         </>}
         {tab === 'enrolment' && <EnrolmentRules d={d} change={change} />}
+        {tab === 'papers' && <PaperRules d={d} change={change} />}
         {tab === 'data' && <DataInventory d={d} change={change} />}
         {tab === 'finance' && <div className={grid}>
           {field('title', 'Resmî unvan', 'Boşsa sözleşmelerde kurum adı kullanılır.', { maxLength: 200 })}

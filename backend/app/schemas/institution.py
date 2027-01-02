@@ -1,4 +1,5 @@
 from datetime import date, datetime, time
+from secrets import token_hex
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
@@ -117,6 +118,7 @@ class DataRules(SettingsInput):
     messages: DataRule = DataRule()
     security: DataRule = DataRule()
     candidates: DataRule = DataRule()
+    papers: DataRule = DataRule()
 
 
 class DataRecord(SettingsInput):
@@ -157,6 +159,26 @@ class Enrolment(SettingsInput):
         return (self.kind, self.join, self.leave) == (other.kind, other.join, other.leave)
 
 
+class PaperKind(SettingsInput):
+    key: str = Field(default_factory=lambda: token_hex(4), pattern="^[0-9a-f]{8}$")  # Stays the same when the name changes.
+    title: str = Field(min_length=3, max_length=100)
+    yearly: bool = False  # Asked for again in every term.
+
+
+class Papers(SettingsInput):
+    """What every student has to hand in."""
+    term: str = Field("", max_length=20)
+    kinds: list[PaperKind] = Field(default_factory=list, max_length=30)
+
+    @model_validator(mode="after")
+    def clear(self):
+        if any(kind.yearly for kind in self.kinds) and not self.term:
+            raise ValueError("Her dönem istenen belge için dönemin adını yazın.")
+        if len({kind.key for kind in self.kinds}) < len(self.kinds) or len({kind.title.casefold() for kind in self.kinds}) < len(self.kinds):
+            raise ValueError("Aynı belge listede iki kez yazılmış.")
+        return self
+
+
 class SettingsChange(SettingsInput):
     identity: Identity | None = None
     rules: Rules | None = None
@@ -166,6 +188,7 @@ class SettingsChange(SettingsInput):
     security: Security | None = None
     data: DataRecord | None = None
     enrolment: Enrolment | None = None
+    papers: Papers | None = None
 
 
 async def preferences(db, tenant_id):

@@ -50,6 +50,7 @@ GROUPS = {
         "history_downloaded": "İşlem geçmişi indirildi",
         "payment_recorded": "Tahsilat kaydedildi",
         "payment_taken_back": "Tahsilat kaydı geri alındı",
+        "paper_opened": "Öğrencinin belgesi açıldı",
         "data_copied": "Kişinin veri kopyası indirildi",
         "data_erased": "Kişinin verileri silindi",
     },
@@ -58,7 +59,7 @@ GROUPS = {
         "other_institution": "Hesap başka bir kurumun adresinde kullanıldı",
         "file_refused": "Çalışabilen içerik taşıyan dosya reddedildi",
         "file_infected": "Zararlı dosya reddedildi",
-        "stored_infected": "Kayıtlı bir ödev dosyasında zararlı içerik bulundu",
+        "stored_infected": "Kayıtlı bir dosyada zararlı içerik bulundu",
     },
 }
 TITLES = {kind: title for titles in GROUPS.values() for kind, title in titles.items()}
@@ -72,8 +73,8 @@ ALARMS = {
                               "değilse oturumlarını kapatın ve şifresini yenilemesini isteyin.",
     "other_institution": "“{name}” hesabının oturumu başka bir kurumun adresinde kullanıldı ve reddedildi.",
     "file_infected": "“{name}” hesabından yüklenen dosyada zararlı içerik bulundu. Dosya kaydedilmedi.",
-    "stored_infected": "“{name}” bir ödev dosyasını açmak istedi. Dosyada zararlı içerik bulundu ve açılmadı. "
-                       "Ödevdeki dosyayı kaldırın.",
+    "stored_infected": "“{name}” kayıtlı bir dosyayı açmak istedi. Dosyada zararlı içerik bulundu ve açılmadı. "
+                       "Dosyayı ödevden veya öğrencinin belgelerinden kaldırın.",
 }
 OF_ONE_ACCOUNT, OF_ACCOUNTS, KEPT = 5, 10, 20
 

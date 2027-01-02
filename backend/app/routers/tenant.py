@@ -21,7 +21,7 @@ from ..core.data_inventory import INVENTORY
 from ..database import SESSION
 from ..dependencies import CurrentUser, require_roles
 from ..models import DeviceToken, Tenant, User, UserRole
-from ..schemas.institution import DataRecord, Enrolment, Events, Finance, Hours, Identity, Policy, Rules, Security, SettingsChange
+from ..schemas.institution import DataRecord, Enrolment, Events, Finance, Hours, Identity, Papers, Policy, Rules, Security, SettingsChange
 from ..schemas.responses import Message, Timestamp, download as file_docs, errors
 from ..services import deliveries, second_step
 from ..services.institution import LOGO_LIMIT, change_logo, logo_dir, logo_key, usage
@@ -47,6 +47,7 @@ class SettingsOut(BaseModel):
     security: Security
     data: DataRecord
     enrolment: Enrolment
+    papers: Papers
 
 
 class UsageOut(BaseModel):
@@ -114,6 +115,7 @@ def settings_view(tenant):
         "security": Security(**prefs.get("security", {})),
         "data": DataRecord(**prefs.get("data", {})),
         "enrolment": Enrolment(**prefs.get("enrolment", {})),
+        "papers": Papers(**prefs.get("papers", {})),
     }
 
 

@@ -315,6 +315,8 @@ async def test_the_copy_holds_what_is_kept(portal):
     await conn.execute(text("UPDATE candidates SET state = 'won', closed_at = now(), student_id = :s WHERE id = :c"), dict(s=ids[2], c=came))
     await scope(conn, None)
     await scope(conn, tenant)
+    await conn.execute(text("""INSERT INTO student_papers (id, tenant_id, student_id, kind, title, term, state, actor_id, decided_at)
+        VALUES (gen_random_uuid(), :t, :s, '0a1b2c3d', 'Öğrenim belgesi', '', 'received', :m, now())"""), dict(t=tenant, s=ids[2], m=ids[1]))
     await conn.execute(text("""INSERT INTO class_stays (id, tenant_id, student_id, class_name, started_at, ended_at, outcome, actor_id)
         VALUES (gen_random_uuid(), :t, :s, '11-B', '2025-09-01', '2026-06-15', 'moved', :m)"""), dict(t=tenant, s=ids[2], m=ids[1]))
     await scope(conn, None)
@@ -328,7 +330,7 @@ async def test_the_copy_holds_what_is_kept(portal):
     sheets = {sheet.title: [[cell.value for cell in row] for row in sheet] for sheet in book}
     assert set(sheets) == {"Kimlik", "Neden tutuluyor", "Veli bağları", "Etüt ve yoklama", "Önceki sınıflar", "Ders yoklaması", "Yoklama düzeltmeleri", "Ödevler",
                            "Denemeler", "Öğretmen notları",
-                           "Taksitler", "Tahsilatlar", "Aday görüşmeleri", "Kayıt ve ayrılma dosyası", "Bildirimler", "Başvurular", "İşlemler", "Hesap olayları"}
+                           "Taksitler", "Tahsilatlar", "Aday görüşmeleri", "Belgeler", "Kayıt ve ayrılma dosyası", "Bildirimler", "Başvurular", "İşlemler", "Hesap olayları"}
     assert ["Ad soyad", "Account 2 Test"] in sheets["Kimlik"]
     assert any(row[0] == "Sözleşme ve taksitler" and row[4:] == ["Kanun gereği", "Ayrıldıktan sonra 10 yıl"] for row in sheets["Neden tutuluyor"])
     assert sheets["Ödevler"][1][0] == "'=1+1" and sheets["Ödevler"][1][2] == "Eksik"
@@ -337,6 +339,7 @@ async def test_the_copy_holds_what_is_kept(portal):
     assert sheets["Yoklama düzeltmeleri"][1][2:] == ["Geometri", "Yok", "İzinli", "Rapor getirdi"]
     assert sheets["Tahsilatlar"][1][1:] == [1, float(item["amount"]), "Havale veya EFT", "D-5", None]
     assert [sheets["Önceki sınıflar"][1][i] for i in (0, 3)] == ["11-B", "Sınıf değiştirdi"]
+    assert sheets["Belgeler"][1][:3] == ["Öğrenim belgesi", None, "Teslim alındı"]
     assert sheets["Aday görüşmeleri"][1][1:] == ["Anne arandı"]
     assert [sheets["Kayıt ve ayrılma dosyası"][1][i] for i in (0, 2, 3)] == ["Kayıt", "Sözleşme imzalandı", "Bekliyor"]
     words = {value for rows in sheets.values() for row in rows for value in row if isinstance(value, str)}

@@ -24,6 +24,7 @@ ROWS = {
     "enrolment_files": "(id,tenant_id,student_id,kind,on_date,steps,created_by) VALUES (:id,:t,:u,'join',current_date,'[{}]',:u)",
     "candidates": "(id,tenant_id,first_name,last_name,source,created_by) VALUES (:id,:t,'RLS','Aday','web',:u)",
     "candidate_events": "(id,tenant_id,candidate_id,kind,text,actor_id) VALUES (:id,:t,:id,'note','Test',:u)",
+    "student_papers": "(id,tenant_id,student_id,kind,title,term,state,actor_id,decided_at) VALUES (:id,:t,:u,'0a1b2c3d','Test','','received',:u,now())",
     "class_stays": """(id,tenant_id,student_id,started_at,ended_at,outcome,actor_id)
         VALUES (:id,:t,:u,now() - interval '1 day',now(),'moved',:u)""",
     "data_requests": "(id,tenant_id,person_id,kind,received_on) VALUES (:id,:t,:u,'access',current_date)",

@@ -33,6 +33,7 @@ const HomeworkList = lazy(() => import('./pages/Homework').then(page => ({ defau
 const InstitutionSettings = lazy(() => import('./pages/InstitutionSettings'));
 const StudentContacts = lazy(() => import('./pages/StudentContacts'));
 const ManagerDashboard = lazy(() => import('./pages/ManagerDashboard'));
+const MissingPapers = lazy(() => import('./pages/MissingPapers'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const PasswordReset = lazy(() => import('./pages/PasswordReset'));
 const PdfInput = lazy(() => import('./pages/Homework').then(page => ({ default: page.PdfInput })));
@@ -43,6 +44,7 @@ const StudentHomeworks = lazy(() => import('./pages/Homework').then(page => ({ d
 const RequiredSecondStep = lazy(() => import('./pages/SecondStep').then(page => ({ default: page.RequiredSecondStep })));
 const StaffScope = lazy(() => import('./pages/StaffScope'));
 const LoginCode = lazy(() => import('./pages/LoginCode'));
+const StudentPapers = lazy(() => import('./pages/StudentPapers'));
 const StudentTransfer = lazy(() => import('./pages/StudentTransfer'));
 const StudyAssignment = lazy(() => import('./pages/StudyAssignment'));
 const StudyAttendance = lazy(() => import('./pages/StudyAttendance'));
@@ -241,6 +243,7 @@ function Panel({ me, updateMe, toast, setToast }) {
   const [studentsLoading, setStudentsLoading] = useState(true);
   const [studentVersion, refreshStudents] = useState(0);
   const [enrolmentVersion, refreshEnrolments] = useState(0);
+  const [paperVersion, refreshPapers] = useState(0);
   const [homeworks, setHomeworks] = useState([]);
   const [portalData, setPortalData] = useState(null);
   // Taksitleri yalnız ödeme sorumlusu, öğrencinin diğer bilgilerini yalnız yetkili veli açar.
@@ -1219,6 +1222,8 @@ function Panel({ me, updateMe, toast, setToast }) {
             {isMudur && <PageBoundary section><StudentTransfer onImport={() => { refreshStudents(v => v + 1); refreshStaff(v => v + 1); }} /></PageBoundary>}
             {isMudur && <PageBoundary section><EnrolmentWaiting students={students} version={enrolmentVersion}
               onOpen={setSelectedStudentForModal} /></PageBoundary>}
+            {isMudur && students.length > 0 && <PageBoundary section><MissingPapers students={students} version={paperVersion}
+              onOpen={setSelectedStudentForModal} /></PageBoundary>}
             {isMudur && students.length > 0 && <PageBoundary section><TermChange students={students} classrooms={classrooms}
               onDone={() => { refreshStudents(v => v + 1); refreshEnrolments(v => v + 1); }} /></PageBoundary>}
             {isMudur && <form
@@ -1453,6 +1458,7 @@ function Panel({ me, updateMe, toast, setToast }) {
           </dl>
           {(isMudur || me.role === 'REHBERLIKCI') && <PageBoundary section><StudentContacts student={selectedStudentForModal} manager={isMudur} onNumber={() => refreshStudents(v => v + 1)}
             parents={staffList.filter(st => st.roles.includes(roleNames.VELI) && st.active !== false)} /></PageBoundary>}
+          {isMudur && <PageBoundary section><StudentPapers student={selectedStudentForModal} onChange={() => refreshPapers(v => v + 1)} /></PageBoundary>}
           {isMudur && <PageBoundary section><ClassHistory student={selectedStudentForModal} /></PageBoundary>}
           {isMudur && <PageBoundary section><EnrolmentFiles student={selectedStudentForModal} onChange={() => refreshEnrolments(v => v + 1)} /></PageBoundary>}
         </Modal>}

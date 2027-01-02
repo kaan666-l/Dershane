@@ -73,6 +73,8 @@ SHEETS = {
         WHERE p.tenant_id = :t AND c.student_id = :p ORDER BY p.position""",
     "Aday görüşmeleri": """SELECT e.created_at AS "Tarih", e.text AS "Not" FROM candidate_events e
         JOIN candidates c ON c.tenant_id = e.tenant_id AND c.id = e.candidate_id WHERE c.tenant_id = :t AND c.student_id = :p ORDER BY e.created_at, e.id""",
+    "Belgeler": """SELECT title AS "Belge", nullif(term, '') AS "Dönem", CASE state WHEN 'received' THEN 'Teslim alındı' ELSE 'Gerekmiyor' END AS "Durumu",
+        decided_at AS "İşlendiği tarih", file_name AS "Yüklenen dosya" FROM student_papers WHERE tenant_id = :t AND student_id = :p ORDER BY 4""",
     "Kayıt ve ayrılma dosyası": """SELECT CASE f.kind WHEN 'join' THEN 'Kayıt' ELSE 'Ayrılma' END AS "Dosya", f.on_date AS "Tarih",
         s->>'title' AS "İşlem", CASE s->>'state' WHEN 'done' THEN 'Yapıldı' WHEN 'skipped' THEN 'Gerekmiyor' ELSE 'Bekliyor' END AS "Durumu",
         (s->>'at')::timestamptz AS "İşaretlendiği tarih"

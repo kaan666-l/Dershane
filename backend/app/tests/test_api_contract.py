@@ -24,7 +24,7 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 188
+OPERATIONS = 195
 EMPTY = {
     ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
     ("post", "/auth/second-step/disable"), ("delete", "/users/{user_id}/second-step"),
@@ -45,6 +45,7 @@ FILES = {
     "/data-requests/{key}/copy": {XLSX},
     "/homeworks/{homework_id}/attachment": {PDF},
     "/homeworks/submissions/{submission_id}/file": {PDF},
+    "/papers/{paper_id}/file": {PDF},
     "/tenants/me/logo/{key}": IMAGES,
 }
 CLOSED = {("post", FINANCE + "/pay-installment/{installment_id}"), ("post", FINANCE + "/webhook/payment-callback")}
@@ -60,7 +61,7 @@ CREATED = {("post", path) for path in (
 )}
 UPLOADS = {("post", "/users/students/import"), ("post", "/users/students/import/preview"), ("put", "/tenants/me/logo"), ("post", "/my-exams/preview"),
            ("post", "/availability/upload-document/{teacher_id}"), ("post", "/homeworks/with-attachment"),
-           ("put", "/homeworks/{homework_id}/attachment"), ("put", "/homeworks/submissions/{submission_id}/file"),
+           ("put", "/homeworks/{homework_id}/attachment"), ("put", "/homeworks/submissions/{submission_id}/file"), ("put", "/papers/students/{student_id}/{kind}/file"),
            ("post", GUIDANCE + "/exams/preview"), ("post", GUIDANCE + "/exams/bulk/preview"), ("post", GUIDANCE + "/exams/bulk")}
 LIMITED = UPLOADS | {("get", "/"), ("get", "/auth/institutions"), ("post", "/tenants/me/test-email")} | {
     ("post", "/auth/" + name) for name in (

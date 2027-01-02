@@ -1,4 +1,4 @@
-"""Private, immutable homework PDFs. Only database rows refer to their storage IDs."""
+"""Private, immutable PDFs of homework and of student papers. Only database rows refer to their storage IDs."""
 import logging
 import os
 import re
@@ -23,7 +23,7 @@ def _remove(path):
     try:
         path.unlink(missing_ok=True)
     except OSError:
-        logging.getLogger(__name__).warning("Eski ödev dosyası temizlenemedi.")
+        logging.getLogger(__name__).warning("Eski dosya temizlenemedi.")
 
 
 def _save(path, data):

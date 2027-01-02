@@ -87,7 +87,10 @@ class House:
         student, teacher = people["OGRENCI"], people["OGRETMEN"]
         own.update(student_id=student, user_id=student, teacher_id=teacher, parent_id=people["VELI"], sibling=people["KARDES"])
         steps = [dict(title="Sisteme işlendi", official=True)]
-        await do("MUDUR", "PATCH", "/tenants/me/settings", json=dict(enrolment=dict(join=steps, leave=steps)))
+        asked = await do("MUDUR", "PATCH", "/tenants/me/settings", json=dict(
+            enrolment=dict(join=steps, leave=steps), papers=dict(kinds=[dict(title="Öğrenim belgesi")])))
+        own["kind"] = asked["papers"]["kinds"][0]["key"]
+        own["paper_id"] = (await do("MUDUR", "PUT", f"/papers/students/{student}/{own['kind']}/file", files=pdf_file()))[0]["paper_id"]
         own["file_id"] = (await do("MUDUR", "POST", f"/enrolments/students/{student}", json=dict(kind="join", on_date=TODAY)))[0]["id"]
         own["candidate_id"] = (await do("MUDUR", "POST", "/candidates/", json=CANDIDATE))["id"]
         await do("MUDUR", "POST", f"/candidates/{own['candidate_id']}/steps", json=dict(kind="call", text="Anne arandı"))
@@ -275,6 +278,7 @@ BODIES = {
     ("put", "/data-requests/{key}/identity"): [lambda o: dict(how="document")],
     ("put", "/data-requests/{key}/conclusion"): [lambda o: dict(accepted=False, answer="Kabul edilmedi.")],
     ("post", "/enrolments/students/{student_id}"): [lambda o: dict(kind="leave", on_date=TODAY)],
+    ("put", "/papers/students/{student_id}/{kind}"): [lambda o: dict(state="received")],
     ("post", "/users/students/term"): [lambda o: dict(student_ids=[o["student_id"]], action="continue", classroom_id=o["classroom_id"])],
     ("post", "/users/students/term/preview"): [lambda o: dict(student_ids=[o["student_id"]], action="continue", classroom_id=o["classroom_id"])],
     ("put", "/candidates/{candidate_id}"): [lambda o: CANDIDATE],
@@ -378,7 +382,8 @@ async def test_the_twins_ids_open_and_change_nothing(street):
                 reached = False
                 for role, key in first.keys.items():
                     answers = []
-                    for value in (dict.get(second.own, name), str(uuid4())):
+                    twins = dict.get(second.own, name)
+                    for value in (twins, str(uuid4())[:len(twins)]):  # The key of a paper is shorter than an id.
                         mixed = Own(first.own, **{name: value})
                         filled, query = address(path, operation, mixed)
                         app.state.limiter.reset()

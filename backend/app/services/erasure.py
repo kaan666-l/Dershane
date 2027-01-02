@@ -50,6 +50,7 @@ PARTS = {
         ("student_parents", "(student_id = {p} OR parent_id = {p}) AND NOT (" + PAYING + ")"),
         ("candidate_events", "candidate_id IN (SELECT id FROM candidates WHERE tenant_id = {t} AND student_id = {p})"),
         ("candidates", "student_id = {p}")),
+    "papers": (("student_papers", "student_id = {p}"),),
     "messages": (
         ("notifications", "user_id = {p} OR student_id = {p} OR reference_id = {p}"), ("device_tokens", "user_id = {p}"),
         ("deliveries", "user_id = {p}")),
@@ -178,9 +179,10 @@ async def erase(db, person, parts, *, actor_id, event=None):
     if parts & {CONTACT, IDENTITY}:
         parts.add("security")  # Nobody can sign in to this account any more.
     files = []
-    if "education" in parts:
-        files = [(person.tenant_id, row.file_id) for row in await ask(
-            db, "SELECT file_id FROM homework_submissions WHERE tenant_id = {t} AND student_id = {p} AND file_id IS NOT NULL", person)]
+    for part, table in (("education", "homework_submissions"), ("papers", "student_papers")):
+        if part in parts:
+            files += [(person.tenant_id, row.file_id) for row in await ask(
+                db, f"SELECT file_id FROM {table} WHERE tenant_id = {{t}} AND student_id = {{p}} AND file_id IS NOT NULL", person)]
     if "lessons" in parts:
         # A group goes on with its other members. A meeting of this person alone goes away with them.
         await ask(db, """UPDATE study_sessions s SET group_member_id = (SELECT m.student_id FROM study_session_students m

@@ -65,6 +65,12 @@ INVENTORY = {
         purpose="Başvuruyu izlemek ve kayıt görüşmesi yapmak",
         readers="Müdür",
         suggestion="contract", tables=("candidates", "candidate_events")),
+    "papers": dict(
+        title="Öğrenci belgeleri", people="Öğrenci",
+        data="Kurumun istediği belgelerden hangilerinin teslim alındığı ve yüklendiyse belgenin kendisi",
+        purpose="Kayıt için gereken belgeleri tamamlamak",
+        readers="Müdür. Açılan her belge güvenlik olaylarına yazılır.",
+        suggestion="contract", tables=("student_papers",)),
 }
 NOT_PERSONAL = {
     "tenants": "Kurumun kendi bilgileri", "classrooms": "Derslikler", "tenant_holidays": "Tatil günleri",
