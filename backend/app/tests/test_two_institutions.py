@@ -87,10 +87,10 @@ class House:
         """Every kind of record, made through the application by the people who would make it."""
         do, own, people = self.do, self.own, self.people
         student, teacher = people["OGRENCI"], people["OGRETMEN"]
-        own.update(student_id=student, user_id=student, teacher_id=teacher, parent_id=people["VELI"], sibling=people["KARDES"])
+        own.update(staff_id=people["REHBERLIKCI"], student_id=student, user_id=student, teacher_id=teacher, parent_id=people["VELI"], sibling=people["KARDES"])
         steps = [dict(title="Sisteme işlendi", official=True)]
         asked = await do("MUDUR", "PATCH", "/tenants/me/settings", json=dict(
-            enrolment=dict(join=steps, leave=steps), papers=dict(kinds=[dict(title="Öğrenim belgesi")])))
+            rules=dict(absences=1), enrolment=dict(join=steps, leave=steps), papers=dict(kinds=[dict(title="Öğrenim belgesi")])))
         own["kind"] = asked["papers"]["kinds"][0]["key"]
         own["paper_id"] = (await do("MUDUR", "PUT", f"/papers/students/{student}/{own['kind']}/file", files=pdf_file()))[0]["paper_id"]
         own["file_id"] = (await do("MUDUR", "POST", f"/enrolments/students/{student}", json=dict(kind="join", on_date=TODAY)))[0]["id"]
@@ -137,6 +137,9 @@ class House:
             teacher_id=teacher, student_id=student, subject="Fen", **interval(DAY)))
         own["session_id"] = study["id"]
         await do("MUDUR", "PUT", f"/study-sessions/{study['id']}/attendance", json=dict(student_id=student, status="absent"))
+        own["task_id"] = (await do("MUDUR", "GET", "/calls/"))[0]["id"]
+        await do("MUDUR", "PUT", f"/calls/{own['task_id']}/assignee", json=dict(staff_id=people["REHBERLIKCI"]))
+        await do("REHBERLIKCI", "POST", f"/calls/{own['task_id']}/results", json=dict(result="missed", next_on=TODAY))
         await do("MUDUR", "POST", "/study-sessions/assign", json=dict(
             teacher_id=teacher, student_ids=[student, people["KARDES"]], subject="Fen", **interval(DAY, "15:00", "16:00")))
         form = json.dumps(dict(title="Ödev", description="Oku", due_date="2030-04-05T18:00:00+03:00", student_ids=[student]))
@@ -273,6 +276,8 @@ BODIES = {
     ("put", "/class-schedules/attendance"): [lambda o: [dict(lesson_id=o["lesson_id"], day=LESSON_DAY, student_id=o["student_id"],
                                                              status="present")]],
     ("put", "/class-schedules/{lesson_id}/days/{day}"): [lambda o: dict(action="change", teacher_id=o["teacher_id"])],
+    ("post", "/calls/{task_id}/results"): [lambda o: dict(result="reached", text="Görüşüldü")],
+    ("put", "/calls/{task_id}/assignee"): [lambda o: dict(staff_id=o["staff_id"])],
     ("post", "/study-sessions/waiting"): [lambda o: dict(teacher_id=o["teacher_id"], subject="Fen", start_datetime=f"{FREE_DAY}T16:00:00+03:00")],
     ("put", "/class-schedules/draft"): [lambda o: dict(version=1, lessons=[dict(
         lesson_id=o["lesson_id"], teacher_id=o["teacher_id"], classroom_id=o["classroom_id"], subject="Fen", day_of_week=1,
@@ -346,7 +351,7 @@ def requests(method, path, operation):
     bodies = BODIES.get((method, path), ())
     wanted = id_fields(content["application/json"]["schema"])
     own = Own({name: str(uuid4()) for name in ("student_id", "parent_id", "teacher_id", "classroom_id", "session_id", "sibling", "person_id",
-                                            "lesson_id", "payment_id", "request_id")})
+                                            "lesson_id", "payment_id", "request_id", "staff_id")})
     sent = [body(own) for body in bodies]
     named = set().union(*map(sent_ids, sent))
     assert named == wanted, f"{method} {path}: add a body with {wanted - named} to BODIES"

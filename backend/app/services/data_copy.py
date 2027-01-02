@@ -38,6 +38,10 @@ SHEETS = {
     "Beklediği saatler": """SELECT created_at AS "Sıraya girdiği tarih", start_datetime AS "Başlangıç", end_datetime AS "Bitiş", subject AS "Konu",
         CASE outcome WHEN 'taken' THEN 'Saati aldı' WHEN 'left' THEN 'Sıradan çıktı' WHEN 'missed' THEN 'Ayrılan süre doldu' WHEN 'passed' THEN 'Saat geçti'
         ELSE 'Sırada' END AS "Son durum" FROM study_waits WHERE tenant_id = :t AND student_id = :p ORDER BY 1""",
+    "Veli aramaları": """SELECT note.created_at AS "Tarih", CASE note.result WHEN 'reached' THEN 'Görüşüldü' ELSE 'Ulaşılamadı' END AS "Sonuç",
+        note.text AS "Konuşulan", note.next_on AS "Sıradaki arama", jsonb_array_length(task.events) AS "Yok kaydı"
+        FROM call_notes note JOIN call_tasks task ON task.tenant_id = note.tenant_id AND task.id = note.task_id
+        WHERE note.tenant_id = :t AND task.student_id = :p ORDER BY 1""",
     "Önceki sınıflar": """SELECT class_name AS "Sınıf", started_at AS "Başlangıç", ended_at AS "Bitiş", CASE outcome WHEN 'moved' THEN 'Sınıf değiştirdi'
         WHEN 'graduated' THEN 'Mezun oldu' WHEN 'paused' THEN 'Kaydını dondurdu' ELSE 'Ayrıldı' END AS "Sonuç"
         FROM class_stays WHERE tenant_id = :t AND student_id = :p ORDER BY ended_at""",

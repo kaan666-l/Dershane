@@ -2,17 +2,14 @@
 from collections import namedtuple
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, select
 
 from ..models import StudentParent, Tenant, User, UserRole
-from ..models.etut import (
-    StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member, member_join, participant_id,
-)
-from ..models.lesson_attendance import AttendanceCorrection as Correction, LessonMark
+from ..models.lesson_attendance import AttendanceCorrection as Correction
 from ..schemas.institution import Rules
+from . import calls
 from .notification_service import notify
 from .parent_rights import rights
-from .staff_scope import advisers
 from .study_calendar import ISTANBUL
 
 # event is the session or the lesson. old is None for a first mark.
@@ -45,24 +42,11 @@ async def latest(db, tenant, kind, events):
         for row, first, last in rows}
 
 
-async def absences(db, tenant, student):
-    """Saved absences of a student in lessons and study sessions together."""
-    studies = select(func.count()).select_from(Session).outerjoin(Member, member_join).where(
-        Session.tenant_id == tenant, Session.is_deleted.is_(False), participant_id == student,
-        Session.status.in_([State.CONFIRMED, State.COMPLETED, State.ABSENT]),
-        (Member.attendance_status == "absent") | (
-            Session.student_id.is_not(None) & ((Session.attendance_status == "absent") |
-            (Session.attendance_status.is_(None) & (Session.status == State.ABSENT)))))
-    lessons = select(func.count()).select_from(LessonMark).where(
-        LessonMark.tenant_id == tenant, LessonMark.student_id == student, LessonMark.status == "absent")
-    return await db.scalar(studies) + await db.scalar(lessons)
-
-
 async def announce(db, tenant_id, changes):
-    """Tell the parents about a new absence and about an absence that was a mistake, and the staff about the limit."""
+    """Tell the parents about a new absence and about an absence that was a mistake. At the limit somebody has to call them."""
     changes = [change for change in changes if change.old != change.new and "absent" in (change.old, change.new)]
     tenant = await db.get(Tenant, tenant_id)
-    if not changes or not tenant or not tenant.preferences.get("events", {}).get("absence", True):
+    if not changes or not tenant:
         return
     limit = Rules(**tenant.preferences.get("rules", {})).absences
     await db.flush()
@@ -81,12 +65,7 @@ async def announce(db, tenant_id, changes):
             text = f"{name}, {when} yok olarak işaretlendi." if change.new == "absent" else (
                 f"{name} için düzeltme: {when} “Yok” kaydı “{NAMES[change.new]}” olarak değiştirildi.")
             await notify(db, tenant_id, "absence", parents, title, text, reference=change.event, student=student)
-        added = sum(1 if change.new == "absent" else -1 for change in own)
-        count = await absences(db, tenant_id, student)
-        if count - added < limit <= count:
-            managers = await db.scalars(select(User.id).where(
-                User.tenant_id == tenant_id, User.is_active.is_(True), User.is_deleted.is_(False),
-                User.role == UserRole.MUDUR))
-            staff = {*managers, *(await advisers(db, tenant_id, [student]))[student]}
+        if count := await calls.follow(db, tenant_id, student, limit):
+            staff = {row["id"] for row in (await calls.staff_for(db, tenant_id, [student]))[student]}
             await notify(db, tenant_id, "absence", staff, "Devamsızlık sınırına ulaşıldı",
                          f"{name} için {count} yok kaydı var.", reference=student)

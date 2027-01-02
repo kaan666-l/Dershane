@@ -18,12 +18,13 @@ function matches(text, query) {
 
 /*
  * columns: { key, label, value(row), render?(row), className? }. İlk sütun satır başlığıdır, value vermeyen sütun işlem sütunudur.
+ * sortBy: ilk açılışta sıralanan sütun, verilmezse ilk sütun.
  * filters: { key, label, value(row) → metin veya dizi, options? }. options yoksa seçenekler kayıtlardan çıkar.
  */
-export default function DataTable({ label, rows, columns, filters = [], searchText, searchLabel, searchHelp, emptyText, loading }) {
+export default function DataTable({ label, rows, columns, filters = [], searchText, searchLabel, searchHelp, emptyText, loading, sortBy = columns[0].key }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState({});
-  const [sort, setSort] = useState({ key: columns[0].key, descending: false });
+  const [sort, setSort] = useState({ key: sortBy, descending: false });
   const [page, setPage] = useState(1);
   const results = useRef(null);
 

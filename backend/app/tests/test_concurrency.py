@@ -37,10 +37,11 @@ from backend.app.schemas.candidate import CandidateStep, NewCandidate, Registrat
 from backend.app.schemas.data_request import Conclusion, OwnRequest
 from backend.app.schemas.lesson_change import HourChange
 from backend.app.schemas.staff_scope import ScopeInput
+from backend.app.schemas.call_task import CallResult
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
 from backend.app.schemas.term import TermChange
 from backend.app.schemas.timetable import DraftInput, Publish, WeeklyLesson
-from backend.app.services import account_grants, candidates, data_requests, enrolment, finance_reminders, lesson_attendance, lesson_changes, second_step, staff_scope, student_import, student_papers, study_assignment, study_waits, terms, timetables
+from backend.app.services import account_grants, calls, candidates, data_requests, enrolment, finance_reminders, lesson_attendance, lesson_changes, second_step, staff_scope, student_import, student_papers, study_assignment, study_waits, terms, timetables
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -51,7 +52,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("study_waits", "timetable_drafts", "lesson_changes", "student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("call_notes", "call_tasks", "study_waits", "timetable_drafts", "lesson_changes", "student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -461,6 +462,26 @@ async def test_two_people_mark_the_same_hour(world):
     assert waited and winner[0] == second[0] == 200
     assert await world.rows("SELECT old_status, new_status FROM attendance_corrections ORDER BY created_at") == [
         ("absent", "late"), ("late", "present")]
+
+
+async def test_absences_at_the_same_moment_make_one_call(world):
+    """Two teachers find the same student absent. Then one call ends while another absence is written."""
+    manager, pupil = person(world, "manager"), world.keys["pupil"]
+    await world.once(lambda db: db.execute(text("""UPDATE tenants SET preferences = '{"rules": {"absences": 1}}'""")))
+    hours = [await world.once(lambda db, hour=hour: add_lesson(WeeklyLesson(
+        teacher_id=world.keys["teacher"], classroom_id=world.keys["home"], subject=f"Ders {hour}", day_of_week=0,
+        start_time=time(hour), end_time=time(hour, 50)), manager, db)) for hour in (9, 10, 11)]
+
+    def absent(index):
+        return lambda db: lesson_attendance.save(db, manager, [LessonItem(
+            lesson_id=hours[index]["id"], day=date(2024, 6, 3), student_id=pupil, status="absent")])
+
+    found = "SELECT state, jsonb_array_length(events) FROM call_tasks ORDER BY opened_at"
+    waited, *outcomes = await world.race(absent(0), absent(1))
+    assert waited and [code for code, _ in outcomes] == [200, 200] and await world.rows(found) == [("open", 2)]
+    (key,), = await world.rows("SELECT id FROM call_tasks")
+    waited, *outcomes = await world.race(lambda db: calls.result(db, manager, key, CallResult(result="reached", text="Konuşuldu")), absent(2))
+    assert waited and [code for code, _ in outcomes] == [200, 200] and await world.rows(found) == [("done", 2), ("open", 1)]
 
 
 async def test_a_candidate_registers_once(world):

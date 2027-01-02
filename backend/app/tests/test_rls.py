@@ -36,6 +36,9 @@ ROWS = {
     "class_schedules": """(id, tenant_id, classroom_id, teacher_id, subject, day_of_week, start_time, end_time)
         VALUES (:id, :t, :room, :teacher, 'Test', 1, '09:00', '10:00')""",
     "lesson_changes": "(id, tenant_id, lesson_id, day, actor_id, changed_at) VALUES (:id, :t, :id, current_date, :u, now())",
+    "call_tasks": """(id, tenant_id, student_id, kind, events, state, due_on, opened_at)
+        VALUES (:id, :t, :u, 'absence', '[]', 'open', current_date, now())""",
+    "call_notes": "(id, tenant_id, task_id, actor_id, result) VALUES (:id, :t, :id, :u, 'missed')",
     "study_waits": """(id, tenant_id, student_id, teacher_id, subject, start_datetime, end_datetime)
         VALUES (:id, :t, :u, :teacher, 'Test', now(), now() + interval '1 hour')""",
     "timetable_drafts": "(id, tenant_id, lessons, actor_id, updated_at) VALUES (:id, :t, '[]', :u, now())",
@@ -83,7 +86,7 @@ ROWS = {
 }
 
 # Rows that the application may add and, with the data of a person, remove. It may never change them.
-FIXED = {"attendance_corrections", "payments", "candidate_events", "class_stays"}
+FIXED = {"attendance_corrections", "payments", "candidate_events", "class_stays", "call_notes"}
 
 
 @pytest_asyncio.fixture

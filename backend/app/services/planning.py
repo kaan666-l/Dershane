@@ -12,15 +12,12 @@ from ..models.user import StudentProfile, TeacherProfile
 from ..schemas.institution import Hours, preferences
 from .attendance import LEGACY, member_join, participant_id, roster_query
 from .lesson_days import dated, not_over
+from .names import full_name
 from .study_assignment import active_users, pending_query
 from .study_calendar import ISTANBUL, calendar_data, conflict, official_days
 
 STATES = {State.PENDING: "pending", State.CONFIRMED: "confirmed", State.COMPLETED: "completed", State.ABSENT: "completed"}
 TREND_DAYS = 7
-
-
-def full_name(first, last):
-    return f"{first} {last}".strip()
 
 
 def day_start(day):

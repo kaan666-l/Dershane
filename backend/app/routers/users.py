@@ -318,7 +318,7 @@ def audit_title(path):
         ("students/export", "Öğrenci listesini indirme"), ("students/import", "Öğrenci listesi yükleme"),
         ("reactivate", "Hesabı yeniden açma"), ("manual-pay", "Taksit tahsilatı"), ("take-back", "Tahsilatı geri alma"), ("/cash", "Gün sonu kasa sayımı"),
         ("teacher-notes", "Öğretmen notu"), ("my-exams", "Kişisel deneme"), ("/exams/bulk", "Toplu deneme belgesi"),
-        ("/cancel", "Etüt iptali"), ("/approve", "Etüt onayı"), ("/assign", "Etüt atama"), ("/move", "Etüt saati değişikliği"),
+        ("/calls", "Veli araması"), ("/cancel", "Etüt iptali"), ("/approve", "Etüt onayı"), ("/assign", "Etüt atama"), ("/move", "Etüt saati değişikliği"),
         ("/exams/preview", "Deneme belgesi önizleme"),
         ("submissions", "Ödev teslimi"), ("/exams", "Deneme sınavı"), ("risks", "Başarı uyarısı"),
         ("privacy", "Aydınlatma metni"), ("/consents", "Açık rıza"), ("/data-requests", "Kişisel veri başvurusu"),

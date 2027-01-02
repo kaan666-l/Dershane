@@ -29,6 +29,7 @@ const EnrolmentWaiting = lazy(() => import('./pages/EnrolmentWaiting'));
 const Exams = lazy(() => import('./pages/Exams'));
 const Finance = lazy(() => import('./pages/Finance'));
 const Candidates = lazy(() => import('./pages/Candidates'));
+const Calls = lazy(() => import('./pages/Calls'));
 const HomeworkList = lazy(() => import('./pages/Homework').then(page => ({ default: page.HomeworkList })));
 const InstitutionSettings = lazy(() => import('./pages/InstitutionSettings'));
 const StudentContacts = lazy(() => import('./pages/StudentContacts'));
@@ -192,6 +193,7 @@ function Panel({ me, updateMe, toast, setToast }) {
   const isParent = hasRole('veli');
   const canReadNotifications = isParent || isStudent || isMudur || isTeacher || ['OGRENCI_KOCU', 'REHBERLIKCI'].includes(me?.role);
   const isCoach = me?.role === 'OGRENCI_KOCU';
+  const canCall = isMudur || isCoach || me?.role === 'REHBERLIKCI';
   const attendanceUser = isMudur || isTeacher || isCoach ? `${me.tenant_id}:${me.id}` : null;
   const [studentError, setStudentError] = useState('');
   const scope = me ? `${me.tenant_id}:${me.id}` : '';
@@ -205,6 +207,7 @@ function Panel({ me, updateMe, toast, setToast }) {
     if (saved === 'homeworks' && (isStudent || isParent || isTeacher || isMudur)) return saved;
     if (saved === 'notifications' && canReadNotifications) return saved;
     if (['settings', 'finances', 'staff', 'candidates'].includes(saved) && isMudur) return saved;
+    if (saved === 'calls' && canCall) return saved;
     if (isStudent || isParent) return ['attendance', 'studies'].includes(saved) ? saved : 'home';
     return attendanceUser && ['studyAttendance', 'studies'].includes(saved) ? saved : 'dashboard';
   });
@@ -1377,6 +1380,7 @@ function Panel({ me, updateMe, toast, setToast }) {
         )}
 
         {activeTab === 'finances' && isMudur && <Finance students={students} />}
+        {activeTab === 'calls' && canCall && <Calls manager={isMudur} />}
         {activeTab === 'candidates' && isMudur && <Candidates rooms={classrooms} onRegistered={() => { refreshStudents(v => v + 1); refreshStaff(v => v + 1); }}
           onOpenStudent={id => go('students', () => setSelectedStudentForModal(students.find(s => s.id === id) || null))} />}
 

@@ -37,6 +37,7 @@ PARTS = {
         ("teacher_note_recipients", "parent_id = {p}"), ("teacher_notes", "student_id = {p}"), ("homework_submissions", "student_id = {p}")),
     "lessons": (
         ("study_sessions", "student_id = {p} OR group_member_id = {p}"), ("study_session_students", "student_id = {p}"), ("study_waits", "student_id = {p}"),
+        ("call_notes", "task_id IN (SELECT id FROM call_tasks WHERE tenant_id = {t} AND student_id = {p})"), ("call_tasks", "student_id = {p}"),
         ("lesson_marks", "student_id = {p}"), ("attendance_corrections", "student_id = {p}"), ("class_stays", "student_id = {p}")),
     "staff": (
         ("teacher_availabilities", "teacher_id = {p}"), ("teacher_leaves", "teacher_id = {p}"),

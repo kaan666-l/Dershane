@@ -147,6 +147,7 @@ async def http_error(request: Request, exc: FrameworkError):
 # Validator messages that may be shown. Any other text can contain the submitted value, for example the
 # standard library's "Invalid isoformat string", so it is replaced. Add new validator messages here.
 RULES = {text: text for text in (
+    "Görüşmenin sonucunu yazın.",
     "Sınav tarihi gelecekte olamaz.",
     "Bir konu iki kez yazılamaz.",
     "Her konu en az bir soru içermeli.",

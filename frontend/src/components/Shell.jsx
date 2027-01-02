@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Bell, BookOpen, CalendarDays, CalendarRange, ClipboardCheck, CreditCard, FileText, GraduationCap, House,
-  LayoutDashboard, LogOut, Menu, MessageSquareText, Moon, Search, Settings, Sun, User, UserCog, UserPlus, Users, X } from 'lucide-react';
+  LayoutDashboard, LogOut, Menu, MessageSquareText, Moon, PhoneCall, Search, Settings, Sun, User, UserCog, UserPlus, Users, X } from 'lucide-react';
 import Button from './Button';
 import CommandPalette from './CommandPalette';
 import InstitutionLogo from '../pages/InstitutionLogo';
@@ -11,7 +11,7 @@ import { isSearchShortcut, linksFor } from '../services/navigation';
 
 const iconButton = 'focus-ring relative inline-flex size-9 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-accent-soft hover:text-ink';
 
-const icons = { home: House, dashboard: LayoutDashboard, students: Users, candidates: UserPlus, studies: BookOpen, exams: GraduationCap, studyAttendance: ClipboardCheck,
+const icons = { home: House, dashboard: LayoutDashboard, students: Users, candidates: UserPlus, studies: BookOpen, exams: GraduationCap, studyAttendance: ClipboardCheck, calls: PhoneCall,
   attendance: ClipboardCheck, notes: MessageSquareText, homeworks: FileText, staff: UserCog, weekly: CalendarDays, finance: CreditCard,
   finances: CreditCard, notifications: Bell, settings: Settings };
 
