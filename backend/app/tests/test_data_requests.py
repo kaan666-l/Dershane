@@ -92,6 +92,8 @@ async def test_a_request_is_followed_to_the_end_and_leaves_no_name(portal, pdf_s
     await scope(conn, tenant)
     await conn.execute(text("""INSERT INTO notifications (id, tenant_id, user_id, title, message, type, is_read)
         VALUES (gen_random_uuid(), :t, :u, 'Ödev', 'Nilüfer Karagöz-Ünlüer ödevini yükledi.', 'SYSTEM', false)"""), dict(t=tenant, u=ids[0]))
+    await conn.execute(text("""INSERT INTO study_plans (id, tenant_id, student_id, topic, topic_key, kind, homework_id, actor_id)
+        VALUES (gen_random_uuid(), :t, :s, 'Fizik', 'fizik', 'homework', :h, :o)"""), dict(t=tenant, s=ids[2], h=homework, o=ids[0]))
     await scope(conn, None)
     key = await ask(api, student, ids[2], detail="Ayrılıyorum, Karagöz-Ünlü ailesi olarak verilerimizi silin.")
     told, = [row for row in (await api.get("/notifications/", headers=manager)).json() if row["title"] == "Yeni kişisel veri başvurusu"]
@@ -321,6 +323,8 @@ async def test_the_copy_holds_what_is_kept(portal):
         VALUES (gen_random_uuid(), :t, :s, '11-B', '2025-09-01', '2026-06-15', 'moved', :m)"""), dict(t=tenant, s=ids[2], m=ids[1]))
     await conn.execute(text("""INSERT INTO study_waits (id, tenant_id, student_id, teacher_id, subject, start_datetime, end_datetime, outcome)
         VALUES (gen_random_uuid(), :t, :s, :o, 'Optik', '2026-05-04 14:00+03', '2026-05-04 15:00+03', 'missed')"""), dict(t=tenant, s=ids[2], o=ids[0]))
+    await conn.execute(text("""INSERT INTO study_plans (id, tenant_id, student_id, topic, topic_key, kind, note, actor_id)
+        VALUES (gen_random_uuid(), :t, :s, 'Fizik · Optik', 'fizik · optik', 'study', 'Önce konu anlatımı', :o)"""), dict(t=tenant, s=ids[2], o=ids[0]))
     call = dict(k=UUID(int=7), t=tenant, s=ids[2], m=ids[1])
     await conn.execute(text("""INSERT INTO call_tasks (id, tenant_id, student_id, kind, events, state, due_on, opened_at)
         VALUES (:k, :t, :s, 'absence', '[{}, {}]', 'open', '2026-05-05', now())"""), call)
@@ -336,9 +340,10 @@ async def test_the_copy_holds_what_is_kept(portal):
     book = load_workbook(BytesIO(answer.content))
     sheets = {sheet.title: [[cell.value for cell in row] for row in sheet] for sheet in book}
     assert set(sheets) == {"Kimlik", "Neden tutuluyor", "Veli bağları", "Etüt ve yoklama", "Beklediği saatler", "Veli aramaları", "Önceki sınıflar", "Ders yoklaması", "Yoklama düzeltmeleri", "Ödevler",
-                           "Denemeler", "Öğretmen notları",
+                           "Denemeler", "Çalışma planı", "Öğretmen notları",
                            "Taksitler", "Tahsilatlar", "Aday görüşmeleri", "Belgeler", "Kayıt ve ayrılma dosyası", "Bildirimler", "Başvurular", "İşlemler", "Hesap olayları"}
     assert ["Ad soyad", "Account 2 Test"] in sheets["Kimlik"]
+    assert sheets["Çalışma planı"][1][1:] == ["Fizik · Optik", "Etüt", "Önce konu anlatımı", "Sürüyor", None]
     assert sheets["Veli aramaları"][1][1:] == ["Görüşüldü", "Rapor getirecek", None, 2]
     assert [row[3:] for row in sheets["Beklediği saatler"]] == [["Konu", "Son durum"], ["Optik", "Ayrılan süre doldu"]]
     assert any(row[0] == "Sözleşme ve taksitler" and row[4:] == ["Kanun gereği", "Ayrıldıktan sonra 10 yıl"] for row in sheets["Neden tutuluyor"])

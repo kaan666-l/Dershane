@@ -151,6 +151,7 @@ class House:
         for month, correct in ((1, 9), (2, 9), (3, 1)):
             await do("MUDUR", "POST", GUIDANCE + "/exams", json=dict(student_id=student, title=f"Deneme {month}",
                      exam_date=f"2024-0{month}-01", topics=[dict(topic="Fizik", correct=correct, wrong=10 - correct, blank=0)]))
+        own["plan_id"] = (await do("OGRETMEN", "POST", f"{GUIDANCE}/exams/{student}/plan", json=dict(topic="Fizik", kind="study")))["id"]
         own["layout_id"] = (await do("MUDUR", "POST", GUIDANCE + "/exams/layouts", data=dict(payload=json.dumps(LAYOUT)),
                                      files=dict(file=("a.csv", csv_file(["Ad", "TYT D", "TYT Y", "TYT B"], ["Deniz Ogrenci", 5, 1, 4])))))["id"]
         own["upload_id"] = (await do("MUDUR", "GET", GUIDANCE + "/exams/uploads"))[-1]["id"]
@@ -258,6 +259,8 @@ BODIES = {
     ("post", FINANCE + "/installments/{installment_id}/take-back"): [lambda o: dict(payment_id=o["payment_id"], reason="Yanlış kayıt")],
     ("patch", GUIDANCE + "/risks/{risk_id}/resolve"): [lambda o: dict(note="Görüşüldü")],
     ("post", GUIDANCE + "/exams/uploads/{upload_id}/take-back"): [lambda o: dict(reason="Yanlış dosya")],
+    ("post", GUIDANCE + "/exams/{student_id}/plan"): [lambda o: dict(topic="Fizik", kind="study")],
+    ("post", GUIDANCE + "/exams/plans/{plan_id}/close"): [lambda o: dict(outcome="done")],
     ("post", GUIDANCE + "/exams"): [lambda o: dict(student_id=o["student_id"], title="Deneme", exam_date=DAY, topics=TOPICS)],
     ("post", "/users/"): [lambda o: dict(email="yeni@example.com", password="Uzun-Parola-1", first_name="Yeni", last_name="Kişi",
                                          role="OGRENCI", classroom_id=o["classroom_id"])],

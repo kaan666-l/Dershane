@@ -13,6 +13,7 @@ import { byLesson, chronological, compareExams, studySuggestions, weakTopics } f
 import { reasonOf } from '../services/schoolLanguage';
 import BulkExams from './BulkExams';
 import ExamUploads from './ExamUploads';
+import StudyPlan from './StudyPlan';
 import { TopicTable, downloadTemplate, number, panel } from './examParts';
 
 const url = '/guidance/exams';
@@ -20,7 +21,8 @@ const personalUrl = '/my-exams';
 const shortDay = { day: 'numeric', month: 'short', year: 'numeric' };
 
 // Personel (students) tek veya toplu sonuç yükler. Öğrenci (onStudy) kurum sonuçlarını görür ve kendi denemesini ayrı tutar.
-export default function Exams({ students, studentId, dirtyRef, onStudy }) {
+// onPlan onaylanan etüdü personelin planlama ekranında açar.
+export default function Exams({ students, studentId, dirtyRef, onPlan, onStudy }) {
   const [selected, select] = useState(studentId || '');
   const [reviewing, setReviewing] = useState(false);
   const [view, setView] = useState('single');
@@ -45,13 +47,14 @@ export default function Exams({ students, studentId, dirtyRef, onStudy }) {
       {students.filter(s => s.status === 'Aktif').map(s => <option value={s.id} key={s.id}>{s.name} · {s.grade}</option>)}
     </Input>}
     {student && <p className="hidden wrap-anywhere print:block">Öğrenci: <strong>{student.name} · {student.grade}</strong></p>}
-    {selected ? <Results key={selected} studentId={selected} editable={Boolean(students)} dirtyRef={dirtyRef} onReview={setReviewing} />
+    {selected ? <Results key={selected} studentId={selected} editable={Boolean(students)} dirtyRef={dirtyRef} onReview={setReviewing}
+      onPlan={onPlan && student ? topic => onPlan(student, topic) : undefined} />
       : <EmptyState icon={GraduationCap} title="Öğrenci seçilmedi">Sonuç yüklemek ve gelişimi görmek için bir öğrenci seçin.</EmptyState>}
     </>}
   </section>;
 }
 
-function Results({ studentId, personal = false, editable, dirtyRef, onReview, onStudy }) {
+function Results({ studentId, personal = false, editable, dirtyRef, onReview, onPlan, onStudy }) {
   const [rows, setRows] = useState(null);
   const [failed, setFailed] = useState(false);
   const [version, refresh] = useState(0);
@@ -66,6 +69,7 @@ function Results({ studentId, personal = false, editable, dirtyRef, onReview, on
 
   return <>
     {editable && <Upload studentId={studentId} personal={personal} exams={rows || []} dirtyRef={dirtyRef} onReview={onReview} onSaved={() => refresh(v => v + 1)} />}
+    {!personal && <StudyPlan key={version} studentId={studentId} staff={editable} onPlan={onPlan} onStudy={onStudy} />}
     {failed ? <EmptyState role="alert" icon={TriangleAlert} title="Sonuçlar alınamadı"
       action={<Button onClick={() => refresh(v => v + 1)}>Tekrar dene</Button>}>Bağlantınızı kontrol edip tekrar deneyin.</EmptyState>
       : !rows ? <div className={panel} aria-busy="true"><p role="status" className="sr-only">Sonuçlar yükleniyor…</p>
@@ -263,7 +267,8 @@ function Analysis({ exams, personal, onStudy }) {
         {previous && before !== questions && <p className="mt-1 text-xs text-ink-muted">Soru sayıları farklı ({before} → {questions}). Net oranı farkı {number(exam.percent - previous.percent)} puan.</p>}
       </section>
     </div>
-    {onStudy && <Suggestions exam={exam} previous={previous} onStudy={onStudy} />}
+    {/* Kurum denemelerinde öğrenci yalnız onaylanan çalışmayı görür. */}
+    {onStudy && personal && <Suggestions exam={exam} previous={previous} onStudy={onStudy} />}
     <div className="grid items-start gap-4 lg:grid-cols-2">
       <section className={panel + ' space-y-3'}>
         <h2 className="font-semibold">Ders sonuçları</h2>

@@ -61,6 +61,9 @@ SHEETS = {
         FROM (SELECT tenant_id, student_id, exam_date, title, topics, 'Kurum' AS source FROM practice_exams
               UNION ALL SELECT tenant_id, student_id, exam_date, title, topics, 'Kişisel' FROM personal_exams) e
         CROSS JOIN LATERAL jsonb_array_elements(e.topics) r WHERE e.tenant_id = :t AND e.student_id = :p ORDER BY 1, 2""",
+    "Çalışma planı": """SELECT created_at AS "Onaylandığı tarih", topic AS "Konu", CASE kind WHEN 'study' THEN 'Etüt' ELSE 'Ödev' END AS "Çalışma",
+        nullif(note, '') AS "Not", CASE outcome WHEN 'done' THEN 'Tamamlandı' WHEN 'dropped' THEN 'Vazgeçildi' ELSE 'Sürüyor' END AS "Son durum",
+        closed_at AS "Kapatıldığı tarih" FROM study_plans WHERE tenant_id = :t AND student_id = :p ORDER BY 1""",
     "Öğretmen notları": """SELECT submitted_at AS "Tarih", body AS "Not", status AS "Durum" FROM teacher_notes
         WHERE tenant_id = :t AND student_id = :p ORDER BY 1""",
     "Başarı uyarıları": """SELECT created_at AS "Tarih", risk_level::text AS "Düzey", reason AS "Neden", resolved_at AS "Çözüldüğü tarih", resolution AS "Çözüm notu"

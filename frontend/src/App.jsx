@@ -867,8 +867,9 @@ function Panel({ me, updateMe, toast, setToast }) {
     if (tab === 'studies') {
       setStudySubject('');
       setScheduleVersion(v => v + 1);
-      setCalendarFocus(prev => ({ key: prev.key + 1 }));
     }
+    // Önceki öğrenci ve konu, sayfadan çıkınca etüt formunda kalmaz.
+    setCalendarFocus(prev => ({ key: prev.key + 1 }));
     setActiveTab(tab);
   };
 
@@ -1165,7 +1166,8 @@ function Panel({ me, updateMe, toast, setToast }) {
         {activeTab === 'studyAttendance' && attendanceUser && (
           <StudyAttendance me={me} dirtyRef={unsaved} userId={attendanceUser} coach={isCoach} teacher={isTeacher} />
         )}
-        {activeTab === 'exams' && <Exams dirtyRef={unsaved} students={students} />}
+        {activeTab === 'exams' && <Exams dirtyRef={unsaved} students={students}
+          onPlan={attendanceUser ? (student, subject) => openCalendar({ add: true, student: student.id, name: student.name, subject }) : undefined} />}
         {activeTab === 'notes' && (isTeacher || isMudur) && <TeacherNotes role={me.role} dirtyRef={unsaved}
           onDecision={() => setNoteVersion(v => v + 1)} />}
         {activeTab === 'dashboard' && isMudur && <div className="space-y-4">
@@ -1374,7 +1376,8 @@ function Panel({ me, updateMe, toast, setToast }) {
         {activeTab === 'studies' && attendanceUser && !isMudur && (
           <>
             {scheduleError && <p role="alert">{scheduleError}</p>}
-            <StudyAssignment minutes={me.study_minutes} coach={isCoach} dark={darkMode} schedule={studySessions}
+            <StudyAssignment key={`${calendarFocus.student}:${calendarFocus.subject}`} minutes={me.study_minutes} coach={isCoach} dark={darkMode} schedule={studySessions}
+              initial={{ student: calendarFocus.student, name: calendarFocus.name, subject: calendarFocus.subject }}
               onCreated={() => setScheduleVersion(v => v + 1)} openAttendance={openAttendance} />
           </>
         )}

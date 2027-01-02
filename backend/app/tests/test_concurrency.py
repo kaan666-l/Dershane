@@ -22,7 +22,7 @@ from backend.app.finance import cash, router as finance
 from backend.app.finance.models import Contract, Installment
 from backend.app.finance.router import manual_pay_installment
 from backend.app.finance.schemas import CashClose, ManualPaymentRequest
-from backend.app.guidance.router import save_exam
+from backend.app.guidance.router import approve_plan, save_exam
 from backend.app.guidance.schemas import ExamInput
 from backend.app.models import Tenant, User, UserRole
 from backend.app.models.classroom import Classroom
@@ -42,6 +42,7 @@ from backend.app.schemas.staff_scope import ScopeInput
 from backend.app.schemas.call_task import CallResult
 from backend.app.schemas.exam_layout import LayoutInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
+from backend.app.schemas.study_plan import PlanInput
 from backend.app.schemas.term import TermChange
 from backend.app.schemas.timetable import DraftInput, Publish, WeeklyLesson
 from backend.app.services import account_grants, calls, candidates, data_requests, enrolment, exam_layouts, exam_uploads, finance_reminders, lesson_attendance, lesson_changes, second_step, staff_scope, student_import, student_papers, study_assignment, study_waits, terms, timetables
@@ -55,7 +56,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("practice_exams", "exam_uploads", "exam_layouts", "call_notes", "call_tasks", "study_waits", "timetable_drafts", "lesson_changes", "student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("study_plans", "homework_submissions", "homeworks", "practice_exams", "exam_uploads", "exam_layouts", "call_notes", "call_tasks", "study_waits", "timetable_drafts", "lesson_changes", "student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -507,6 +508,28 @@ async def test_an_exam_file_is_taken_back_once(world):
     waited, *outcomes = await world.race(back(key), save(2))
     assert waited and [code for code, _ in outcomes] == [200, 200]
     assert await world.rows("SELECT count(*), count(u.withdrawn_at) FROM practice_exams e JOIN exam_uploads u ON u.id = e.upload_id") == [(1, 0)]
+
+
+async def test_one_suggestion_becomes_one_homework(world):
+    """Two people approve the same topic, then one approves while the other takes one of its exams back."""
+    manager, pupil = SimpleNamespace(**vars(person(world, "manager")), first_name="Ece", last_name="Müdür"), world.keys["pupil"]
+    for day in (1, 2):
+        data = ExamInput(student_id=pupil, title="TYT", exam_date=date(2024, 1, day), topics=[dict(topic="Fizik", correct=5, wrong=5, blank=0)])
+        await world.once(lambda db, data=data: save_exam(data, manager, db))
+    form = PlanInput(topic="Fizik", kind="homework", note="20 soru", due_on=date(2999, 1, 1))
+
+    async def approve(db):
+        await approve_plan(pupil, form, manager, db)
+
+    waited, winner, loser = await world.race(approve, approve)
+    assert waited and winner[0] == 200 and loser == (409, "Bu konu için süren bir çalışma var. Listeyi yenileyin.")
+    counts = "SELECT (SELECT count(*) FROM study_plans), (SELECT count(*) FROM homeworks), (SELECT count(*) FROM homework_submissions)"
+    assert await world.rows(counts) == [(1, 1, 1)]
+    await world.once(lambda db: db.execute(text("DELETE FROM study_plans")))
+    (key,), *_ = await world.rows("SELECT id FROM exam_uploads")
+    waited, winner, loser = await world.race(lambda db: exam_uploads.take_back(db, manager, key, "Yanlış dosya"), approve)
+    assert waited and winner[0] == 200 and loser[0] == 409 and "artık önerilmiyor" in loser[1]
+    assert await world.rows(counts) == [(0, 1, 1)]
 
 
 async def test_one_file_is_explained_once(world):

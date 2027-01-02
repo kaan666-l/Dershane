@@ -110,6 +110,16 @@ async def create_homework(
 
 
 async def _create(payload, current_user, db, file=None):
+    homework = await write_homework(payload, current_user, db)
+    if file is not None:
+        await commit_file(db, homework, file)
+    else:
+        await db.commit()
+    return homework
+
+
+async def write_homework(payload, current_user, db):
+    """Ödevi ve teslim satırlarını çağıranın işleminde yazar, kaydı çağıran tamamlar."""
     students = select(User.id).where(
         User.tenant_id == current_user.tenant_id, User.role == UserRole.OGRENCI,
         User.is_deleted.is_(False), User.is_active.is_(True),
@@ -158,10 +168,6 @@ async def _create(payload, current_user, db, file=None):
 
     await notify(db, current_user.tenant_id, "homework", target_student_ids,
                  "Yeni ödev", homework.title, NotificationType.HOMEWORK_ASSIGNED, homework.id)
-    if file is not None:
-        await commit_file(db, homework, file)
-    else:
-        await db.commit()
     return homework
 
 

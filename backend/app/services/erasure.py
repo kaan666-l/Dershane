@@ -33,7 +33,7 @@ PAYING = ("payer AND EXISTS (SELECT FROM contracts c WHERE c.tenant_id = student
 # students is the students' data and stays.
 PARTS = {
     "education": (
-        ("student_risk_logs", "student_id = {p}"), ("practice_exams", "student_id = {p}"), ("personal_exams", "student_id = {p}"),
+        ("student_risk_logs", "student_id = {p}"), ("practice_exams", "student_id = {p}"), ("personal_exams", "student_id = {p}"), ("study_plans", "student_id = {p}"),
         ("teacher_note_recipients", "parent_id = {p}"), ("teacher_notes", "student_id = {p}"), ("homework_submissions", "student_id = {p}")),
     "lessons": (
         ("study_sessions", "student_id = {p} OR group_member_id = {p}"), ("study_session_students", "student_id = {p}"), ("study_waits", "student_id = {p}"),

@@ -27,11 +27,11 @@ INVENTORY = {
         suggestion="contract", tables=("class_schedules", "study_sessions", "study_session_students", "study_waits", "lesson_marks", "attendance_corrections", "class_stays", "call_tasks", "call_notes")),
     "education": dict(
         title="Ödev, deneme, not ve başarı uyarısı", people="Öğrenci",
-        data="Ödev ve teslim dosyaları, deneme sonuçları, öğretmen notları, başarı düşüşü uyarıları ve çözüm notları",
+        data="Ödev ve teslim dosyaları, deneme sonuçları, eksik konular için onaylanan çalışmalar, öğretmen notları, başarı düşüşü uyarıları ve çözüm notları",
         purpose="Başarıyı izlemek ve desteklemek",
         readers=f"{STAFF}, {OWN}. Öğretmen notunu veli yalnız onaydan sonra görür. Uyarıları müdür, rehberlikçi ve koç görür.",
         suggestion="contract",
-        tables=("homeworks", "homework_submissions", "practice_exams", "personal_exams", "student_risk_logs",
+        tables=("homeworks", "homework_submissions", "practice_exams", "personal_exams", "study_plans", "student_risk_logs",
                 "teacher_notes", "teacher_note_recipients")),
     "staff": dict(
         title="Personel çalışma kayıtları", people="Öğretmen, koç ve rehberlikçi",

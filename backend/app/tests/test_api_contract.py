@@ -24,7 +24,7 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 221
+OPERATIONS = 224
 EMPTY = {
     ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
     ("post", "/auth/second-step/disable"), ("delete", "/users/{user_id}/second-step"),
@@ -60,6 +60,7 @@ CREATED = {("post", path) for path in (
     "/data-requests/", "/data-requests/mine", "/enrolments/students/{student_id}", "/users/{user_id}/login-code",
     "/candidates/", "/candidates/{candidate_id}/register",
     FINANCE + "/contracts", FINANCE + "/cash/counts", GUIDANCE + "/exams", GUIDANCE + "/exams/bulk", GUIDANCE + "/exams/layouts",
+    GUIDANCE + "/exams/{student_id}/plan",
 )}
 UPLOADS = {("post", "/users/students/import"), ("post", "/users/students/import/preview"), ("put", "/tenants/me/logo"), ("post", "/my-exams/preview"),
            ("post", "/availability/upload-document/{teacher_id}"), ("post", "/homeworks/with-attachment"),
@@ -458,6 +459,9 @@ async def test_refusals_use_documented_codes(portal):
     await refused(400, "POST", "/homeworks/", json=dict(title="Test", description="Test", due_date=slot["end_datetime"]))
     await refused(404, "PATCH", GUIDANCE + "/risks/{risk_id}/resolve", json=dict(note="Görüşüldü"))
     await refused(404, "POST", GUIDANCE + "/exams", json=dict(exam, student_id=ids[1]))
+    await refused(404, "POST", GUIDANCE + "/exams/{student_id}/plan", json=dict(topic="Fizik", kind="study"))
+    await refused(409, "POST", GUIDANCE + "/exams/{student_id}/plan", ids[2], json=dict(topic="Fizik", kind="study"))
+    await refused(404, "POST", GUIDANCE + "/exams/plans/{plan_id}/close", json=dict(outcome="done"))
     assert (await api.post(GUIDANCE + "/exams", json=dict(exam, student_id=ids[2]))).status_code == 201
     await refused(409, "POST", GUIDANCE + "/exams", json=dict(exam, student_id=ids[2]))
     await add_room(api, "A")

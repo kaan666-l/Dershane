@@ -8,13 +8,13 @@ const fullName = person => [person.first_name, person.last_name].join(' ');
 const modes = [['single', 'Birebir'], ['group', 'Grup'], ['class', 'Sınıf']];
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
 
-// initial takvimden seçilen gün, saat, öğretmen ve dersliği doldurur. embedded yalnız formu gösterir.
+// initial takvimden seçilen gün, saat, öğretmen ve dersliği ya da onaylanan çalışmanın öğrencisini ve konusunu doldurur. embedded yalnız formu gösterir.
 export default function StudyAssignment({ minutes, dark, coach, schedule = [], initial = {}, embedded = false, onCreated, openAttendance }) {
   const [options, setOptions] = useState(null);
   const [mode, setMode] = useState('single');
-  const [ids, setIds] = useState([]);
+  const [ids, setIds] = useState(initial.student ? [initial.student] : []);
   const [target, setTarget] = useState('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initial.name || '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [created, setCreated] = useState(null);
@@ -103,7 +103,7 @@ export default function StudyAssignment({ minutes, dark, coach, schedule = [], i
       {options && <form onChange={() => { setError(''); setCreated(null); }} onSubmit={submit} className={embedded ? '' : `rounded-2xl border p-6 ${surface}`}>
         <fieldset disabled={saving} className="grid gap-5">
           <div className="grid gap-4 md:grid-cols-2">
-            <label>{coach ? 'Görüşme başlığı' : 'Ders'}<input className={field} name="subject" required minLength={2} maxLength={200} placeholder={coach ? 'Çalışma planı' : 'Matematik'} /></label>
+            <label>{coach ? 'Görüşme başlığı' : 'Ders'}<input className={field} name="subject" defaultValue={initial.subject} required minLength={2} maxLength={200} placeholder={coach ? 'Çalışma planı' : 'Matematik'} /></label>
             <label>Konu<input className={field} name="topic" maxLength={500} placeholder={coach ? 'Öğrenciyle paylaşılacak konu' : 'Türev soru çözümü'} /></label>
             <label>{coach ? 'Öğrenci koçu' : 'Öğretmen'}<select className={field} name="teacher" required value={teacherId} onChange={e => setTeacher(e.target.value)}>
               {teachers.length !== 1 && <option value="">Öğretmen seçin</option>}

@@ -10,12 +10,13 @@ from sqlalchemy.future import select
 from backend.app.database import SESSION
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
+from backend.app.routers.homework import HomeworkCreate, write_homework
 from backend.app.routers.parent import require_child
 from backend.app.dependencies import CurrentUser
 from .models import PracticeExam
 from .schemas import BulkPreview, BulkResult, BulkSave, ExamInput, ExamPreview, ExamResult, Resolution
 from .services import NEWEST_FIRST, GuidanceService
-from ..services import bulk_exams, exam_layouts, exam_uploads
+from ..services import bulk_exams, exam_layouts, exam_uploads, study_plans
 from ..services.staff_scope import limit, require_students
 from ..services.uploads import receive
 from ..services.exam_files import MAX_PDF, exam_template, parse_exam, same_person
@@ -23,6 +24,7 @@ from ..schemas.exam_layout import Columns, LayoutInput, LayoutOut
 from ..schemas.exam_upload import UploadEnd, UploadOut
 from ..schemas.institution import Rules, preferences
 from ..schemas.responses import CSV, XLSX, download as file_docs, errors
+from ..schemas.study_plan import PlanEnd, PlanInput, PlanOut, PlanView
 from backend.app.guidance.models import StudentRiskLog
 from backend.app.guidance.schemas import RiskLogResponse
 
@@ -167,15 +169,45 @@ async def take_back_upload(upload_id: UUID, data: UploadEnd, user: User = Depend
     return await exam_uploads.take_back(db, user, upload_id, data.reason)
 
 
-@router.get("/exams/{student_id}", response_model=list[ExamResult], responses=errors(404))
-async def results(student_id: UUID, user: CurrentUser, db: AsyncSession = SESSION):
+async def require_reader(db, user, student_id):
+    """The student, a parent with the right to the lessons, and the staff responsible for the student."""
     if user.role == UserRole.VELI:
         await require_child(db, user, student_id)
     elif user.role not in exam_staff and not (user.role == UserRole.OGRENCI and user.id == student_id):
         raise HTTPException(403, "Bu öğrencinin sınavlarını göremezsiniz.")
     elif user.role in exam_staff:
         await require_students(db, user, [student_id])
+
+
+@router.get("/exams/{student_id}", response_model=list[ExamResult], responses=errors(404))
+async def results(student_id: UUID, user: CurrentUser, db: AsyncSession = SESSION):
+    await require_reader(db, user, student_id)
     return (await db.scalars(exam_list(user.tenant_id, student_id))).all()
+
+
+@router.get("/exams/{student_id}/plan", response_model=PlanView, responses=errors(404))
+async def read_plan(student_id: UUID, user: CurrentUser, db: AsyncSession = SESSION):
+    """Approved work with its effect in later exams. Suggestions nobody approved are shown to staff only."""
+    await require_reader(db, user, student_id)
+    return await study_plans.view(db, user, student_id, staff=user.role in exam_staff)
+
+
+@router.post("/exams/{student_id}/plan", response_model=PlanOut, status_code=201, responses=errors(404, 409))
+async def approve_plan(student_id: UUID, data: PlanInput, user: User = Depends(require_roles(study_plans.PLANNERS)),
+                       db: AsyncSession = SESSION):
+    """Approve a suggestion as a proposal for a study session or as real homework. Both are stored together or not at all."""
+    await require_students(db, user, [student_id])
+
+    async def give(title, text, due):
+        return await write_homework(HomeworkCreate(title=title, description=text, due_date=due, student_ids=[student_id]), user, db)
+
+    return await study_plans.approve(db, user, student_id, data, give)
+
+
+@router.post("/exams/plans/{plan_id}/close", response_model=PlanOut, responses=errors(404, 409))
+async def close_plan(plan_id: UUID, data: PlanEnd, user: User = Depends(require_roles(study_plans.PLANNERS)),
+                     db: AsyncSession = SESSION):
+    return await study_plans.close(db, user, plan_id, data.outcome)
 
 
 @router.post("/exams", response_model=ExamResult, status_code=201, responses=errors(404, 409))
