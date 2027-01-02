@@ -150,13 +150,14 @@ async def _send_real_email(email: str, subject: str, message: str, config: SmtpC
     return None
 
 
-async def notify(db, tenant_id, event, recipients, title, message, kind=NotificationType.SYSTEM, reference=None):
+async def notify(db, tenant_id, event, recipients, title, message, kind=NotificationType.SYSTEM, reference=None,
+                 student=None):
     """Persist one in-app notification per recipient in the operation's transaction."""
     tenant = await db.get(Tenant, tenant_id)
     if not tenant or not tenant.preferences.get("events", {}).get(event, True):
         return
     for recipient in set(recipients):
-        await create_notification(db, tenant_id, recipient, title, message, kind, reference, event)
+        await create_notification(db, tenant_id, recipient, title, message, kind, reference, event, student)
 
 
 async def create_notification(
@@ -168,6 +169,7 @@ async def create_notification(
     notification_type: NotificationType,
     reference_id: Optional[uuid.UUID] = None,
     reference_type: Optional[str] = None,
+    student_id: Optional[uuid.UUID] = None,
 ) -> Notification | None:
     """Veritabanında yeni bir bildirim satırı oluşturur (Transaction commit edilmez)."""
     
@@ -183,7 +185,8 @@ async def create_notification(
         message=message,
         type=notification_type,
         reference_id=reference_id,
-        reference_type=reference_type
+        reference_type=reference_type,
+        student_id=student_id,
     )
     
     db.add(notification)
@@ -202,6 +205,7 @@ async def dispatch_notification(
     reference_type: Optional[str] = None,
     send_email: bool = False,
     user_email: Optional[str] = None,
+    student_id: Optional[uuid.UUID] = None,
 ) -> Notification | None:
     """
     Bildirimi kaydeder, e-posta gönderir ve multi-tenant güvenlik ilkeleriyle FCM push tetikler.
@@ -221,7 +225,8 @@ async def dispatch_notification(
         message=message,
         notification_type=notification_type,
         reference_id=reference_id,
-        reference_type=reference_type
+        reference_type=reference_type,
+        student_id=student_id,
     )
 
     # 2. E-posta Gönderimi İsteniyorsa

@@ -143,7 +143,7 @@ async def test_inbox_settings_and_children(portal, monkeypatch):
     assert result.status_code == 200 and "smtp_password" not in result.json()
     assert (await api.get(url)).json()["smtp_server"] == settings["smtp_server"]
     assert (await api.patch(url, json={"smtp_server": "example.org"})).status_code == 422
-    link = dict(student_id=ids[6], parent_id=ids[3])
+    link = dict(student_id=ids[6], parent_id=ids[3], confirmed=True)
     assert (await api.post("/users/link-parent", json=link)).status_code == 201
     assert (await api.post("/users/link-parent", json=link)).status_code == 400
     await login(3)
@@ -170,7 +170,7 @@ async def test_inbox_settings_and_children(portal, monkeypatch):
 
 async def test_parent_switches_students(portal):
     api, login, ids, conn = portal
-    assert (await api.post("/users/link-parent", json=dict(student_id=ids[6], parent_id=ids[3]))).status_code == 201
+    assert (await api.post("/users/link-parent", json=dict(confirmed=True, student_id=ids[6], parent_id=ids[3]))).status_code == 201
     await scope(conn, (await api.get("/users/me")).json()["tenant_id"])
     await conn.execute(text("""
         INSERT INTO public.contracts (id, tenant_id, student_id, total_amount, installment_count)

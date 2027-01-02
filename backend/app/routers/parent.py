@@ -22,20 +22,20 @@ from backend.app.models.etut import StudySession, StudySessionStatus, StudySessi
 from backend.app.schemas.attendance import Mark
 from backend.app.schemas.responses import Timestamp, errors
 from backend.app.services.attendance import LEGACY, member_join, participant_id
+from backend.app.services.parent_rights import rights
 
 
-def linked_children(parent):
+def linked_children(parent, *, money=False):
     return select(User).join(StudentParent, StudentParent.student_id == User.id).where(
-        StudentParent.parent_id == parent.id, StudentParent.tenant_id == parent.tenant_id,
-        StudentParent.is_deleted.is_(False), User.tenant_id == parent.tenant_id,
-        User.role == UserRole.OGRENCI, User.is_deleted.is_(False),
+        *rights(parent.tenant_id, money=money), StudentParent.parent_id == parent.id,
+        User.tenant_id == parent.tenant_id, User.role == UserRole.OGRENCI, User.is_deleted.is_(False),
     )
 
 
-async def require_child(db, parent, student_id):
-    child = await db.scalar(linked_children(parent).with_only_columns(User.id).where(User.id == student_id))
+async def require_child(db, parent, student_id, *, money=False):
+    child = await db.scalar(linked_children(parent, money=money).with_only_columns(User.id).where(User.id == student_id))
     if not child:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Öğrenci bu veliye bağlı değil.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Bu öğrencinin kayıtlarını görme yetkiniz yok.")
 
 
 router = APIRouter(prefix="/parent", tags=["Parent Portal"], responses=errors(401, 403))
@@ -54,6 +54,8 @@ class ChildOut(BaseModel):
     classroom_name: str | None
     target_university: str | None
     target_department: str | None
+    guardian: bool
+    payer: bool
 
 
 class ChildSession(BaseModel):
@@ -83,7 +85,11 @@ async def get_my_children(
     Sisteme giriş yapan velinin, `StudentParent` bağıyla kendisine bağlanmış 
     olan çocuklarını (öğrencilerini) listeler.
     """
-    query = linked_children(current_user).outerjoin(StudentProfile, and_(
+    query = select(User).join(StudentParent, StudentParent.student_id == User.id).where(
+        StudentParent.tenant_id == current_user.tenant_id, StudentParent.is_deleted.is_(False),
+        StudentParent.parent_id == current_user.id, User.tenant_id == current_user.tenant_id,
+        User.role == UserRole.OGRENCI, User.is_deleted.is_(False),
+    ).outerjoin(StudentProfile, and_(
         StudentProfile.user_id == User.id, StudentProfile.tenant_id == current_user.tenant_id,
         StudentProfile.is_deleted.is_(False),
     )).outerjoin(Classroom, and_(
@@ -92,8 +98,11 @@ async def get_my_children(
     )).with_only_columns(
         Classroom.name.label("classroom_name"), User.id, User.first_name, User.last_name, User.email, User.phone, User.is_active,
         StudentProfile.class_branch, StudentProfile.target_university, StudentProfile.target_department,
+        StudentParent.guardian, StudentParent.payer,
     ).order_by(User.first_name, User.id)
-    return (await db.execute(query)).mappings().all()
+    # Who only pays gets the name, nothing else about the student.
+    private = dict.fromkeys(("phone", "class_branch", "classroom_name", "target_university", "target_department"))
+    return [dict(row) | ({} if row["guardian"] else private) for row in (await db.execute(query)).mappings()]
 
 
 @router.get("/child-sessions/{student_id}", response_model=ChildSessions)

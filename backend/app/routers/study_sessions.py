@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import SESSION
 from ..dependencies import require_roles
-from ..models import User, UserRole, StudentParent
+from ..models import User, UserRole
 from ..models.etut import StudySession, StudySessionStatus, StudySessionStudent
 from ..schemas.responses import errors
 from ..schemas.study import (
@@ -32,6 +32,7 @@ from ..schemas.study import (
 from ..services import attendance, planning, study_assignment
 from ..services.staff_scope import limit, require_students
 from ..services.study_calendar import require_available
+from .parent import require_child
 from ..schemas.attendance import AttendanceInput, AttendanceItem, AttendanceRow
 from ..services.notification_service import create_notification
 from ..schemas.institution import Rules, preferences
@@ -281,21 +282,7 @@ async def get_attendance_report(
                 detail="Raporunu görmek istediğiniz öğrencinin ID'sini ('student_id') belirtmelisiniz."
             )
         
-        link_check = await db.execute(
-            select(StudentParent).join(User, User.id == StudentParent.student_id).where(
-                User.tenant_id == current_user.tenant_id, User.role == UserRole.OGRENCI,
-                User.is_deleted.is_(False),
-                StudentParent.tenant_id == current_user.tenant_id,
-                StudentParent.is_deleted.is_(False),
-                StudentParent.parent_id == current_user.id,
-                StudentParent.student_id == student_id
-            )
-        )
-        if not link_check.scalar_one_or_none():
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, 
-                detail="Bu öğrencinin raporunu görüntüleme yetkiniz yok (öğrenci size bağlı değil)."
-            )
+        await require_child(db, current_user, student_id)
         target_student_id = student_id
         
     else:

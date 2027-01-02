@@ -25,6 +25,7 @@ from sqlalchemy import (
     and_,
     DateTime,
     Integer,
+    true,
 )
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import UUID as PGUUID, JSONB
@@ -180,8 +181,16 @@ class StudentParent(TimestampMixin, TenantIsolatedMixin, Base):
     )
     student_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
     parent_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    relation: Mapped[Optional[str]] = mapped_column(String(10))
+    guardian: Mapped[bool] = mapped_column(default=True, server_default=true())  # Ders, yoklama, ödev, deneme ve notlar.
+    payer: Mapped[bool] = mapped_column(default=True, server_default=true())  # Sözleşme ve taksitler.
+    verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))  # Boşsa bağı kimse kontrol etmedi.
+    verified_by: Mapped[Optional[uuid.UUID]] = mapped_column(PGUUID(as_uuid=True))
 
     __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "verified_by"], ["users.tenant_id", "users.id"], name="fk_sp_verifier_same_tenant"),
+        CheckConstraint("is_deleted OR guardian OR payer", name="ck_sp_rights"),
+        CheckConstraint("relation IN ('anne', 'baba', 'vasi', 'diger')", name="ck_sp_relation"),
         ForeignKeyConstraint(
             ["tenant_id", "student_id"],
             ["users.tenant_id", "users.id"],
@@ -212,6 +221,9 @@ class StudentProfile(TimestampMixin, TenantIsolatedMixin, Base):
     class_branch: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     target_university: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     target_department: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    # Hesabı ve hiçbir kayda erişimi olmayan, yalnız acil durumda aranacak kişi.
+    emergency_name: Mapped[Optional[str]] = mapped_column(String(120))
+    emergency_phone: Mapped[Optional[str]] = mapped_column(EncryptedString(255))
 
     user: Mapped["User"] = relationship(
         back_populates="student_profile",

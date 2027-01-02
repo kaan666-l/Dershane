@@ -21,6 +21,7 @@ from ..models import User, UserRole
 from ..models.user import StudentParent, StudentProfile
 from .parent import linked_children, require_child
 from ..services.homework_files import commit_file, download, receive_pdf
+from ..services.parent_rights import rights
 from ..models.homework import Homework, HomeworkSubmission, HomeworkStatus
 from ..services.staff_scope import require_students, students_of
 from ..services.notification_service import dispatch_notification, notify
@@ -214,8 +215,7 @@ async def update_homework_submission_status(
         parents_query = await db.execute(
             select(User)
             .join(StudentParent, StudentParent.parent_id == User.id)
-            .where(StudentParent.student_id == submission.student_id,
-                   StudentParent.tenant_id == current_user.tenant_id, StudentParent.is_deleted.is_(False),
+            .where(*rights(current_user.tenant_id), StudentParent.student_id == submission.student_id,
                    User.tenant_id == current_user.tenant_id, User.role == UserRole.VELI,
                    User.is_active.is_(True), User.is_deleted.is_(False))
         )
@@ -234,7 +234,8 @@ async def update_homework_submission_status(
                     reference_id=submission.homework_id,
                     reference_type="HOMEWORK",
                     send_email=True,
-                    user_email=parent.email
+                    user_email=parent.email,
+                    student_id=submission.student_id,
                 )
 
     await db.commit()

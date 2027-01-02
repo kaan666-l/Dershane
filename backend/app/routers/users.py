@@ -16,7 +16,7 @@ from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 from sqlalchemy import String, cast, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,7 +26,7 @@ from ..core.config import APP_TZ
 from ..schemas.institution import current_policy
 from ..schemas.staff_scope import ScopeInput, ScopeOut, ScopeSummary
 from ..schemas.responses import CSV, Message, Timestamp, XLSX, download as file_docs, errors
-from ..services import second_step, security_events, staff_scope
+from ..services import guardians, second_step, security_events, staff_scope
 from ..services.account_grants import close_sessions
 from ..services.institution import logo_key
 from ..services.security_events import note
@@ -97,9 +97,54 @@ class UserRoleUpdate(BaseModel):
     branch: Optional[str] = None
 
 
-class StudentParentLinkRequest(BaseModel):
+class ParentRights(BaseModel):
+    relation: Literal["anne", "baba", "vasi", "diger"] | None = None
+    guardian: bool = True
+    payer: bool | None = None  # Only the manager decides who sees money. Empty keeps it, a new link gets it from the manager.
+    confirmed: bool = False  # The person's identity and bond with the student were checked. A new link needs it.
+
+    @model_validator(mode="after")
+    def opens_something(self):
+        if not self.guardian and not self.payer:
+            raise ValueError("En az bir yetki seçin. Hiçbirini görmeyecekse bağı kaldırın.")
+        return self
+
+
+class StudentParentLinkRequest(ParentRights):
     student_id: uuid.UUID
     parent_id: uuid.UUID
+
+
+class LinkedParent(BaseModel):
+    id: uuid.UUID
+    name: str
+    email: str
+    phone: str | None
+    is_active: bool
+    relation: str | None
+    guardian: bool
+    payer: bool
+    verified_at: Timestamp | None
+    verified_by: str | None
+
+
+class StudentContacts(BaseModel):
+    parents: list[LinkedParent]
+    emergency_name: str | None
+    emergency_phone: str | None
+
+
+class EmergencyContact(BaseModel):
+    """İkisi de boşsa kayıt silinir."""
+    name: str | None = Field(None, max_length=120)
+    phone: str | None = Field(None, max_length=25, pattern=r"^\+?[0-9][0-9 ()-]{6,}$")
+
+    @model_validator(mode="after")
+    def complete(self):
+        self.name = self.name and " ".join(self.name.split()) or None
+        if bool(self.name) != bool(self.phone):
+            raise ValueError("Acil durum kişisinin adını ve telefonunu birlikte yazın.")
+        return self
 
 
 class FCMTokenUpdate(BaseModel):
@@ -247,6 +292,7 @@ AUDIT_ACTIONS = {"GET": "İndirme", "POST": "Gönderme", "PUT": "Kaydetme", "PAT
                  "DELETE": "Kaldırma", "ACCEPT": "Okuma onayı", "WITHDRAW": "Onayı geri alma"}
 AUDIT_ROLES = {"OGRENCI": "Öğrenci", "VELI": "Veli", "MUDUR": "Müdür",
                "OGRETMEN": "Öğretmen", "OGRENCI_KOCU": "Koç", "REHBERLIKCI": "Rehberlikçi"}
+PARENT_RIGHTS = {"guardian": "ders ve notlar", "payer": "taksitler"}
 
 
 def audit_title(path):
@@ -259,7 +305,8 @@ def audit_title(path):
         ("/cancel", "Etüt iptali"), ("/approve", "Etüt onayı"), ("/assign", "Etüt atama"), ("/move", "Etüt saati değişikliği"),
         ("/exams/preview", "Deneme belgesi önizleme"),
         ("submissions", "Ödev teslimi"), ("/exams", "Deneme sınavı"), ("risks", "Başarı uyarısı"),
-        ("privacy", "Aydınlatma metni"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"),
+        ("privacy", "Aydınlatma metni"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"), ("/parents", "Veli bağlantısı"),
+        ("emergency-contact", "Acil durum kişisi"),
         ("/users/{user_id}", "Hesabı pasifleştirme"), ("users", "Kullanıcı"), ("attendance", "Yoklama"), ("study-sessions", "Etüt"),
         ("homeworks", "Ödev"), ("smtp-settings", "E-posta gönderimi"), ("test-email", "Test e-postası"),
         ("logo", "Kurum logosu"), ("tenants", "Kurum ayarları"), ("finance", "Finans"),
@@ -350,6 +397,8 @@ async def security_history(
     def explain(event):
         if event.kind == "access_refused":
             return audit_title(event.detail)
+        if event.kind.startswith("parent_"):
+            return event.detail and "Görür: " + ", ".join(PARENT_RIGHTS[right] for right in event.detail.split(","))
         return event.detail and " → ".join(AUDIT_ROLES[role] for role in event.detail.split(">"))
 
     return [SecurityEventOut(
@@ -607,6 +656,8 @@ async def link_parent_to_student(
     db: AsyncSession = SESSION,
 ):
     await staff_scope.require_students(db, current_user, [request.student_id])
+    if not request.confirmed:
+        raise HTTPException(400, "Önce kişinin kimliğini ve öğrenciyle bağını kontrol ettiğinizi onaylayın.")
     student = await db.scalar(select(User).where(
         User.id == request.student_id, User.tenant_id == current_user.tenant_id,
         User.is_active.is_(True), User.is_deleted.is_(False),
@@ -630,13 +681,39 @@ async def link_parent_to_student(
     if link:
         if not link.is_deleted:
             raise HTTPException(400, "Bu veli zaten bu öğrenciye bağlı.")
-        link.is_deleted = False
-        link.deleted_at = None
+        link.is_deleted, link.deleted_at = False, None
     else:
-        db.add(StudentParent(
-            tenant_id=current_user.tenant_id, student_id=student.id, parent_id=parent.id,
-        ))
-    note(db, current_user, "parent_linked", parent.id, related=student.id)
+        link = StudentParent(tenant_id=current_user.tenant_id, student_id=student.id, parent_id=parent.id)
+        db.add(link)
+    link.payer = current_user.role == UserRole.MUDUR
+    guardians.apply(link, current_user, request)
+    note(db, current_user, "parent_linked", parent.id, related=student.id, detail=guardians.summary(link))
     await db.commit()
 
     return {"message": "Veli, öğrenciye başarıyla bağlandı."}
+
+
+linkers = require_roles([UserRole.MUDUR, UserRole.REHBERLIKCI])
+
+
+@router.get("/{user_id}/parents", response_model=StudentContacts, responses=errors(404))
+async def student_contacts(user_id: uuid.UUID, user: User = Depends(linkers), db: AsyncSession = SESSION):
+    """Öğrencinin velileri, neyi görebildikleri, bağı kimin kontrol ettiği ve acil durum kişisi."""
+    return await guardians.contacts(db, user, user_id)
+
+
+@router.patch("/{user_id}/parents/{parent_id}", status_code=204, responses=errors(404))
+async def change_parent(user_id: uuid.UUID, parent_id: uuid.UUID, data: ParentRights, user: User = Depends(linkers),
+                        db: AsyncSession = SESSION):
+    await guardians.change(db, user, user_id, parent_id, data)
+
+
+@router.delete("/{user_id}/parents/{parent_id}", status_code=204, responses=errors(404))
+async def end_parent(user_id: uuid.UUID, parent_id: uuid.UUID, user: User = Depends(linkers), db: AsyncSession = SESSION):
+    """Veli, açık oturumu olsa bile sonraki isteğinde bu öğrenciye ait hiçbir kaydı ve eski bildirimi göremez."""
+    await guardians.end(db, user, user_id, parent_id)
+
+
+@router.put("/{user_id}/emergency-contact", status_code=204, responses=errors(404))
+async def emergency_contact(user_id: uuid.UUID, data: EmergencyContact, user: User = Depends(linkers), db: AsyncSession = SESSION):
+    await guardians.set_emergency(db, user, user_id, data)

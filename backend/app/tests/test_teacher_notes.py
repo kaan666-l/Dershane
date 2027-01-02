@@ -123,7 +123,7 @@ async def test_thanking_without_reading_clears_only_own_inbox(portal, pushes):
     switch = as_user(login)
     other = dict(email=f"{uuid4()}@example.com", password=uuid4().hex, first_name="Diğer", last_name="Veli", role="VELI")
     second = (await api.post("/users/", json=other)).json()["id"]
-    assert (await api.post("/users/link-parent", json=dict(student_id=ids[2], parent_id=second))).status_code == 201
+    assert (await api.post("/users/link-parent", json=dict(confirmed=True, student_id=ids[2], parent_id=second))).status_code == 201
     await switch(0)
     paths = [f"{BASE}/{(await api.post(BASE + '/', json=draft(ids[2]))).json()['id']}" for _ in range(2)]
     await switch(1)
@@ -218,7 +218,7 @@ async def test_roles_tenants_and_recipients(portal, pushes):
     # Onaydan sonra bağlanan veli eski notu görmez.
     other = dict(email=f"{uuid4()}@example.com", password=uuid4().hex, first_name="Sonradan", last_name="Veli", role="VELI")
     late = (await api.post("/users/", json=other)).json()["id"]
-    assert (await api.post("/users/link-parent", json=dict(student_id=ids[2], parent_id=late))).status_code == 201
+    assert (await api.post("/users/link-parent", json=dict(confirmed=True, student_id=ids[2], parent_id=late))).status_code == 201
     app.state.limiter.reset()
     token = await api.post("/auth/login", json=dict(email=other["email"], password=other["password"]))
     api.headers["Authorization"] = "Bearer " + token.json()["access_token"]

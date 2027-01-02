@@ -108,8 +108,8 @@ async def test_changes_of_authority_and_downloads_name_everyone_involved(portal)
         assert (await api.patch(f"/users/{ids[4]}/role", json=dict(role=role))).status_code == 200
     scope_of = dict(everyone=False, classroom_ids=[], class_branches=[], student_ids=[ids[2]])
     assert (await api.put(f"/users/{ids[4]}/scope", json=scope_of)).status_code == 200
-    assert (await api.post("/users/link-parent", json=dict(student_id=ids[6], parent_id=ids[3]))).status_code == 201
-    assert (await api.post("/users/link-parent", json=dict(student_id=ids[6], parent_id=ids[3]))).status_code == 400
+    assert (await api.post("/users/link-parent", json=dict(confirmed=True, student_id=ids[6], parent_id=ids[3]))).status_code == 201
+    assert (await api.post("/users/link-parent", json=dict(confirmed=True, student_id=ids[6], parent_id=ids[3]))).status_code == 400
     assert (await api.delete(f"/users/{ids[7]}")).status_code == 204
     assert (await api.patch(f"/users/{ids[7]}/reactivate")).status_code == 204
     assert (await api.get("/users/students/export?extension=csv&template=true")).status_code == 200  # Holds no person.
@@ -126,7 +126,7 @@ async def test_changes_of_authority_and_downloads_name_everyone_involved(portal)
         ("role_changed", me, ids[4], None, "OGRETMEN>OGRENCI_KOCU"),
         ("role_changed", me, ids[4], None, "OGRENCI_KOCU>OGRETMEN"),
         ("scope_changed", me, ids[4], None, None),
-        ("parent_linked", me, ids[3], ids[6], None),
+        ("parent_linked", me, ids[3], ids[6], "guardian,payer"),
         ("account_closed", me, ids[7], None, None),
         ("account_opened", me, ids[7], None, None),
         ("students_downloaded", me, None, None, None),

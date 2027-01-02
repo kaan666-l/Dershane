@@ -59,6 +59,8 @@ class Notification(TimestampMixin, TenantIsolatedMixin, Base):
     # Örn: reference_type="HOMEWORK", reference_id="<homework_uuid>"
     reference_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
     reference_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # Veliye giden bildirimde hangi çocuktan söz edildiği. Bağ sona erince bildirim de görünmez olur.
+    student_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -67,6 +69,8 @@ class Notification(TimestampMixin, TenantIsolatedMixin, Base):
             ondelete="CASCADE",
             name="fk_notifications_user_same_tenant",
         ),
+        ForeignKeyConstraint(["tenant_id", "student_id"], ["users.tenant_id", "users.id"], ondelete="CASCADE",
+                             name="fk_notifications_student_same_tenant"),
         UniqueConstraint("tenant_id", "id", name="uq_notifications_tenant_id_id"),
         Index("ix_notifications_user_read", "tenant_id", "user_id", "is_read"),
     )

@@ -26,6 +26,7 @@ const Exams = lazy(() => import('./pages/Exams'));
 const Finance = lazy(() => import('./pages/Finance'));
 const HomeworkList = lazy(() => import('./pages/Homework').then(page => ({ default: page.HomeworkList })));
 const InstitutionSettings = lazy(() => import('./pages/InstitutionSettings'));
+const StudentContacts = lazy(() => import('./pages/StudentContacts'));
 const ManagerDashboard = lazy(() => import('./pages/ManagerDashboard'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const PasswordReset = lazy(() => import('./pages/PasswordReset'));
@@ -234,7 +235,11 @@ function Panel({ me, updateMe, toast, setToast }) {
   const [studentVersion, refreshStudents] = useState(0);
   const [homeworks, setHomeworks] = useState([]);
   const [portalData, setPortalData] = useState(null);
-  const studentId = isStudent ? me.id : childId;
+  // Taksitleri yalnız ödeme sorumlusu, öğrencinin diğer bilgilerini yalnız yetkili veli açar.
+  const opens = (child, tab) => tab === 'finance' ? child.payer : ['profile', 'notifications'].includes(tab) || child.guardian;
+  const child = isParent ? children?.find(c => c.id === childId) : null;
+  const openChild = child && opens(child, activeTab) ? child.id : '';
+  const studentId = isStudent ? me.id : openChild;
 
   useEffect(() => {
     if (!studentId || !['homeworks', 'finance'].includes(activeTab)) return;
@@ -266,7 +271,7 @@ function Panel({ me, updateMe, toast, setToast }) {
   const [studySubject, setStudySubject] = useState('');
 
   useEffect(() => {
-    if (!showingSchedule || (!attendanceUser && !isStudent && !childId)) {
+    if (!showingSchedule || (!attendanceUser && !isStudent && !openChild)) {
       setStudySessions([]);
       return;
     }
@@ -274,12 +279,12 @@ function Panel({ me, updateMe, toast, setToast }) {
     setScheduleError('');
     setScheduleLoading(true);
     setStudySessions([]);
-    getSchedule(controller.signal, childId)
+    getSchedule(controller.signal, openChild)
       .then(rows => { if (!controller.signal.aborted) setStudySessions(rows); })
       .catch(() => { if (!controller.signal.aborted) setScheduleError('Etüt programı yüklenemedi.'); })
       .finally(() => { if (!controller.signal.aborted) setScheduleLoading(false); });
     return () => controller.abort();
-  }, [attendanceUser, isStudent, childId, scheduleVersion, showingSchedule]);
+  }, [attendanceUser, isStudent, openChild, scheduleVersion, showingSchedule]);
 
   const [todayLessons, setTodayLessons] = useState(null);
   useEffect(() => {
@@ -926,11 +931,13 @@ function Panel({ me, updateMe, toast, setToast }) {
       else handleLogout();
     },
     go, search: searchGroups, searchNotice, rooms: classrooms, room: roomFilter, setRoom: setRoomFilter, noteVersion,
+    // Velinin hiçbir öğrencisi için açamadığı sayfa menüde de aramada da görünmez.
+    shows: tab => !children?.length || children.some(c => opens(c, tab)),
   };
 
   // ÖĞRENCİ VEYA VELİ GÖRÜNÜMÜ
   if (isStudent || isParent) {
-    const person = isStudent ? me : children?.find(c => c.id === childId);
+    const person = isStudent ? me : openChild && child;
     const selected = portalData?.studentId === studentId && portalData.tab === activeTab ? portalData : null;
     const contracts = activeTab === 'finance' ? selected?.rows : null;
     const studentProfile = {
@@ -969,6 +976,11 @@ function Panel({ me, updateMe, toast, setToast }) {
                   {c.first_name} {c.last_name}</button>)}
               </div>)}
             <PageBoundary key={activeTab}>
+            {child && !openChild && <EmptyState icon={TriangleAlert} title="Bu bölümü görme yetkiniz yok"
+              action={child.payer && <Button onClick={() => go('finance')}>Taksitleri aç</Button>}>
+              {child.payer ? `Bu hesapla ${child.first_name} için yalnız sözleşme ve taksitleri görebilirsiniz.`
+                : `${child.first_name} için sözleşme ve taksitleri ödeme sorumlusu görür.`} Değişiklik için kurumla görüşün.
+            </EmptyState>}
             {activeTab === 'notifications' && <Notifications dark={darkMode} />}
             {activeTab === 'home' && person && <PortalHome key={studentId} name={isStudent ? person.first_name : studentProfile.name}
               studentId={studentId} childId={childId} go={go} />}
@@ -976,7 +988,7 @@ function Panel({ me, updateMe, toast, setToast }) {
               onDecision={() => setNoteVersion(v => v + 1)} />}
             {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} students={children} />}
             {activeTab === 'weekly' && person && <Weekly key={studentId} me={me} childId={childId} dark={darkMode} />}
-            {activeTab === 'profile' && isParent && person && (
+            {activeTab === 'profile' && isParent && person?.guardian && (
               <div className={`p-8 rounded-2xl border shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <h2 className="text-xl font-bold mb-6">Seçili öğrenci</h2>
                 <div className="flex items-center gap-4 pb-6 border-b border-slate-800">
@@ -1103,7 +1115,7 @@ function Panel({ me, updateMe, toast, setToast }) {
         {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} />}
         {activeTab === 'weekly' && (isTeacher || isMudur) && <Weekly me={me} dark={darkMode} />}
         {activeTab === 'notifications' && canReadNotifications && <Notifications dark={darkMode} />}
-        {activeTab === 'settings' && isMudur && <InstitutionSettings me={me} dirtyRef={unsaved} updateMe={updateMe} dark={darkMode} students={students} staff={staffList} />}
+        {activeTab === 'settings' && isMudur && <InstitutionSettings me={me} dirtyRef={unsaved} updateMe={updateMe} dark={darkMode} staff={staffList} />}
         {activeTab === 'studyAttendance' && attendanceUser && (
           <StudyAttendance dirtyRef={unsaved} userId={attendanceUser} dark={darkMode} coach={isCoach} teacher={isTeacher} />
         )}
@@ -1377,7 +1389,7 @@ function Panel({ me, updateMe, toast, setToast }) {
         </PageBoundary>
 
         {/* MODALLAR */}
-        {selectedStudentForModal && <Modal title={selectedStudentForModal.name + ' - Detay'} onClose={() => setSelectedStudentForModal(null)}>
+        {selectedStudentForModal && <Modal wide title={selectedStudentForModal.name + ' - Detay'} onClose={() => setSelectedStudentForModal(null)}>
           <dl className="space-y-3 text-sm">
             {[['Sınıf / Şube', selectedStudentForModal.grade], ['Telefon', selectedStudentForModal.phone],
               ['Hedef Üniversite', selectedStudentForModal.targetUniversity], ['Hedef Bölüm', selectedStudentForModal.targetDepartment],
@@ -1386,6 +1398,8 @@ function Panel({ me, updateMe, toast, setToast }) {
               <dt className="text-ink-muted">{label}</dt><dd className="min-w-0 wrap-anywhere font-medium">{value}</dd>
             </div>)}
           </dl>
+          {(isMudur || me.role === 'REHBERLIKCI') && <PageBoundary section><StudentContacts student={selectedStudentForModal} manager={isMudur}
+            parents={staffList.filter(st => st.roles.includes(roleNames.VELI) && st.active !== false)} /></PageBoundary>}
         </Modal>}
 
         {scopeFor && <PageBoundary section><StaffScope person={scopeFor} onClose={() => setScopeFor(null)} onSaved={() => {

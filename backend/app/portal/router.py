@@ -23,7 +23,7 @@ async def get_my_contracts(
     if current_user.role == UserRole.VELI:
         if not student_id:
             raise HTTPException(422, "Öğrenci seçin.")
-        await require_child(db, current_user, student_id)
+        await require_child(db, current_user, student_id, money=True)
     elif student_id and student_id != current_user.id:
         raise HTTPException(403, "Yalnızca kendi sözleşmelerinizi görebilirsiniz.")
     query = select(Contract).where(

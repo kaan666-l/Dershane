@@ -23,7 +23,7 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 135
+OPERATIONS = 139
 EMPTY = {
     ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
     ("post", "/auth/second-step/disable"), ("delete", "/users/{user_id}/second-step"),
@@ -32,6 +32,8 @@ EMPTY = {
     ("delete", "/availability/{record_id}"), ("delete", "/class-schedules/{lesson_id}"),
     ("delete", "/holidays/{holiday_id}"), ("delete", "/holidays/teacher-leaves/{leave_id}"),
     ("delete", "/users/{user_id}"), ("patch", "/users/{user_id}/reactivate"),
+    ("patch", "/users/{user_id}/parents/{parent_id}"), ("delete", "/users/{user_id}/parents/{parent_id}"),
+    ("put", "/users/{user_id}/emergency-contact"),
 }
 FILES = {
     "/users/students/export": {CSV, XLSX},
@@ -279,7 +281,7 @@ async def test_institution_and_user_bodies_are_unchanged(portal, same, pdf_store
     assert served.status_code == 200 and served.headers["content-type"] in IMAGES
     assert (await same(api, "GET", "/tenants/me/usage"))["files"] == 1
     assert await same(api, "DELETE", "/tenants/me/logo") == {"logo": None}
-    link = dict(student_id=ids[6], parent_id=ids[3])
+    link = dict(student_id=ids[6], parent_id=ids[3], confirmed=True)
     assert set(await same(api, "POST", "/users/link-parent", 201, json=link)) == {"message"}
     row = "Ad;Soyad;E-posta;Sınıf\nDeniz;Örnek;" + f"{uuid4().hex}@example.com" + ";11-B\n"
     assert await same(api, "POST", "/users/students/import", 201,
@@ -428,6 +430,11 @@ async def test_refusals_use_documented_codes(portal):
         await refused(404, "DELETE", path)
     await refused(404, "PUT", "/homeworks/{homework_id}/attachment", files=pdf_file())
     await refused(404, "PATCH", "/users/{user_id}/reactivate")
+    await refused(404, "GET", "/users/{user_id}/parents")
+    await refused(404, "PATCH", "/users/{user_id}/parents/{parent_id}", json={})
+    await refused(404, "DELETE", "/users/{user_id}/parents/{parent_id}")
+    await refused(404, "PUT", "/users/{user_id}/emergency-contact", json={})
+    await refused(400, "POST", "/users/link-parent", json=dict(student_id=ids[7], parent_id=ids[3]))
     await refused(404, "PATCH", "/users/{user_id}/role", json=dict(role="OGRETMEN"))
     await refused(409, "DELETE", "/users/{user_id}", ids[1])
     await refused(409, "PATCH", "/users/{user_id}/reactivate", ids[0])

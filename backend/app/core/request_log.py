@@ -161,6 +161,8 @@ RULES = {text: text for text in (
     "Tek bir öğrenci, grup veya sınıf seçin.",
     "Aynı öğrenci iki kez seçilemez.",
     "Bir etiket iki kez seçilemez.",
+    "En az bir yetki seçin. Hiçbirini görmeyecekse bağı kaldırın.",
+    "Acil durum kişisinin adını ve telefonunu birlikte yazın.",
 )} | {
     "Tarih/saat alanı timezone bilgisi içermelidir (ör. '2026-09-10T09:00:00+03:00').": "Tarih ve saati eksiksiz girin.",
     "Yoklama durumu sadece COMPLETED (Katıldı) veya ABSENT (Devamsız) olabilir.":

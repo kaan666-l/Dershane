@@ -25,6 +25,7 @@ from backend.app.models.device_token import DeviceToken
 from backend.app.schemas.responses import Message, StatusMessage, errors
 from backend.app.services import finance_reminders
 from backend.app.services.notification_service import mark_all_as_read
+from backend.app.services.parent_rights import readable
 
 router = APIRouter(prefix="/notifications", tags=["Notifications"], responses=errors(401, 403))
 
@@ -63,7 +64,7 @@ async def get_my_notifications(
     await finance_reminders.refresh(db, tenant_id)
     query = select(Notification).where(
         Notification.tenant_id == tenant_id,
-        Notification.user_id == user_id, Notification.is_deleted.is_(False),
+        Notification.user_id == user_id, Notification.is_deleted.is_(False), readable(current_user),
     ).order_by(Notification.created_at.desc(), Notification.id).offset(offset).limit(limit)
 
     if unread_only:
@@ -127,7 +128,7 @@ async def mark_notification_read(
             select(Notification).where(
                 Notification.id == notification_id,
                 Notification.tenant_id == current_user.tenant_id,
-                Notification.user_id == current_user.id, Notification.is_deleted.is_(False),
+                Notification.user_id == current_user.id, Notification.is_deleted.is_(False), readable(current_user),
             )
         )
     ).scalar_one_or_none()

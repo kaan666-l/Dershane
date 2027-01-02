@@ -17,6 +17,7 @@ from ..models.user import StudentProfile, TeacherProfile
 from ..schemas.institution import Rules, preferences
 from ..schemas.study import StudySessionCreate
 from .notification_service import create_notification, dispatch_notification
+from .parent_rights import rights
 from .planning import full_name
 from .staff_scope import require_students
 from .study_assignment import active_users, book, students
@@ -61,8 +62,7 @@ async def linked_parents(db, tenant, student_ids):
     result = defaultdict(list)
     rows = await db.execute(select(StudentParent.student_id, User.id, User.first_name, User.last_name).join(
         User, User.id == StudentParent.parent_id).where(
-        StudentParent.tenant_id == tenant, StudentParent.student_id.in_(student_ids),
-        StudentParent.is_deleted.is_(False), *active_users(tenant, UserRole.VELI),
+        *rights(tenant), StudentParent.student_id.in_(student_ids), *active_users(tenant, UserRole.VELI),
     ).order_by(User.first_name, User.id))
     for student, parent, *names in rows:
         result[student].append((parent, full_name(*names)))
@@ -165,7 +165,7 @@ async def approve(db, actor, note_id, data, background):
     note = await waiting(db, actor, note_id, data.version)
     parents = (await linked_parents(db, tenant, [note.student_id]))[note.student_id]
     if not parents:
-        raise HTTPException(409, "Öğrenciye bağlı aktif veli yok. Önce Kurum Ayarları sayfasından veliyi bağlayın.")
+        raise HTTPException(409, "Öğrenciye bağlı aktif veli yok. Önce Öğrenciler sayfasından veliyi bağlayın.")
     note.status, note.decided_by, note.decided_at = APPROVED, actor.id, now()
     for parent, _ in parents:
         db.add(Recipient(tenant_id=tenant, note_id=note.id, parent_id=parent))
@@ -173,7 +173,7 @@ async def approve(db, actor, note_id, data, background):
         await dispatch_notification(
             db, background, tenant, parent, "Yeni öğretmen notu",
             "Müdür onaylı yeni bir öğretmen notu var. Öğretmen Notları sayfasından okuyabilirsiniz.",
-            NotificationType.SYSTEM, note.id, REFERENCE)
+            NotificationType.SYSTEM, note.id, REFERENCE, student_id=note.student_id)
     await create_notification(db, tenant, note.teacher_id, "Notunuz onaylandı",
                               "Notunuz onaylandı ve bağlı velilere açıldı.", NotificationType.SYSTEM, note.id, REFERENCE)
     await db.flush()
@@ -206,8 +206,7 @@ async def delivered_to(db, actor, note_id, *, lock=False):
     query = select(Note, Recipient).join(Recipient, and_(
         Recipient.note_id == Note.id, Recipient.tenant_id == tenant, Recipient.parent_id == actor.id,
     )).where(Note.tenant_id == tenant, Note.id == note_id, Note.status == APPROVED, select(StudentParent.id).where(
-        StudentParent.tenant_id == tenant, StudentParent.parent_id == actor.id,
-        StudentParent.student_id == Note.student_id, StudentParent.is_deleted.is_(False)).exists())
+        *rights(tenant), StudentParent.parent_id == actor.id, StudentParent.student_id == Note.student_id).exists())
     if lock:
         query = query.with_for_update(of=Recipient).execution_options(populate_existing=True)
     row = (await db.execute(query)).one_or_none()

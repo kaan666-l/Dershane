@@ -84,7 +84,7 @@ async def pay_installment(
     if user.role == UserRole.OGRENCI and user.id != row.student_id:
         raise HTTPException(403, "Bu taksite erişemezsiniz.")
     if user.role == UserRole.VELI:
-        await require_child(db, user, row.student_id)
+        await require_child(db, user, row.student_id, money=True)
     raise HTTPException(503, "Çevrim içi ödeme devre dışı.")
 
 

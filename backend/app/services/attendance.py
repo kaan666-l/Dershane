@@ -14,6 +14,7 @@ from ..models.etut import (
     StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member, member_join, participant_id,
 )
 from ..schemas.attendance import AttendanceItem, AttendanceRow
+from .parent_rights import rights
 from .staff_scope import advisers
 from .study_calendar import ISTANBUL, conflicts, require_available, slot
 
@@ -144,13 +145,12 @@ async def notify_absences(db, tenant_id, absences):
             User.id == student, User.tenant_id == tenant_id).with_for_update())
         parents = (await db.scalars(select(StudentParent.parent_id).join(
             User, User.id == StudentParent.parent_id).where(
-            StudentParent.tenant_id == tenant_id, StudentParent.student_id == student,
-            StudentParent.is_deleted.is_(False), User.tenant_id == tenant_id,
+            *rights(tenant_id), StudentParent.student_id == student, User.tenant_id == tenant_id,
             User.is_active.is_(True), User.is_deleted.is_(False), User.role == UserRole.VELI))).all()
         sessions = [sid for s, sid in absences if s == student]
         for sid in sessions:
             await notify(db, tenant_id, "absence", parents, "Etüt yoklaması",
-                         f"{name} yoklamada yok olarak işaretlendi.", reference=sid)
+                         f"{name} yoklamada yok olarak işaretlendi.", reference=sid, student=student)
         count = await db.scalar(select(func.count()).select_from(Session).outerjoin(Member, member_join).where(
             Session.tenant_id == tenant_id, Session.is_deleted.is_(False), participant_id == student,
             Session.status.in_([State.CONFIRMED, State.COMPLETED, State.ABSENT]),

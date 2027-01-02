@@ -20,6 +20,7 @@ from ..finance.models import Contract, Installment, InstallmentReminder as Remin
 from ..models import NotificationType, StudentParent, Tenant, User, UserRole
 from ..schemas.institution import Finance
 from .notification_service import create_notification
+from .parent_rights import rights
 from .planning import full_name
 
 logger = logging.getLogger(__name__)
@@ -50,15 +51,14 @@ async def scan(db, tenant, today=None):
     student = aliased(User)
     stage = case((Installment.due_date < today, "overdue"), (Installment.due_date == today, "due"), else_="upcoming")
     child = select(StudentParent.id).where(
-        StudentParent.tenant_id == tenant, StudentParent.parent_id == User.id,
-        StudentParent.student_id == Contract.student_id, StudentParent.is_deleted.is_(False),
+        *rights(tenant, money=True), StudentParent.parent_id == User.id, StudentParent.student_id == Contract.student_id,
     ).correlate(User, Contract).exists()
     sent = select(Reminder.stage).where(
         Reminder.tenant_id == tenant, Reminder.installment_id == Installment.id,
         Reminder.user_id == User.id, Reminder.stage == stage).correlate(Installment, User).exists()
     rows = (await db.execute(
         select(Installment.id, User.id.label("user_id"), User.role, stage.label("stage"), Installment.installment_number,
-               Installment.due_date, student.first_name, student.last_name)
+               Installment.due_date, student.id.label("student_id"), student.first_name, student.last_name)
         .select_from(Installment)
         .join(Contract, and_(Contract.id == Installment.contract_id, Contract.tenant_id == tenant,
                              Contract.is_deleted.is_(False)))
@@ -81,7 +81,8 @@ async def scan(db, tenant, today=None):
             await create_notification(
                 db, tenant, row.user_id, TITLES[row.stage],
                 f"{full_name(row.first_name, row.last_name)} · {row.installment_number}. taksit · "
-                f"Son gün {row.due_date:%d.%m.%Y}. {ACTIONS[row.role]}", NotificationType.REMINDER, row.id, REFERENCE)
+                f"Son gün {row.due_date:%d.%m.%Y}. {ACTIONS[row.role]}", NotificationType.REMINDER, row.id, REFERENCE,
+                row.student_id if row.role == UserRole.VELI else None)
     await db.flush()
     return len(created)
 

@@ -36,6 +36,8 @@ GROUPS = {
         "staff_added": "Yeni personel veya müdür hesabı açıldı",
         "scope_changed": "Sorumlu olduğu öğrenciler değişti",
         "parent_linked": "Veli öğrenciye bağlandı",
+        "parent_changed": "Velinin yetkileri değişti",
+        "parent_unlinked": "Veli bağı kaldırıldı",
         "account_closed": "Hesap pasifleştirildi",
         "account_opened": "Hesap yeniden açıldı",
         "rule_on": "Müdürlere iki adımlı doğrulama zorunlu yapıldı",

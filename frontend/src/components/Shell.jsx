@@ -78,7 +78,7 @@ function NotificationBell({ active, noteVersion, go }) {
   </button>;
 }
 
-export default function Shell({ me, role, dark, toggle, active, go, logout, search = [], searchNotice, rooms, room, setRoom, noteVersion, student, children }) {
+export default function Shell({ me, role, dark, toggle, active, go, logout, search = [], searchNotice, rooms, room, setRoom, noteVersion, student, shows, children }) {
   const [expanded, setExpanded] = useState(false);
   const [searching, setSearching] = useState(false);
   const menu = useRef(null);
@@ -87,7 +87,7 @@ export default function Shell({ me, role, dark, toggle, active, go, logout, sear
   const shown = useRef(active);
   const manager = me.role === 'MUDUR';
   const pendingNotes = useCount(manager ? readPendingNotes : null, active, noteVersion);
-  const links = linksFor(me.role);
+  const links = linksFor(me.role).filter(([key]) => shows(key));
   const navigate = tab => { setExpanded(false); go(tab); };
 
   useEffect(() => {

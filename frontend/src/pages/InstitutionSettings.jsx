@@ -163,7 +163,7 @@ function rejectedField(err) {
 
 const failure = err => reasonOf(err, 'İşlem tamamlanamadı. Alanları kontrol edip yeniden deneyin.');
 
-export default function InstitutionSettings({ dark, me, staff, students, dirtyRef, updateMe }) {
+export default function InstitutionSettings({ dark, me, staff, dirtyRef, updateMe }) {
   const [tab, setTab] = useState('identity');
   const [data, setData] = useState(null);
   const [d, setDraft] = useState(null);
@@ -427,31 +427,28 @@ export default function InstitutionSettings({ dark, me, staff, students, dirtyRe
     {tab === 'security' && <div className={card}><SecurityEvents me={me} /></div>}
     {tab === 'finance' && <div className={card}><Usage /></div>}
     {tab === 'identity' && <>
-      <Connections rooms dark={dark} />
-      <Connections staff={staff} students={students} dark={dark} />
+      <Classrooms dark={dark} />
+      <p className="text-sm">Velileri bağlamak, yetkilerini değiştirmek veya bağı kaldırmak için Öğrenciler sayfasında öğrencinin bilgilerini açın.</p>
     </>}
   </section>;
 }
 
-function Connections({ dark, staff = [], students, rooms }) {
+function Classrooms({ dark }) {
   const [data, setData] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const parents = staff.filter(s => s.roles.includes('veli') && s.active !== false);
   const field = `mt-1 block w-full rounded-xl border p-2.5 text-sm ${dark ? 'bg-slate-950 border-slate-700' : 'bg-white border-slate-300'}`;
-  const url = rooms ? '/classrooms/' : null;
 
   useEffect(() => {
-    if (!url) return;
     const controller = new AbortController();
-    api.get(url, { signal: controller.signal }).then(res => {
+    api.get('/classrooms/', { signal: controller.signal }).then(res => {
       if (!controller.signal.aborted) setData(res.data);
     }).catch(() => {
       if (!controller.signal.aborted) setError('Ayarlar alınamadı. Sayfayı yenileyip tekrar deneyin.');
     });
     return () => controller.abort();
-  }, [url]);
+  }, []);
 
   async function submit(event) {
     event.preventDefault();
@@ -461,14 +458,9 @@ function Connections({ dark, staff = [], students, rooms }) {
     setError('');
     setSaving(true);
     try {
-      if (rooms) {
-        const created = await api.post('/classrooms/', { ...fields, name: fields.name.trim() });
-        setData(old => [...old, created.data]);
-        setMessage('Derslik eklendi.');
-      } else {
-        const result = await api.post('/users/link-parent', fields);
-        setMessage(result.data.message);
-      }
+      const created = await api.post('/classrooms/', { ...fields, name: fields.name.trim() });
+      setData(old => [...old, created.data]);
+      setMessage('Derslik eklendi.');
       form.reset();
     } catch (err) {
       setError(reasonOf(err, 'Kayıt yapılamadı. Alanları kontrol edin.'));
@@ -478,11 +470,11 @@ function Connections({ dark, staff = [], students, rooms }) {
   }
 
   return <details className="space-y-4 rounded-2xl border border-slate-500/25 p-4">
-      <summary className="cursor-pointer font-semibold">{rooms ? 'Derslikler' : 'Veli bağlantısı'}</summary>
+      <summary className="cursor-pointer font-semibold">Derslikler</summary>
       {error && <p role="alert" className="text-danger">{error}</p>}
       {message && <p role="status" className="text-emerald-700 in-[.scheme-dark]:text-emerald-300">{message}</p>}
-      {url && !data && !error && <p>Yükleniyor…</p>}
-      {rooms && data && <>
+      {!data && !error && <p>Yükleniyor…</p>}
+      {data && <>
         <form onSubmit={submit}>
           <fieldset disabled={saving} className="grid items-end gap-3 md:grid-cols-4">
             <label>Derslik adı<input className={field} name="name" maxLength={100} required /><small>Listelerde görünen ad.</small></label>
@@ -496,19 +488,5 @@ function Connections({ dark, staff = [], students, rooms }) {
           <strong>{r.name}</strong><span>{r.grade_level > 0 ? r.grade_level + '. sınıf · ' : ''}{r.capacity} kişi</span>
         </li>)}</ul>
       </>}
-      {!rooms && <form onSubmit={submit}>
-        <fieldset disabled={saving} className="grid gap-4">
-          <label>Veli<select name="parent_id" className={field} required defaultValue="">
-            <option value="">Veli seçin</option>
-            {parents.map(p => <option value={p.id} key={p.id}>{p.name} · {p.email}</option>)}
-          </select><small>Öğrencinin velisini seçin.</small></label>
-          <label>Öğrenci<select name="student_id" className={field} required defaultValue="">
-            <option value="">Öğrenci seçin</option>
-            {students.filter(s => s.status !== 'Pasif').map(s => <option value={s.id} key={s.id}>{s.name} · {s.grade}</option>)}
-          </select><small>Veliye bağlanacak öğrenciyi seçin.</small></label>
-          <p className="text-sm">Bir veliye birden fazla öğrenci bağlayabilirsiniz. Veli her öğrencinin etütlerini ve yoklama geçmişini ayrı görür.</p>
-          <button className={action}>Öğrenciyi veliye bağla</button>
-        </fieldset>
-      </form>}
   </details>;
 }

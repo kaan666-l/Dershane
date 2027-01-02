@@ -220,8 +220,8 @@ async def test_risks_and_their_notices_follow_the_counsellor(team):
     assert (await api.patch(resolve.format(risks[ids[6]]), json=dict(note="Görüşüldü"))).status_code == 404
     assert (await api.patch(resolve.format(risks[ids[2]]), json=dict(note="Görüşüldü"))).status_code == 200
     link = dict(parent_id=ids[3])
-    assert (await api.post("/users/link-parent", json=dict(link, student_id=ids[6]))).status_code == 404
-    assert (await api.post("/users/link-parent", json=dict(link, student_id=ids[2]))).status_code == 400  # Already linked.
+    assert (await api.post("/users/link-parent", json=dict(link, confirmed=True, student_id=ids[6]))).status_code == 404
+    assert (await api.post("/users/link-parent", json=dict(link, confirmed=True, student_id=ids[2]))).status_code == 400  # Already linked.
 
 
 async def test_bulk_exams_name_only_own_students(team):

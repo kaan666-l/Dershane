@@ -86,7 +86,8 @@ def fill(site, path):
     people = {role: site.call("POST", "/users/", json=dict(
         email=state["mail"][role], password=state["password"], first_name=name, last_name="Prova", role=role, phone="+905550000000",
         **(dict(grade_level=8) if role == "OGRENCI" else {}))).json()["id"] for role, name in NAMES.items()}
-    site.call("POST", "/users/link-parent", json=dict(student_id=people["OGRENCI"], parent_id=people["VELI"]))
+    site.call("POST", "/users/link-parent", json=dict(
+        student_id=people["OGRENCI"], parent_id=people["VELI"], confirmed=True))
     for days in range(3, 30):  # The first day that is no holiday.
         start = (datetime.now(ISTANBUL) + timedelta(days=days)).replace(hour=14, minute=0, second=0, microsecond=0)
         lesson = site.http.post("/study-sessions/assign", json=dict(
