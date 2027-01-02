@@ -603,14 +603,13 @@ async def test_privacy_history_is_append_only_and_scoped(portal):
     original = (await api.get(path)).json()
     assert not original["accepted"]
     assert (await api.post(path, json=dict(version="obsolete", accepted=True))).status_code == 409
-    for accepted in [True, True, False]:
-        res = await api.post(path, json=dict(accepted=accepted, version=original["version"]))
-        assert res.json()["accepted"] is accepted
-    assert not (await api.get(path)).json()["accepted"]
+    for _ in range(2):
+        res = await api.post(path, json=dict(accepted=True, version=original["version"]))
+        assert res.json()["accepted"]
     assert (await api.get("/users/audit")).status_code == 403
     await login(1)
     history = (await api.get("/users/audit")).json()
-    assert [r["action"] for r in history if r["path"] == path] == ["WITHDRAW", "ACCEPT"]
+    assert [r["action"] for r in history if r["path"] == path] == ["ACCEPT"]
     tenant = (await api.get("/users/me")).json()["tenant_id"]
     await scope(conn, tenant)
     assert (await conn.execute(text("DELETE FROM audit_logs WHERE tenant_id=:t"), {"t": tenant})).rowcount == 0

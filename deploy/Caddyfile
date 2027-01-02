@@ -59,7 +59,7 @@
 	}
 
 	# Yeni bir API kökü eklenince liste de güncellenmeli. test_deployment.py eksik kökü yakalar.
-	@api path_regexp ^/($|(health|ready)$|(api/v1|auth|availability|class-schedules|classrooms|dashboard|holidays|homeworks|my-exams|notifications|parent|study-sessions|teacher-notes|tenants|users|docs|redoc|openapi\.json)(/|$))
+	@api path_regexp ^/($|(health|ready)$|(api/v1|auth|availability|class-schedules|classrooms|consents|dashboard|holidays|homeworks|my-exams|notifications|parent|study-sessions|teacher-notes|tenants|users|docs|redoc|openapi\.json)(/|$))
 	handle @api {
 		reverse_proxy {$API_UPSTREAM:api:8000} {
 			# İstemci aynı kökende. Başka sitelere okuma izni verilmez.

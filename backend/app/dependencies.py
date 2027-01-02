@@ -94,10 +94,13 @@ async def get_current_user(
     if request.state.second_step_missing and path != "/users/me" and not path.startswith("/auth/"):
         raise HTTPException(403, "Kurumunuz müdür hesaplarında iki adımlı doğrulama istiyor. Önce kurulumu tamamlayın.")
     request.state.account = tenant_id, user_id
-    if request.method in {"POST", "PATCH", "PUT", "DELETE"} and path != "/users/me/privacy":
+    if request.method in {"POST", "PATCH", "PUT", "DELETE"} and path not in OWN_RECORD:
         record(db, user, request.method, path)
     return user
 
+
+# Bu işlemler geçmişe kendi ayrıntılı kaydını yazar.
+OWN_RECORD = {"/users/me/privacy", "/consents/{key}/answer"}
 
 # Route imzalarında tekrar tekrar `Depends(get_current_user)` yazmamak için.
 CurrentUser = Annotated[User, Depends(get_current_user)]

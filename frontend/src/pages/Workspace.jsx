@@ -1,52 +1,12 @@
 import { useEffect, useState } from 'react';
 import api from '../services/api';
 import AccountCode from './AccountCode';
+import { MyConsents, Notice } from './Privacy';
 import SecondStep from './SecondStep';
 import Sessions from './Sessions';
 import { plainText } from '../services/schoolLanguage';
 
-function Privacy() {
-  const [state, setState] = useState(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    api.get('/users/me/privacy', { signal: controller.signal })
-      .then(res => setState(res.data))
-      .catch(() => { if (!controller.signal.aborted) setError('Bilgilendirme alınamadı.'); });
-    return () => controller.abort();
-  }, []);
-
-  async function change() {
-    setError('');
-    setBusy(true);
-    try {
-      const res = await api.post('/users/me/privacy', { version: state.version, accepted: !state.accepted });
-      setState(res.data);
-    } catch {
-      setError('Tercih kaydedilemedi. Sayfayı yenileyip tekrar deneyin.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return <section className="space-y-3 border-t border-slate-500/30 pt-4 text-sm">
-    <h2 className="text-base font-semibold">Aydınlatma metni (KVKK)</h2>
-    {error && <p role="alert">{error}</p>}
-    {state && <>
-      <p>Sürüm {state.label}{state.effective && ' · ' + state.effective.split('-').reverse().join('.')}</p>
-      {!state.accepted && <p className="rounded-xl bg-amber-500/15 p-3 font-medium">Güncel metin için okuma onayınız bekleniyor.</p>}
-      <p className="max-w-3xl whitespace-pre-line break-words leading-6">{state.notice}</p>
-      {state.retention && <p className="break-words">Saklama süresi · {state.retention}</p>}
-      {state.changed_at && <p role="status">{state.accepted ? 'Onaylandı' : 'Onay geri alındı'} · {new Date(state.changed_at).toLocaleString('tr-TR')}</p>}
-      <button disabled={busy} onClick={change} className="rounded-xl bg-indigo-600 px-4 py-2 text-white disabled:opacity-50">
-        {state.accepted ? 'Onayı geri al' : 'Bilgilendirmeyi okudum'}
-      </button>
-    </>}
-  </section>;
-}
-
-export function Profile({ me, role, students, dark }) {
+export function Profile({ me, role, students, dark, updateMe }) {
   const fields = [['Ad soyad', me.first_name + ' ' + me.last_name], ['E-posta', me.email],
     ['Rol', role], ['Kurum', me.tenant_name], ['Eğitim dönemi', me.term],
     ['Kurum telefonu', me.office_phone], ['Kurum adresi', me.address], ['Destek e-postası', me.contact], ['Hesap durumu', me.is_active ? 'Aktif' : 'Pasif'],
@@ -60,7 +20,8 @@ export function Profile({ me, role, students, dark }) {
     </dl>
     {!['OGRENCI', 'VELI'].includes(me.role) && <SecondStep />}
     <Sessions />
-    <Privacy />
+    <Notice onRead={() => updateMe(account => ({ ...account, notice_unread: false }))} />
+    {['OGRENCI', 'VELI'].includes(me.role) && <MyConsents student={me.role === 'OGRENCI'} />}
     {me.email_verified ? <p className="text-sm">E-posta doğrulandı.</p> : <AccountCode />}
     {students?.length > 0 && <div className="border-t border-slate-500/20 pt-4 space-y-2">
       <h2 className="font-bold">Bağlı öğrenciler</h2>

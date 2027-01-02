@@ -93,6 +93,35 @@ class Security(SettingsInput):
     second_step: bool = False  # Müdür hesaplarında iki adımlı doğrulama zorunlu.
 
 
+class DataRule(SettingsInput):
+    """The institution's decision for one kind of data in core/data_inventory.py."""
+    basis: Literal["contract", "law", "interest", "claim", "consent"] | None = None
+    years: int | None = Field(None, ge=0, le=100)
+
+
+class DataRules(SettingsInput):
+    identity: DataRule = DataRule()
+    family: DataRule = DataRule()
+    lessons: DataRule = DataRule()
+    education: DataRule = DataRule()
+    staff: DataRule = DataRule()
+    money: DataRule = DataRule()
+    messages: DataRule = DataRule()
+    security: DataRule = DataRule()
+
+
+class DataRecord(SettingsInput):
+    """Who is responsible, and the written assessments about transfers abroad and the public register."""
+    officer: str = Field("", max_length=100)
+    rules: DataRules = DataRules()
+    push: Literal["unused", "contract"] | None = None
+    mail: Literal["domestic", "contract"] | None = None
+    storage: Literal["domestic", "contract"] | None = None
+    verbis: Literal["registered", "exempt"] | None = None
+    assessed: date | None = None
+    note: str = Field("", max_length=1000)
+
+
 class SettingsChange(SettingsInput):
     identity: Identity | None = None
     rules: Rules | None = None
@@ -100,6 +129,7 @@ class SettingsChange(SettingsInput):
     privacy: Policy | None = None
     finance: Finance | None = None
     security: Security | None = None
+    data: DataRecord | None = None
 
 
 async def preferences(db, tenant_id):

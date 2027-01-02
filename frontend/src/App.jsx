@@ -986,7 +986,7 @@ function Panel({ me, updateMe, toast, setToast }) {
               studentId={studentId} childId={childId} go={go} />}
             {activeTab === 'notes' && isParent && person && <TeacherNotes role={me.role} childId={childId}
               onDecision={() => setNoteVersion(v => v + 1)} />}
-            {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} students={children} />}
+            {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} students={children} updateMe={updateMe} />}
             {activeTab === 'weekly' && person && <Weekly key={studentId} me={me} childId={childId} dark={darkMode} />}
             {activeTab === 'profile' && isParent && person?.guardian && (
               <div className={`p-8 rounded-2xl border shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
@@ -1112,7 +1112,7 @@ function Panel({ me, updateMe, toast, setToast }) {
         <Toast toast={toast} setToast={setToast} />
         {confirming && <ConfirmDialog {...confirming} onClose={() => setConfirming(null)} />}
         <PageBoundary key={activeTab}>
-        {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} />}
+        {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} updateMe={updateMe} />}
         {activeTab === 'weekly' && (isTeacher || isMudur) && <Weekly me={me} dark={darkMode} />}
         {activeTab === 'notifications' && canReadNotifications && <Notifications dark={darkMode} />}
         {activeTab === 'settings' && isMudur && <InstitutionSettings me={me} dirtyRef={unsaved} updateMe={updateMe} dark={darkMode} staff={staffList} />}

@@ -136,6 +136,9 @@ class House:
         Image.new("RGB", (4, 4), "teal").save(image, format="PNG")
         own["key"] = (await do("MUDUR", "PUT", "/tenants/me/logo", files=dict(file=("a.png", image.getvalue(), "image/png"))))["logo"]
         own["notification_id"] = (await do("VELI", "GET", "/notifications/"))[0]["id"]
+        consent = dict(title="Fotoğraf", text="Fotoğrafımın paylaşılmasına izin veriyorum.")
+        own["consent"] = (await do("MUDUR", "POST", "/consents/", json=consent))[0]["key"]
+        await do("VELI", "PUT", f"/consents/{own['consent']}/answer", json=dict(student_id=student, given=True))
         own["device"] = (await do("MUDUR", "GET", "/auth/sessions"))[0]["id"]
         await do("MUDUR", "PUT", f"/users/{student}/emergency-contact", json=dict(name="Deniz Yakın", phone="0555 000 00 00"))
 
@@ -183,6 +186,7 @@ STAFF = {"/users/{user_id}/scope", "/users/{user_id}/role", "/users/{user_id}/se
 def address(path, operation, own):
     """The address and query of one operation, built from own. Ids that it takes are remembered in own.used."""
     names = {"user_id": "teacher_id"} if path in STAFF else {"session_id": "device"} if path.startswith("/auth/") else \
+        {"key": "consent"} if path.startswith("/consents/") else \
         {"note_id": "returned"} if path == "/teacher-notes/{note_id}" else {}  # Only a returned note can be written again.
     query, filled = {}, path
     for item in operation.get("parameters", ()):
@@ -233,6 +237,7 @@ BODIES = {
         lambda o: dict(title="Ödev", description="Oku", due_date="2030-04-05T18:00:00+03:00", student_ids=[o["student_id"]]),
         lambda o: dict(title="Ödev", description="Oku", due_date="2030-04-05T18:00:00+03:00", classroom_id=o["classroom_id"])],
     ("patch", "/homeworks/submissions/{submission_id}"): [lambda o: dict(status="MISSING")],
+    ("put", "/consents/{key}/answer"): [lambda o: dict(student_id=o["student_id"], given=False)],
     ("post", "/teacher-notes/"): [lambda o: dict(NOTE, student_id=o["student_id"])],
     ("put", "/teacher-notes/{note_id}"): [lambda o: dict(NOTE, student_id=o["student_id"])],
     ("put", "/teacher-notes/{note_id}/text"): [lambda o: dict(NOTE, version=1)],

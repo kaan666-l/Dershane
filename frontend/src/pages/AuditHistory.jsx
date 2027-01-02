@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import api from '../services/api';
 
 const methods = { GET: 'İndirme', POST: 'Gönderme', PUT: 'Kaydetme', PATCH: 'Güncelleme', DELETE: 'Kaldırma',
-  ACCEPT: 'Okuma onayı', WITHDRAW: 'Onayı geri alma' };
+  ACCEPT: 'Metni okuma', WITHDRAW: 'Okuma kaydını geri alma', CONSENT: 'İzin verme', REFUSE: 'İzin vermeme' };
 const roles = { MUDUR: 'Müdür', OGRETMEN: 'Öğretmen', OGRENCI: 'Öğrenci', VELI: 'Veli',
   REHBERLIKCI: 'Rehberlikçi', OGRENCI_KOCU: 'Koç' };
 const field = 'mt-1 block w-full rounded-lg border border-slate-400/60 bg-transparent p-2';

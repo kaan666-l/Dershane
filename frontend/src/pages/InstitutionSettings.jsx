@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Building2, Mail, SlidersHorizontal, CalendarDays, ShieldCheck, Landmark, Check, Upload, LockKeyhole } from 'lucide-react';
+import { Building2, Mail, SlidersHorizontal, CalendarDays, ShieldCheck, Landmark, Check, Upload, LockKeyhole, ClipboardList } from 'lucide-react';
 import ConfirmDialog from '../components/ConfirmDialog';
 import api from '../services/api';
 import CalendarSettings from './CalendarSettings';
+import Consents from './Consents';
+import DataInventory from './DataInventory';
 import InstitutionLogo from './InstitutionLogo';
 import AuditHistory from './AuditHistory';
 import SecurityEvents from './SecurityEvents';
@@ -14,6 +16,7 @@ const tabs = [
   ['rules', 'Eğitim kuralları', 'Etüt, Yoklama ve Sınav Kuralları', SlidersHorizontal],
   ['hours', 'Çalışma saatleri', 'Takvim ve Çalışma Saatleri', CalendarDays],
   ['privacy', 'Gizlilik', 'Gizlilik (KVKK) ve İşlem Geçmişi', ShieldCheck],
+  ['data', 'Veri envanteri', 'Veri Envanteri ve KVKK Değerlendirmesi', ClipboardList],
   ['security', 'Giriş güvenliği', 'Giriş Güvenliği', LockKeyhole],
   ['finance', 'Finans ve kullanım', 'Finans Bilgileri ve Kurum Kullanımı', Landmark],
 ];
@@ -394,14 +397,15 @@ export default function InstitutionSettings({ dark, me, staff, dirtyRef, updateM
         {tab === 'privacy' && <>
           <h3 className="font-semibold">Aydınlatma Metni ve Sürümü</h3>
           <div className="grid gap-4">
-            {field('notice', 'Aydınlatma metni (KVKK)', 'Kullanıcılar metni Profilim sayfasında okur.', { rows: 6, minLength: 10, maxLength: 10000, required: true })}
+            {field('notice', 'Aydınlatma metni (KVKK)', 'Bu metin bir taslaktır. Kurumunuza göre düzenleyin. İçinde onay veya izin istemeyin, izin gerekiyorsa aşağıdan ayrı metin ekleyin.', { rows: 6, minLength: 10, maxLength: 10000, required: true })}
             <div className={grid}>
               {field('label', 'Sürüm numarası', 'Metin veya tarih değişirse sürümü artırın. Örneğin v1.1.', { required: true })}
-              {field('effective', 'Yürürlük tarihi', 'Yeni sürüm bu tarihte okuma onayına açılır.', { type: 'date', required: true })}
+              {field('effective', 'Yürürlük tarihi', 'Yeni sürüm bu tarihte yürürlüğe girer ve herkese yeniden okutulur.', { type: 'date', required: true })}
             </div>
             {field('retention', 'Veri saklama süresi notu', 'Profilde bilgi olarak gösterilir. Otomatik silme başlatmaz.', { rows: 2, maxLength: 500 })}
           </div>
         </>}
+        {tab === 'data' && <DataInventory d={d} change={change} />}
         {tab === 'finance' && <div className={grid}>
           {field('title', 'Resmî unvan', 'Boşsa sözleşmelerde kurum adı kullanılır.', { maxLength: 200 })}
           {field('office', 'Vergi dairesi', 'Varsa bağlı olduğunuz daireyi yazın.', { maxLength: 100 })}
@@ -423,7 +427,8 @@ export default function InstitutionSettings({ dark, me, staff, dirtyRef, updateM
       </div>
     </form>
     {tab === 'hours' && <div className={card}><CalendarSettings teachers={teachers} dark={dark} /></div>}
-    {tab === 'privacy' && <div className={card}><AuditHistory key={data.privacy.label} /></div>}
+    {tab === 'privacy' && <><div className={card}><Consents /></div>
+      <div className={card}><AuditHistory key={data.privacy.label} /></div></>}
     {tab === 'security' && <div className={card}><SecurityEvents me={me} /></div>}
     {tab === 'finance' && <div className={card}><Usage /></div>}
     {tab === 'identity' && <>

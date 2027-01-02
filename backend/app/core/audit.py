@@ -6,11 +6,21 @@ from sqlalchemy import Column, DateTime, ForeignKeyConstraint, String, Uuid, tex
 from backend.app.database import Base, TenantIsolatedMixin
 
 NOTICE = (
-    "Kurumunuz kimlik ve iletişim bilgilerinizi hesap yönetimi için, kayıtlı olduğunuz ders, "
-    "etüt, yoklama ve ödev bilgilerini eğitim takibi için işler. Erişim kurum ve rolünüzle "
-    "sınırlıdır. Bu onay bilgilendirmeyi okuduğunuzu kaydeder. Onayı geri almak hesabınızı kapatmaz."
+    "Kişisel verilerinizden kurumunuz sorumludur.\n\n"
+    "Kimlik, iletişim, sınıf, ders, etüt, yoklama, ödev, deneme ve öğretmen notu bilgilerini eğitim hizmetini yürütmek ve "
+    "veliyi bilgilendirmek için, sözleşme ve taksit bilgilerini ödemeleri izlemek için kullanır. Hukuki sebep, kurumla "
+    "yapılan eğitim sözleşmesinin yürütülmesidir. Giriş ve işlem kayıtlarını hesapları korumak için tutar. Hukuki sebep, "
+    "kurumun meşru menfaatidir.\n\n"
+    "Bilgiler sizden, velinizden ve kurum personelinin girdiği kayıtlardan elektronik ortamda toplanır. Yalnız görevi "
+    "gereği kurum personeli, öğrencinin kendisi ve yetkili velisi görür. E-postalar kurumun kullandığı e-posta hizmetiyle "
+    "gönderilir.\n\n"
+    "Kanun'un 11. maddesindeki haklarınızı kullanmak için kurumunuza başvurabilirsiniz."
 )
-NOTICE_VERSION = sha256(NOTICE.encode()).hexdigest()
+
+
+def notice_version(label, notice):
+    """The mark of exactly this text. The first version is known by its words alone."""
+    return sha256((notice if label == "v1.0" else label + "\n" + notice).encode()).hexdigest()
 
 
 class AuditLog(TenantIsolatedMixin, Base):

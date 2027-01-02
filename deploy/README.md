@@ -268,6 +268,8 @@ Kanıta tarih, ortam, sürüm ve gizlenmiş alıcı yazın. Parola, cihaz anahta
 
 ### Firebase dosyasını bağlama
 
+Bu dosya mobil bildirimi açar. Bildirim metni ve cihaz adresi o andan sonra yurt dışına gider. Bağlamadan önce [kvkk.md](kvkk.md) içindeki yurt dışına aktarım bölümüne bakın.
+
 Varsayılan kurulum bu dosyayı bağlamaz ve push kapalıdır. Dosya imaja girmez. `FIREBASE_CREDENTIALS_PATH` mutlak yol olabilir; göreli ad proje kökünde ve `backend` klasöründe aranır, komutun çalıştığı klasöre bakılmaz. Dosya bulunamaz veya okunamazsa uygulama çalışmayı sürdürür ve kayda yol yazmadan uyarı düşer. Açmak için hizmet hesabı dosyasını depo dışındaki `$conf` klasörüne kopyalayın. Konteyner dosyayı salt okunur görür. Linux'ta konteyner hesabı (uid 10001) okuyabilsin diye dosya izni 644'tür, diğer kullanıcıları `$conf` klasörünün 700 izni engeller.
 
 ```powershell

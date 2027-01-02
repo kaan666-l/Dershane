@@ -8,7 +8,6 @@ from __future__ import annotations
 import csv
 import uuid
 from datetime import date, datetime, time, timedelta
-from hashlib import sha256
 from io import StringIO
 from secrets import token_urlsafe
 from typing import List, Literal, Optional
@@ -21,7 +20,7 @@ from sqlalchemy import String, cast, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..core.audit import AuditLog, NOTICE, NOTICE_VERSION, record
+from ..core.audit import AuditLog, NOTICE, notice_version, record
 from ..core.config import APP_TZ
 from ..schemas.institution import current_policy
 from ..schemas.staff_scope import ScopeInput, ScopeOut, ScopeSummary
@@ -74,6 +73,7 @@ class MyProfile(UserOut):
     address: str = ""
     study_minutes: int | None = None
     exam_divisor: int | None = None
+    notice_unread: bool = False         # Yürürlükteki aydınlatma metnini henüz okumadı.
 
 
 class UserCreate(BaseModel):
@@ -240,16 +240,20 @@ async def read_current_user(
             enriched["study_minutes"] = rules.get("minutes", 45)
         if current_user.role not in (UserRole.VELI, UserRole.OGRENCI):
             enriched["exam_divisor"] = rules.get("divisor", 4)
+        enriched["notice_unread"] = not (await privacy(current_user, db))["accepted"]
     return enriched
 
 
 class PrivacyChoice(BaseModel):
-    accepted: bool
+    accepted: Literal[True] = True
     version: str
 
 
 class PrivacyState(BaseModel):
-    """The notice in force and the user's own choice for exactly this version."""
+    """The notice in force and whether the user has read exactly this version.
+
+    Reading is not consent, so it is never asked for and cannot be taken back. Consent is in routers/consents.py.
+    """
     notice: str
     label: str
     effective: date | None
@@ -264,8 +268,7 @@ async def privacy(user: CurrentUser, db: AsyncSession = SESSION):
     tenant = await db.get(Tenant, user.tenant_id)
     policy = current_policy(tenant.preferences) or {
         "notice": NOTICE, "label": "v1.0", "effective": None, "retention": ""}
-    version = NOTICE_VERSION if policy["label"] == "v1.0" else sha256(
-        (policy["label"] + "\n" + policy["notice"]).encode()).hexdigest()
+    version = notice_version(policy["label"], policy["notice"])
     last = await db.scalar(select(AuditLog).where(
         AuditLog.tenant_id == user.tenant_id, AuditLog.user_id == user.id,
         AuditLog.version == version, AuditLog.path == "/users/me/privacy",
@@ -281,15 +284,16 @@ async def set_privacy(choice: PrivacyChoice, user: CurrentUser, db: AsyncSession
     state = await privacy(user, db)
     if choice.version != state["version"]:
         raise HTTPException(409, "Bilgilendirme değişti. Sayfayı yenileyin.")
-    if state["accepted"] != choice.accepted:
-        record(db, user, "ACCEPT" if choice.accepted else "WITHDRAW", "/users/me/privacy", choice.version)
+    if not state["accepted"]:
+        record(db, user, "ACCEPT", "/users/me/privacy", choice.version)
         await db.flush()
         return await privacy(user, db)
     return state
 
 
 AUDIT_ACTIONS = {"GET": "İndirme", "POST": "Gönderme", "PUT": "Kaydetme", "PATCH": "Güncelleme",
-                 "DELETE": "Kaldırma", "ACCEPT": "Okuma onayı", "WITHDRAW": "Onayı geri alma"}
+                 "DELETE": "Kaldırma", "ACCEPT": "Metni okuma", "WITHDRAW": "Okuma kaydını geri alma",
+                 "CONSENT": "İzin verme", "REFUSE": "İzin vermeme"}
 AUDIT_ROLES = {"OGRENCI": "Öğrenci", "VELI": "Veli", "MUDUR": "Müdür",
                "OGRETMEN": "Öğretmen", "OGRENCI_KOCU": "Koç", "REHBERLIKCI": "Rehberlikçi"}
 PARENT_RIGHTS = {"guardian": "ders ve notlar", "payer": "taksitler"}
@@ -305,7 +309,7 @@ def audit_title(path):
         ("/cancel", "Etüt iptali"), ("/approve", "Etüt onayı"), ("/assign", "Etüt atama"), ("/move", "Etüt saati değişikliği"),
         ("/exams/preview", "Deneme belgesi önizleme"),
         ("submissions", "Ödev teslimi"), ("/exams", "Deneme sınavı"), ("risks", "Başarı uyarısı"),
-        ("privacy", "Aydınlatma metni"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"), ("/parents", "Veli bağlantısı"),
+        ("privacy", "Aydınlatma metni"), ("/consents", "Açık rıza"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"), ("/parents", "Veli bağlantısı"),
         ("emergency-contact", "Acil durum kişisi"),
         ("/users/{user_id}", "Hesabı pasifleştirme"), ("users", "Kullanıcı"), ("attendance", "Yoklama"), ("study-sessions", "Etüt"),
         ("homeworks", "Ödev"), ("smtp-settings", "E-posta gönderimi"), ("test-email", "Test e-postası"),

@@ -17,10 +17,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.throttle import get_remote_address, hit
+from ..core.data_inventory import INVENTORY
 from ..database import SESSION
 from ..dependencies import CurrentUser, require_roles
 from ..models import Tenant, User, UserRole
-from ..schemas.institution import Events, Finance, Hours, Identity, Policy, Rules, Security, SettingsChange
+from ..schemas.institution import DataRecord, Events, Finance, Hours, Identity, Policy, Rules, Security, SettingsChange
 from ..schemas.responses import Message, download as file_docs, errors
 from ..services import second_step
 from ..services.institution import LOGO_LIMIT, change_logo, logo_dir, logo_key, usage
@@ -44,6 +45,7 @@ class SettingsOut(BaseModel):
     privacy: Policy
     finance: Finance
     security: Security
+    data: DataRecord
 
 
 class UsageOut(BaseModel):
@@ -56,6 +58,17 @@ class UsageOut(BaseModel):
     bytes: int
     limit: int
     scanned: bool
+
+
+class DataKind(BaseModel):
+    """One kind of personal data. What the institution decided about it is in settings.data.rules."""
+    key: str
+    title: str
+    people: str
+    data: str
+    purpose: str
+    readers: str
+    suggestion: str
 
 
 class LogoOut(BaseModel):
@@ -80,6 +93,7 @@ def settings_view(tenant):
         "privacy": Policy(**policies[-1]) if policies else Policy(),
         "finance": Finance(**prefs.get("finance", {})),
         "security": Security(**prefs.get("security", {})),
+        "data": DataRecord(**prefs.get("data", {})),
     }
 
 
@@ -120,6 +134,11 @@ async def save_settings(data: SettingsChange, user: User = Depends(manager), db:
     tenant.preferences = {**prefs, **sections}
     await db.commit()
     return settings_view(tenant)
+
+
+@router.get("/me/data-inventory", response_model=list[DataKind])
+async def read_inventory(_: User = Depends(manager)):
+    return [dict(kind, key=key) for key, kind in INVENTORY.items()]
 
 
 @router.get("/me/usage", response_model=UsageOut)

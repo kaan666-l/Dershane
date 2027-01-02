@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Bell, BookOpen, CalendarDays, CalendarRange, ClipboardCheck, CreditCard, FileText, GraduationCap, House,
   LayoutDashboard, LogOut, Menu, MessageSquareText, Moon, Search, Settings, Sun, User, UserCog, Users, X } from 'lucide-react';
+import Button from './Button';
 import CommandPalette from './CommandPalette';
 import InstitutionLogo from '../pages/InstitutionLogo';
 import api from '../services/api';
@@ -199,6 +200,10 @@ export default function Shell({ me, role, dark, toggle, active, go, logout, sear
         {roomFilter('mx-3 mb-2 block w-[calc(100%-1.5rem)] md:hidden')}
       </header>
       <main ref={main} tabIndex={-1} className="focus-ring mx-auto max-w-[1440px] p-3 sm:p-5 [&_button:enabled]:cursor-pointer [&_button:disabled]:cursor-not-allowed [&_input]:min-w-0 [&_select]:min-w-0 [&_option]:bg-surface [&_option]:text-ink">
+        {me.notice_unread && active !== 'profile' && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-panel border border-line bg-surface p-3 text-sm print:hidden">
+          <p>Kurumunuzun kişisel verilerinizi nasıl kullandığını anlatan aydınlatma metnini okuyun.</p>
+          <Button onClick={() => navigate('profile')}>Metni aç</Button>
+        </div>}
         {children}
       </main>
     </div>
