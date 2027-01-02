@@ -1,0 +1,75 @@
+# trusted_proxies tanımlı değil: Caddy istemcinin gönderdiği X-Forwarded-* değerlerini atar, kendi değerlerini yazar.
+# Host başlığı değişmeden API'ye gider.
+
+(static_headers) {
+	header {
+		# frontend/vite.config.js içindeki üretim ilkesiyle aynı kalmalı.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; frame-src blob:; object-src blob:; worker-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		Referrer-Policy "same-origin"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+}
+
+(page) {
+	import static_headers
+	header Cache-Control "no-cache"
+	encode zstd gzip
+	rewrite * /index.html
+	file_server
+}
+
+{$SITE_ADDRESS} {
+	root * {$WEB_ROOT:/srv}
+
+	# Kök adres tarayıcıya sayfayı, diğer istemcilere API durumunu verir.
+	@home {
+		method GET HEAD
+		path /
+		header Accept *text/html*
+	}
+	handle @home {
+		header Vary Accept
+		import page
+	}
+
+	# Oturum düştüğünde istemci bu adrese gider. Diğer ekranların ayrı adresi yok.
+	@login {
+		method GET HEAD
+		path /login
+	}
+	handle @login {
+		import page
+	}
+
+	handle /assets/* {
+		import static_headers
+		# Olmayan dosyanın 404 yanıtı uzun süre saklanmamalı.
+		@exists file {path}
+		header @exists Cache-Control "public, max-age=31536000, immutable"
+		encode zstd gzip
+		file_server
+	}
+
+	# index.html bu simgeyi ister, projede dosyası yok.
+	handle /vite.svg {
+		import static_headers
+		respond 204
+	}
+
+	# Yeni bir API kökü eklenince liste de güncellenmeli. test_deployment.py eksik kökü yakalar.
+	@api path_regexp ^/($|(health|ready)$|(api/v1|auth|availability|class-schedules|classrooms|dashboard|holidays|homeworks|my-exams|notifications|parent|study-sessions|teacher-notes|tenants|users|docs|redoc|openapi\.json)(/|$))
+	handle @api {
+		reverse_proxy {$API_UPSTREAM:api:8000} {
+			# İstemci aynı kökende. Başka sitelere okuma izni verilmez.
+			header_down -Access-Control-*
+		}
+	}
+
+	handle {
+		import static_headers
+		header Content-Type "application/json; charset=utf-8"
+		respond `{"detail":"Aradığınız sayfa veya kayıt bulunamadı."}` 404
+	}
+}

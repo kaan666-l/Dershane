@@ -1,0 +1,21 @@
+# Beyaz liste. Burada açılmayan hiçbir dosya (.env, firebase_credentials.json, venv, yüklemeler) derlemeye gitmez.
+**
+
+!requirements.txt
+!alembic.ini
+!alembic/env.py
+!alembic/versions/*.py
+!backend/app/**/*.py
+backend/app/tests
+
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/vite.config.js
+!frontend/postcss.config.js
+!frontend/src/**/*.js
+!frontend/src/**/*.jsx
+!frontend/src/**/*.css
+frontend/src/**/*.test.js
+
+!deploy/Caddyfile

@@ -1,0 +1,337 @@
+# Kurulum ve işletim
+
+Üç parça var: `web` (Caddy ve derlenmiş arayüz), `api` (Uvicorn) ve yalnız elle çalışan `migrate`. PostgreSQL 17 dışarıdan sağlanır. İnternete yalnız `web` açılır (80 ve 443).
+
+Konteyner adımları henüz gerçek bir sunucuda çalıştırılmadı. Sondaki "Doğrulanmayanlar" bölümüne bakın.
+
+## Gerekenler
+
+- linux/amd64 sunucu, Docker Engine ve Compose v2. Docker Desktop yalnız deneme içindir: gerçek istemci adresini gizleyebilir, o zaman giriş sınırı bütün kullanıcılara ortak işler.
+- PowerShell 7.4 veya üstü (`pwsh`), Linux'ta da. Eski sürümler başarısız harici komutta durmaz.
+- Sunucuya yönlenmiş alan adı ve dışarıdan erişilen 80 ile 443. Caddy sertifikayı kendisi alır ve yeniler.
+- Sunucudan erişilen PostgreSQL 17. Komutların çalıştığı bilgisayarda `psql` ve `pg_dump` 17.
+- Boş `172.30.14.0/28` ağı. Çakışırsa `compose.yaml` içindeki `x-caddy-ip`, `subnet`, `gateway` ve `ip_range` değerlerini birlikte değiştirin.
+
+## Değişkenler
+
+| Ad | Yer | Açıklama |
+|---|---|---|
+| `RELEASE` | kabuk | İmaj etiketi. Her sürümde yeni değer, geri dönüş buna dayanır |
+| `SITE_ADDRESS` | runtime.env | `http://` yazmadan alan adı. Birden çoksa `a.example.com, b.example.com` |
+| `DATABASE_URL` | runtime.env | `postgresql+asyncpg://dershane_app:...`, yalnız kısıtlı rol |
+| `SECRET_KEY` | runtime.env | Oturum imzası. Değişirse herkes yeniden giriş yapar |
+| `FERNET_KEY` | runtime.env | T.C. kimlik numarası şifrelemesi |
+| `HMAC_INDEX_KEY` | runtime.env | T.C. kimlik numarası arama özeti |
+| `ENCRYPTION_KEY` | runtime.env | Telefon ve kurum posta parolası şifrelemesi |
+| `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_SERVER`, `MAIL_PORT`, `MAIL_FROM` | runtime.env | İsteğe bağlı sistem postası |
+| `MIGRATION_DATABASE_URL` | migrate.env | Tabloların sahibi olan yönetici rolü. Yalnız `migrate` alır |
+
+Var olan bir veritabanını taşıyorsanız **eski anahtarları aynen kullanın**. Yeni anahtarla eski şifreli alanlar açılmaz. `ENCRYPTION_KEY` daha önce hiç tanımlanmadıysa uygulama her açılışta geçici anahtar üretmiştir, o dönemde yazılan telefon ve posta parolaları kurtarılamaz ve yeniden girilmelidir.
+
+Parolada özel karakter varsa adres içinde URL kodlamasıyla yazın. Değerleri tek tırnak içine alın, yoksa Compose `$` işaretini yorumlar.
+
+## Kabuk hazırlığı
+
+Her yeni pencerede, proje kökünde önce bunu çalıştırın. Büyük harfli yer tutucuları doldurun, parola yazmayın.
+
+Kabuktaki değişkenler `--env-file` değerlerinin önüne geçer. Bu yüzden blok, çakışan bir değişken bulursa yalnız adını yazıp durur. Değişkeni kaldırıp yeni pencere açın.
+
+```powershell
+$run = $admin = $db = $null
+& {
+    $ErrorActionPreference = 'Stop'
+    if ($PSVersionTable.PSVersion -lt '7.4') { throw 'PowerShell 7.4 veya üstü gerekir.' }
+    if (-not (Test-Path compose.yaml)) { throw 'Proje kökünde çalıştırın.' }
+    $dirty = (Get-ChildItem env:).Name -match '^(SITE_ADDRESS|(MIGRATION_)?DATABASE_URL|SECRET_KEY|FERNET_KEY|HMAC_INDEX_KEY|ENCRYPTION_KEY|MAIL_\w+|COMPOSE_\w+)$'
+    if ($dirty) { throw "Kabukta tanımlı: $($dirty -join ', ')" }
+
+    $global:conf = Join-Path $HOME 'dershane-deploy'
+    $files = @('-f', 'compose.yaml')
+    if (Test-Path "$conf/compose.ca.yaml") {
+        $files += '-f', "$conf/compose.ca.yaml"
+        $env:PGSSLMODE = 'verify-full'
+        $env:PGSSLROOTCERT = "$conf/db-ca.crt"
+    }
+    if (Test-Path "$conf/compose.firebase.yaml") { $files += '-f', "$conf/compose.firebase.yaml" }
+
+    # Klasör zaten varsa veya izin ayarlanamazsa durur.
+    function global:New-PrivateDir($path) {
+        $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+        New-Item -ItemType Directory $path | Out-Null
+        if ($IsWindows) {
+            $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            icacls $path /inheritance:r /grant:r "*${sid}:(OI)(CI)F" | Out-Null
+        } else { chmod 700 $path }
+    }
+
+    $global:db = '-h', 'VERITABANI_SUNUCUSU', '-U', 'YONETICI', '-d', 'VERITABANI'
+    $global:admin = @('compose') + $files + @('--env-file', "$conf/runtime.env", '--env-file', "$conf/migrate.env")
+    $global:run = @('compose') + $files + @('--env-file', "$conf/runtime.env")
+}
+```
+
+Sonraki blokları teker teker çalıştırın. Blok hata verirse durur, nedeni çözmeden sonrakine geçmeyin. `config` komutunu `--quiet` olmadan çalıştırmayın, sırları ekrana yazar.
+
+## Yapılandırma dosyaları (yalnız yeni kurulum)
+
+Dosyalar deponun dışında durur ve yalnız dağıtım hesabı okuyabilir. Klasör izni ayarlanamazsa anahtar üretilmez. Sırlar yalnız bu dosyaya yazılır, ekrana veya kabuk değişkenine çıkmaz.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    if (-not $run) { throw 'Önce kabuk hazırlığını çalıştırın.' }
+    New-PrivateDir $conf
+
+    function New-Key {
+        $bytes = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+        [Convert]::ToBase64String($bytes).Replace('+', '-').Replace('/', '_')
+    }
+    $lines = @("SITE_ADDRESS=''", "DATABASE_URL=''")
+    $lines += 'SECRET_KEY', 'FERNET_KEY', 'HMAC_INDEX_KEY', 'ENCRYPTION_KEY' | ForEach-Object { "$_='$(New-Key)'" }
+    Set-Content "$conf/runtime.env" $lines -Encoding ascii
+    Set-Content "$conf/migrate.env" "MIGRATION_DATABASE_URL=''" -Encoding ascii
+}
+```
+
+Alan adını ve iki veritabanı adresini düzenleyiciyle doldurun. Anahtarların şifreli bir yedeğini veritabanı yedeğinden ayrı yerde saklayın.
+
+### Uzak PostgreSQL bağlantısı
+
+Sağlayıcının CA sertifikasını bağlayın ve iki adresin sonuna `?ssl=verify-full` ekleyin. Bu ayar sertifikayı ve sunucu adını doğrular, adresteki ad sertifikadakiyle aynı olmalı. Var olan `?ssl=require` kurulumları çalışmayı sürdürür, ama yalnız şifreler ve sunucunun kimliğini doğrulamaz.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+    if (-not $run) { throw 'Önce kabuk hazırlığını çalıştırın.' }
+    Copy-Item 'CA_DOSYASI' "$conf/db-ca.crt"
+    if (-not $IsWindows) { chmod 644 "$conf/db-ca.crt" }   # konteyner hesabı okuyabilmeli
+    Set-Content "$conf/compose.ca.yaml" @(
+        'services:'
+        '  api: &ca'
+        '    volumes:'
+        '      - type: bind'
+        "        source: '$conf/db-ca.crt'"
+        '        target: /home/dershane/.postgresql/root.crt'
+        '        read_only: true'
+        '  migrate: *ca'
+    )
+}
+```
+
+Ardından kabuk hazırlığını yeniden çalıştırın. `psql` ve `pg_dump` da aynı doğrulamayı kullanır.
+
+## İlk kurulum
+
+Yalnız boş veritabanı içindir, tablo bulursa durur. Dolu bir veritabanında önce yedek alın ve geçişi ayrı bir kopyada deneyin.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+    if (-not $run) { throw 'Önce kabuk hazırlığını çalıştırın.' }
+    $env:RELEASE = 'ILK_SURUM'   # örnek: 2026.12.30-1
+    docker @admin config --quiet
+    $tables = psql -X -tA @db -c "select count(*) from pg_tables where schemaname not in ('pg_catalog', 'information_schema')"
+    if ($tables -ne '0') { throw 'Veritabanı boş değil.' }
+    docker @run build
+    docker @admin run --rm migrate python -m alembic upgrade fb98e4a2173c
+}
+```
+
+[PRELAUNCH_CHECKLIST.md](../PRELAUNCH_CHECKLIST.md) içindeki PUBLIC izinleri ve `pg_hba.conf` maddelerini tamamlayın. Sonra rolü kurun. Betik `dershane_app` parolasını sorar ve rol zaten varsa durur. Aynı parola `DATABASE_URL` içinde olmalı.
+
+```powershell
+psql -X -v ON_ERROR_STOP=1 @db -f migrations/setup_runtime.sql
+```
+
+Betik `COMMIT` ile bittiyse devam edin. Şema güncel değilse `--check-heads` hata verir ve uygulama açılmaz.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+    if (-not $run) { throw 'Önce kabuk hazırlığını çalıştırın.' }
+    docker @admin run --rm migrate
+    docker @admin run --rm migrate python -m alembic current --check-heads
+    docker @run up -d --no-build --pull never
+}
+```
+
+## Güncelleme
+
+Yeni imajlar site açıkken derlenir. Veritabanı ve yüklemeler aynı ana ait olsun diye `api` yedekten önce durur. Her çalıştırma yeni bir yedek klasörü açar. `YONETICI` satır güvenliğini aşabilen bir rol olmalı, yoksa `pg_dump` hata verir.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+    if (-not $run) { throw 'Önce kabuk hazırlığını çalıştırın.' }
+    $old = 'CALISAN_SURUM'
+    $new = 'YENI_SURUM'
+    docker image inspect "dershane-api:$old" "dershane-web:$old" | Out-Null
+    docker volume inspect dershane_private_uploads | Out-Null
+    if (docker image ls -q --filter "reference=dershane-*:$new") { throw 'Bu etiket kullanılmış. Yeni bir sürüm adı verin.' }
+
+    $backup = Join-Path $HOME "dershane-backup/$(Get-Date -Format 'yyyyMMdd-HHmmss')-$([guid]::NewGuid().ToString('N'))"
+    New-PrivateDir $backup
+    try {
+        $env:RELEASE = $new
+        docker @admin config --quiet
+        docker @run build
+        docker @run stop api
+        pg_dump @db -Fc -f "$backup/db.dump"
+        docker run --rm --pull never --user 0 -v dershane_private_uploads:/from:ro -v "${backup}:/to" "dershane-api:$old" tar -czf /to/private_uploads.tgz -C /from .
+    } catch {
+        $env:RELEASE = $old
+        docker @run start api
+        throw
+    }
+    "Yedek: $backup"
+
+    docker @admin run --rm migrate
+    docker @admin run --rm migrate python -m alembic current --check-heads
+    docker @run up -d --no-build --pull never
+}
+```
+
+Derleme veya yedek başarısızsa eski `api` yeniden başlar ve şemaya dokunulmaz. Hata "Yedek:" satırından sonra çıktıysa `api` bilerek kapalı kalır. Nedeni çözün veya aşağıdaki geri dönüşe bakın.
+
+Yedekler kişisel veri içerir. Şifreleyip sunucu dışında da saklayın.
+
+## Geri dönüş
+
+Önceki `dershane-api` ve `dershane-web` imajlarını silmeyin, `docker image prune -a` kullanmayın.
+
+**Şema değişmediyse:**
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+    if (-not $run) { throw 'Önce kabuk hazırlığını çalıştırın.' }
+    $env:RELEASE = 'ESKI_SURUM'
+    docker image inspect "dershane-api:$env:RELEASE" "dershane-web:$env:RELEASE" | Out-Null
+    docker @run up -d --no-build --pull never
+}
+```
+
+**Şema değiştiyse:** Eski sürüm yeni şemayla çalışmayabilir. `alembic downgrade` yeni tablolardaki veriyi silebilir. Yedeği [recovery.md](recovery.md) ile yalıtılmış bir ortama geri yükleyip deneyin, sonra karar verin.
+
+## Sağlık denetimi
+
+| Adres | Anlamı | Yanıt |
+|---|---|---|
+| `/health` | Süreç istek alıyor. Veritabanına bakmaz | 200 |
+| `/ready` | Uygulama rolü veritabanında sorgu çalıştırabiliyor | 200, en geç yaklaşık 2 saniyede 503 |
+
+- İzleme aracını `/ready` adresine bağlayın, bekleme süresi 5 saniye olsun. 503 nedeni yanıtta yazmaz. `docker @run logs api` içindeki istek kaydında yalnız hata sınıfı (`error`) görünür.
+- Dolu bağlantı havuzu da 503 verir. Kesinti kimse sormadan başlayıp bittiyse ilk `/ready` eski bağlantıya rastlayıp bir kez 503 verebilir.
+- Konteyner denetimi `/health` kullanır. `unhealthy` yalnız durum bilgisidir, Compose konteyneri bu yüzden yeniden başlatmaz.
+- 200, e-posta veya push teslimini göstermez.
+
+## Bildirim teslim kanıtı
+
+Ayrı bir deneme ortamında, sentetik kurum ve size ait alıcılarla yapın. Geri yüklenmiş gerçek veriyle yapmayın. Otomatik testler dışarıya ileti göndermez, teslim kanıtı sayılmaz.
+
+**E-posta:** İki yol ayrıdır, ikisini de deneyin: kurumun kendi hesabı (Kurum Ayarları'ndaki deneme iletisi) ve `MAIL_*` sistem hesabı (parola sıfırlama). Uygulamadaki başarı mesajı yalnız posta sunucusunun iletiyi kabul ettiğini gösterir. Kanıt, iletinin alıcının gelen kutusunda görünmesi ve özgün başlıklarında alıcı sunucuya ait `Received` satırı ile SPF ve DKIM için `pass` sonucudur.
+
+**Push:** Google'ın kabul sayısı da teslim değildir, ayrıca bu kurulumun varsayılan kayıtlarında görünmez. Kanıt, bildirimin gerçek cihazda görünmesidir. Bunun için aynı Firebase projesine bağlı, cihaz anahtarını kaydeden bir mobil uygulama gerekir. Web arayüzü cihaz kaydetmez, bu yüzden mobil istemci hazır olana kadar bu madde **açık** kalır. İstemci hazır olunca sentetik öğrencinin ödevini eksik işaretleyin.
+
+Kanıta tarih, ortam, sürüm ve gizlenmiş alıcı yazın. Parola, cihaz anahtarı ve tam adres yazmayın.
+
+### Firebase dosyasını bağlama
+
+Varsayılan kurulum bu dosyayı bağlamaz ve push kapalıdır. Açmak için hizmet hesabı dosyasını depo dışındaki `$conf` klasörüne kopyalayın. Konteyner dosyayı salt okunur görür. Linux'ta konteyner hesabı (uid 10001) okuyabilsin diye dosya izni 644'tür, diğer kullanıcıları `$conf` klasörünün 700 izni engeller.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+    if (-not $run) { throw 'Önce kabuk hazırlığını çalıştırın.' }
+    Copy-Item 'HIZMET_HESABI_DOSYASI' "$conf/firebase.json"
+    if (-not $IsWindows) { chmod 700 $conf; chmod 644 "$conf/firebase.json" }
+    Set-Content "$conf/compose.firebase.yaml" @(
+        'services:'
+        '  api:'
+        '    environment:'
+        '      FIREBASE_CREDENTIALS_PATH: /run/firebase/service-account.json'
+        '    volumes:'
+        '      - type: bind'
+        "        source: '$conf/firebase.json'"
+        '        target: /run/firebase/service-account.json'
+        '        read_only: true'
+    )
+}
+```
+
+Kabuk hazırlığını yeniden çalıştırın, `$env:RELEASE` değerini çalışan sürüme ayarlayın ve `docker @run up -d --no-build --pull never` komutunu verin. Kapatmak için `compose.firebase.yaml` dosyasını silip aynı adımları yineleyin. Dosya sızarsa anahtarı Google Cloud'da iptal edin.
+
+## Kalıcılık
+
+- `private_uploads`: ödev PDF'leri ve logolar. `caddy_data`: sertifikalar. `docker compose down -v` ikisini de **siler**, kullanmayın.
+- İstek sayaçları `api` konteynerinin içinde, uygulama hesabının ev dizinindedir. Konteyner yenilenince sıfırlanır, bir dakikalık pencereler için bu yeterli.
+- `api` tek konteyner olarak kalmalı. Kopyalar sayaçları paylaşmaz.
+
+## Güven sınırı
+
+- API portu sunucuya açılmaz. Uvicorn `X-Forwarded-*` başlıklarına yalnız Caddy'nin sabit adresinden (`172.30.14.2`) gelince inanır. Bunu `*` veya bütün ağ yapmayın: başka biri istemci adresini ve HTTPS bilgisini uydurabilir.
+- Caddy istemcinin gönderdiği `X-Forwarded-*` değerlerini atar. Önüne CDN veya yük dengeleyici koyarsanız bu ayar yeniden tasarlanmalı.
+- Caddy başka sitelere izin veren `Access-Control-*` başlıklarını kaldırır. Farklı adresten çalışan bir web istemcisi bu kurulumla API yanıtlarını okuyamaz.
+- Adres korunur, çünkü API kurumu alan adından da bulur. Alan adının ilk parçası (`panel.example.com` için `panel`) başka bir kurumun koduyla aynı olmamalı.
+- HTTPS zorunluluğu alt alan adlarını da kapsar ve tarayıcıda bir yıl kalır. HTTPS sunmayan alt alan adınız varsa önce onu düzeltin.
+- Sırlar ortam değişkenidir, `docker inspect` çalıştırabilen herkes görür. Docker erişimini sınırlayın.
+
+## Doğrulama
+
+Yeni pencerede önce kabuk hazırlığını çalıştırın ve `$env:RELEASE` değerini çalışan sürüme ayarlayın. Her yanıtı tabloyla karşılaştırın.
+
+```powershell
+$site = 'https://ALAN_ADI'
+curl.exe -sSI "http://ALAN_ADI/"
+curl.exe -sSI -H 'Accept: text/html' "$site/"
+curl.exe -sSi "$site/"
+curl.exe -sSI "$site/assets/olmayan.js"
+curl.exe -sSi "$site/olmayan"
+curl.exe -sSi "$site/health"
+curl.exe -sSi "$site/ready"
+curl.exe -sSi -H 'Origin: https://baska.example' "$site/openapi.json" -o NUL -D -
+docker @run ps
+docker @run exec api id
+```
+
+Linux'ta `curl.exe` yerine `curl`, `NUL` yerine `/dev/null` yazın.
+
+| İstek | Beklenen |
+|---|---|
+| `http://` | HTTPS adresine yönlendirme |
+| `/`, Accept `text/html` | 200, HTML, `Cache-Control: no-cache`, güvenlik başlıkları |
+| `/`, Accept `*/*` veya JSON | 200, `{"status":"ok",...}` |
+| `/login` | 200, HTML |
+| `/assets/` altındaki gerçek dosya | 200, `immutable` |
+| Olmayan `/assets/*.js` | 404, HTML değil |
+| `/olmayan` | 404, JSON |
+| `/api/v1/olmayan`, oturumsuz | 403, JSON. Uygulama önce kurumu arar. Oturumla 404 |
+| `/health`, `/ready` | 200, JSON, `Cache-Control: no-store` |
+| `/docs`, `/redoc`, `/openapi.json` | 200 |
+| Başka `Origin` | `Access-Control-*` başlığı yok |
+| `api` satırı ve `id` | `healthy`, sunucuya açık port yok, uid 10001 |
+
+Tarayıcıda giriş yapın. `dershane_refresh` çerezi Secure, HttpOnly ve SameSite=Strict olmalı. Hem `/auth/login` hem `/api/v1/auth/login` için bakın. Bir PDF yükleyin, `docker @run up -d --no-build --pull never --force-recreate api` sonrasında yeniden indirin. Başka bir bilgisayardan 8000 portunun kapalı olduğunu denetleyin.
+
+## Doğrulanmayanlar
+
+Denenenler: 89 sabit Python paketinin tümü `uv` ile manylinux_2_36 x86_64, Python 3.14.7 ve yalnız hazır paket koşuluyla çözüldü. Compose config, Hadolint, `caddy validate` ve Windows'ta yerel Caddy HTTPS denendi.
+
+30–31.12.2026 denetimi, Windows'ta Docker olmadan, izole yerel PostgreSQL 17 kümeleri ve sentetik veriyle:
+
+- **Kurtarma:** `pg_dump -Fc` ve `pg_restore --single-transaction`, 27 tablonun satır sayıları, rol ve RLS denetimi, üç veri anahtarının doğru ve yanlış değerleri, alıcı bilgilerinin temizliği, iki PDF ve logonun SHA karşılaştırması, çapraz kurum erişiminde 404, Caddy üzerinden veritabanı kesintisi ve dönüşü geçti.
+- **CA doğrulaması:** 31.12.2026 tarihinde, ayrı geçici kümede, yerel CA ile uygulama rolü ve Alembic `ssl=verify-full` kullanarak bağlandı. Uygulama bağlantısı TLSv1.3 idi. Yanlış CA ve yanlış sunucu adı reddedildi.
+- **E-posta:** Yönetici deneme iletisi yalnız yerel TLS alıcısında görüldü. Bu, dış teslim kanıtı değildir.
+
+Docker daemon olmadığı için veya henüz sıra gelmediği için denenmeyenler:
+
+- İmaj derlemesi, Docker ağı, birim izinleri ve kalıcılığı, konteynerde `migrate` akışı.
+- Bu dosyadaki ve `recovery.md` içindeki PowerShell bloklarının birebir çalışması, CA dosyasının konteynere bağlanması.
+- Gerçek alan adıyla sertifika alma ve yenileme, HTTP/3 ve gerçek istemci adresinin sayaçlara ulaşması.
+- `recovery.md` içindeki Docker adımları ve sürüm geri dönüşü.
+- Konteyner sağlık denetimi, Firebase dosyasının bağlanması, gerçek dış e-posta ve push (FCM) teslimi.
+
+Bilinen sınırlar:
+
+- Push bildirimi varsayılan kurulumda kapalıdır. Hizmet hesabı dosyası imaja girmez, yalnız yukarıdaki ek dosyayla bağlanır.
+- Paketler sürümle sabittir, Python paketlerinde ayrıca özet denetimi yoktur.

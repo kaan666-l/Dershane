@@ -1,0 +1,96 @@
+# Kullanım: deploy/README.md. Her komutta --env-file verin, yoksa Compose bu klasördeki geliştirme .env dosyasını okur.
+name: dershane
+
+# API yalnız bu adresten gelen X-Forwarded-* başlıklarına güvenir.
+x-caddy-ip: &caddy_ip 172.30.14.2
+
+x-app-keys: &app_keys
+  SECRET_KEY: ${SECRET_KEY:?SECRET_KEY gerekli}
+  FERNET_KEY: ${FERNET_KEY:?FERNET_KEY gerekli}
+  HMAC_INDEX_KEY: ${HMAC_INDEX_KEY:?HMAC_INDEX_KEY gerekli}
+  # Verilmezse uygulama her açılışta yeni anahtar üretir, önceki telefon ve posta parolaları okunamaz.
+  ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY gerekli}
+
+services:
+  api:
+    build:
+      context: .
+      target: api
+    image: dershane-api:${RELEASE:?RELEASE gerekli}
+    environment:
+      <<: *app_keys
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL gerekli}
+      FORWARDED_ALLOW_IPS: *caddy_ip
+      # İsteğe bağlı. Tanımlanmayan değişken konteynere hiç geçmez.
+      MAIL_USERNAME:
+      MAIL_PASSWORD:
+      MAIL_SERVER:
+      MAIL_PORT:
+      MAIL_FROM:
+    volumes:
+      - private_uploads:/home/dershane/.dershane/private_uploads
+    networks: [app]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    # Yalnız süreci sınar ve durumu gösterir. Compose sağlıksız konteyneri yeniden başlatmaz. Veritabanı için /ready.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          from http.client import HTTPConnection
+          api = HTTPConnection("127.0.0.1", 8000, timeout=3)
+          api.request("GET", "/health")
+          raise SystemExit(api.getresponse().status != 200)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  web:
+    build:
+      context: .
+      target: web
+    image: dershane-web:${RELEASE:?RELEASE gerekli}
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?SITE_ADDRESS gerekli}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+    networks:
+      app:
+        ipv4_address: *caddy_ip
+    depends_on: [api]
+    restart: unless-stopped
+
+  # Yalnız elle çalışır. Yönetici adresi api servisine geçmez.
+  migrate:
+    profiles: [migration]
+    image: dershane-api:${RELEASE:?RELEASE gerekli}
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    environment:
+      <<: *app_keys
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
+      # Ayarlar modülü bu ad olmadan açılmaz. Boş kalırsa işlem bağlantı kurmadan durur.
+      DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
+    networks: [app]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  app:
+    ipam:
+      config:
+        - subnet: 172.30.14.0/28
+          gateway: 172.30.14.1
+          # Diğer konteynerler bu aralıktan adres alır, Caddy'nin adresini alamaz.
+          ip_range: 172.30.14.8/29
+
+volumes:
+  private_uploads:
+  caddy_data:
