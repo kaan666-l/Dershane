@@ -37,6 +37,7 @@ finish() {
 trap finish EXIT
 
 # Two database servers. The second one plays the computer that a backup is proved on.
+# The site gets a free local port from Docker instead of 80 and 443, which the machine may already use.
 database='postgres:17.12-bookworm@sha256:c971265bf9c7e0a53d124a8d1d08ec8ced4d51476eba8ae119301a925f8b83f5'
 owner=$(openssl rand -hex 16) application=$(openssl rand -hex 16)
 cat > "$work/servers.yaml" <<YAML
@@ -49,6 +50,8 @@ services:
   second:
     <<: *server
     ports: ["127.0.0.1:55433:5432"]
+  web:
+    ports: !override ["127.0.0.1::443"]
 YAML
 settings() {  # settings SERVER: which database the application uses
     {
@@ -68,11 +71,14 @@ wait_for() { for _ in $(seq 60); do "$@" > /dev/null 2>&1 && return; sleep 2; do
 use() {  # use VERSION: start this version and wait until it answers through the public address
     export RELEASE=$1
     compose up -d --no-build --pull never api web
+    local port
+    port=$(compose port web 443)  # A recreated container gets another port.
+    site=https://localhost:${port##*:}
     wait_for compose cp web:/data/caddy/pki/authorities/local/root.crt "$work/ca.crt"
-    wait_for curl -fsS --cacert "$work/ca.crt" https://localhost/ready
+    wait_for curl -fsS --cacert "$work/ca.crt" "$site/ready"
 }
 migrate() { RELEASE=$1 compose run --rm migrate python -m alembic "${@:2}"; }
-rehearsal() { "$work/venv/bin/python" deploy/rehearsal.py "$1" https://localhost "$work/ca.crt" "$work/state.json"; }
+rehearsal() { "$work/venv/bin/python" deploy/rehearsal.py "$1" "$site" "$work/ca.crt" "$work/state.json"; }
 backup() { "$work/venv/bin/python" deploy/backup.py "$@"; }
 
 step 'Araçlar ve iki sürümün imajları'
