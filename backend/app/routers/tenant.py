@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..core.throttle import get_remote_address, limiter
+from ..core.throttle import get_remote_address, hit
 from ..database import get_db_session
 from ..dependencies import CurrentUser, require_roles
 from ..models import Tenant, User, UserRole
@@ -256,7 +256,7 @@ async def test_mail(request: Request, user: User = Depends(manager), db: AsyncSe
     if request.query_params or await request.body() not in (b"", b"null", b"{}"):
         raise HTTPException(400, "Deneme iletisi yalnızca kendi hesabınıza gönderilebilir.")
     for scope in (get_remote_address(request), str(user.tenant_id)):
-        if not limiter.limiter.hit(RateLimitItemPerMinute(3), "test-email", scope):
+        if not await hit(RateLimitItemPerMinute(3), "test-email", scope):
             raise HTTPException(429, "Bir dakika içinde en fazla üç deneme yapabilirsiniz.")
     config = smtp_config(await db.get(Tenant, user.tenant_id))
     if not config:

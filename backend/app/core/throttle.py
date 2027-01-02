@@ -1,4 +1,9 @@
-"""SlowAPI fixed-window counters shared by workers on one host."""
+"""Fixed-window request counters.
+
+Workers on one host share a small file. Several servers share a table instead, with RATE_LIMIT_STORAGE=database.
+Limits are counted per client address, which Uvicorn takes from a header only when the trusted proxy sent it.
+"""
+import hmac
 import os
 import sqlite3
 from contextlib import closing
@@ -11,6 +16,13 @@ from limits import RateLimitItemPerMinute
 from limits.storage import Storage
 from slowapi import Limiter
 from slowapi.util import get_remote_address
+from sqlalchemy import case, delete, func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import create_async_engine
+from starlette.concurrency import run_in_threadpool
+
+from ..models.request_counter import RequestCounter as Counter
+from .config import settings
 
 
 class WorkerStorage(Storage):
@@ -62,13 +74,44 @@ class WorkerStorage(Storage):
 limiter = Limiter(key_func=get_remote_address, storage_uri="worker://", strategy="fixed-window")
 
 
+# A pool of its own: a request that already holds a connection never waits here for a second one from the same pool.
+# Every statement commits at once, so a request that fails later still counts.
+shared = create_async_engine(
+    settings.DATABASE_URL, isolation_level="AUTOCOMMIT", pool_size=2, max_overflow=3, pool_timeout=5,
+    hide_parameters=True, connect_args={"timeout": 5, "command_timeout": 5},
+) if settings.RATE_LIMIT_STORAGE == "database" else None
+
+
+async def add_request(key, seconds):
+    """Add one request to the shared counter and return the total. The database clock decides, not the server's."""
+    # Addresses and account numbers must not reach the database or its backups in a readable form.
+    digest = hmac.digest(settings.HMAC_INDEX_KEY.encode(), ("request:" + key).encode(), "sha256")
+    expires, over = func.now() + func.make_interval(0, 0, 0, 0, 0, 0, seconds), Counter.expires <= func.now()
+    row = insert(Counter).values(id=digest, hits=1, expires=expires)
+    async with shared.connect() as conn:
+        hits = await conn.scalar(row.on_conflict_do_update(index_elements=[Counter.id], set_=dict(
+            hits=case((over, 1), else_=Counter.hits + 1), expires=case((over, expires), else_=Counter.expires),
+        )).returning(Counter.hits))
+        if hits == 1:
+            old = select(Counter.id).where(over).limit(100).with_for_update(skip_locked=True)
+            await conn.execute(delete(Counter).where(Counter.id.in_(old)).execution_options(synchronize_session=False))
+    return hits
+
+
+async def hit(limit, *keys):
+    """Count one request and tell whether it is still within the limit."""
+    if shared:
+        return await add_request(limit.key_for(*keys), limit.get_expiry()) <= limit.amount
+    return await run_in_threadpool(limiter.limiter.hit, limit, *keys)
+
+
 def per_minute(count):
     """Use SlowAPI's strategy without its legacy asyncio decorator."""
     limit = RateLimitItemPerMinute(count)
 
-    def enforce(request: Request):
+    async def enforce(request: Request):
         route = request.scope["route"].path
-        if not limiter.limiter.hit(limit, get_remote_address(request), route):
+        if not await hit(limit, get_remote_address(request), route):
             raise HTTPException(429, "Çok fazla istek. Lütfen daha sonra tekrar deneyin.")
 
     return Depends(enforce)

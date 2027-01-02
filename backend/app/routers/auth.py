@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.audit import record
 from backend.app.core.config import settings
 from backend.app.core.jwt import create_access_token
-from backend.app.core.throttle import limiter, per_minute
+from backend.app.core.throttle import hit, per_minute
 from backend.app.database import bind_tenant, get_db_session
 from backend.app.dependencies import CurrentUser, require_roles
 from backend.app.models import Tenant, User, UserRole
@@ -100,10 +100,10 @@ class Reset(BaseModel):
     password: SecretStr
 
 
-def limit_recovery(email: str, step: str, count: int):
+async def limit_recovery(email: str, step: str, count: int):
     # Count every submitted address before lookup, including ambiguous or unknown accounts.
     key = sha256(email.strip().lower().encode()).hexdigest()
-    if not limiter.limiter.hit(RateLimitItemPerMinute(count), "password-reset", step, key):
+    if not await hit(RateLimitItemPerMinute(count), "password-reset", step, key):
         raise HTTPException(429, "Çok fazla istek. Lütfen daha sonra tekrar deneyin.")
 
 
@@ -148,7 +148,7 @@ async def login(request: Request, response: Response, data: UserLogin, db: Async
     if factor and factor.confirmed_at:
         if not data.second_code.strip():
             raise HTTPException(428, "Doğrulama uygulamanızdaki kodu girin.")
-        second_step.limit(user)
+        await second_step.limit(user)
         if not second_step.accept(user, factor, data.second_code):
             raise HTTPException(401, second_step.WRONG)
 
@@ -277,15 +277,15 @@ class RecoveryCodes(BaseModel):
     recovery_codes: list[str]
 
 
-def check_password(user: User, data: Password):
+async def check_password(user: User, data: Password):
     # An open session alone must not be enough to change how the account is protected.
-    second_step.limit(user)
+    await second_step.limit(user)
     if not verify_password(user.password_hash, data.password.get_secret_value()):
         raise HTTPException(400, "Şifre hatalı.")
 
 
 async def proven_factor(db: AsyncSession, user: User, data: PasswordAndCode):
-    check_password(user, data)
+    await check_password(user, data)
     factor = await second_step.factor_of(db, user)
     if not factor or not factor.confirmed_at:
         raise HTTPException(409, "İki adımlı doğrulama açık değil.")
@@ -311,7 +311,7 @@ async def second_step_state(response: Response, user: User = Depends(staff), db:
 @router.post("/second-step/start", response_model=SecondStepKey, responses=errors(400, 401, 403, 409, 429))
 async def start_second_step(data: Password, response: Response, user: User = Depends(staff),
                             db: AsyncSession = Depends(get_db_session)):
-    check_password(user, data)
+    await check_password(user, data)
     response.headers["Cache-Control"] = "no-store"
     return await second_step.begin(db, user, (await db.get(Tenant, user.tenant_id)).name)
 
@@ -319,7 +319,7 @@ async def start_second_step(data: Password, response: Response, user: User = Dep
 @router.post("/second-step/confirm", response_model=RecoveryCodes, responses=errors(400, 401, 403, 409, 429))
 async def confirm_second_step(request: Request, data: Code, response: Response, user: User = Depends(staff),
                               db: AsyncSession = Depends(get_db_session)):
-    second_step.limit(user)
+    await second_step.limit(user)
     factor = await second_step.factor_of(db, user)
     if not factor or factor.confirmed_at:
         raise HTTPException(409, "Kurulumu baştan başlatın.")
@@ -353,7 +353,7 @@ async def disable_second_step(data: PasswordAndCode, user: User = Depends(staff)
              dependencies=[per_minute(5)])
 async def forgot_password(request: Request, data: RecoveryRequest, tasks: BackgroundTasks,
                           db: AsyncSession = Depends(get_db_session)):
-    limit_recovery(data.email, "send", 3)
+    await limit_recovery(data.email, "send", 3)
     user = await lookup(db, data)
     config = system_smtp_config()
     if config and user and user.is_active:
@@ -367,7 +367,7 @@ async def forgot_password(request: Request, data: RecoveryRequest, tasks: Backgr
 @router.post("/password-reset/verify", response_model=ResetTicket, responses=errors(400, 429),
              dependencies=[per_minute(15)])
 async def verify_password_code(data: RecoveryCode, response: Response, db: AsyncSession = Depends(get_db_session)):
-    limit_recovery(data.email, "verify", 8)
+    await limit_recovery(data.email, "verify", 8)
     user = await lookup(db, data)
     token = await verify_reset_code(db, user, data.code.strip()) if user and user.is_active else None
     await db.commit()  # Commit the attempt counter or token rotation before sending the response.

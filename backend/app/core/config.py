@@ -6,6 +6,7 @@ Uygulama Ayarları (pydantic-settings) — `app/core/config.py`
 
 
 from functools import lru_cache
+from typing import Literal
 from zoneinfo import ZoneInfo
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -22,6 +23,9 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     # Arayüz API'den ayrı bir adreste açılıyorsa o adresler, virgülle. Aynı adresten sunulan kurulumda boş bırakılır.
     WEB_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    # İstek sayaçları. "file": tek sunucu, kendi diskinde. "database": birden çok sunucu aynı sayaçları kullanır.
+    RATE_LIMIT_STORAGE: Literal["file", "database"] = "file"
 
     # --- KVKK Alan-Bazlı Şifreleme (Fernet) ---
     FERNET_KEY: str

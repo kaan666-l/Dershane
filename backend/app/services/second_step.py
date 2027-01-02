@@ -12,7 +12,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import settings
-from ..core.throttle import limiter
+from ..core.throttle import hit
 from ..models import SecondFactor, User, UserRole
 
 STEP = 30
@@ -49,10 +49,10 @@ def new_recovery_codes(user: User, factor: SecondFactor) -> list[str]:
     return [code[:5] + "-" + code[5:] for code in codes]
 
 
-def limit(user: User):
+async def limit(user: User):
     """A six-digit code must not be guessable, even by someone who knows the password."""
     for item in (RateLimitItemPerMinute(10), RateLimitItemPerHour(20)):
-        if not limiter.limiter.hit(item, "second-step", str(user.id)):
+        if not await hit(item, "second-step", str(user.id)):
             raise HTTPException(429, "Çok fazla deneme yapıldı. Bir süre bekleyip tekrar deneyin.")
 
 

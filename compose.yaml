@@ -24,6 +24,8 @@ services:
       FORWARDED_ALLOW_IPS: *caddy_ip
       # Arayüz aynı adresten sunulur, başka adrese izin gerekmez. Boş değer geliştirme adreslerini de kapatır.
       WEB_ORIGINS: ""
+      # İkinci API sunucusu eklenince iki sunucuda da "database" olmalı. Bkz. deploy/README.md.
+      RATE_LIMIT_STORAGE: ${RATE_LIMIT_STORAGE:-file}
       # İsteğe bağlı. Tanımlanmayan değişken konteynere hiç geçmez.
       MAIL_USERNAME:
       MAIL_PASSWORD:
@@ -59,6 +61,8 @@ services:
     image: dershane-web:${RELEASE:?RELEASE gerekli}
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?SITE_ADDRESS gerekli}
+      # Birden çok API sunucusu boşlukla ayrılır.
+      API_UPSTREAM: ${API_UPSTREAM:-api:8000}
     ports:
       - "80:80"
       - "443:443"

@@ -14,6 +14,7 @@ from .teacher_note import TeacherNote, TeacherNoteRecipient
 from backend.app.models.device_token import DeviceToken
 from backend.app.models.second_factor import SecondFactor
 from backend.app.models.staff_scope import StaffScope
+from backend.app.models.request_counter import RequestCounter
 __all__ = [
     "TeacherNote",
     "TeacherNoteRecipient",
@@ -39,5 +40,6 @@ __all__ = [
     "HomeworkStatus",
     "DeviceToken",
     "SecondFactor",
-    "StaffScope"
+    "StaffScope",
+    "RequestCounter"
 ]

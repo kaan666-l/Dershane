@@ -30,7 +30,7 @@ from backend.app.routers.study_sessions import book_study_session
 from backend.app.routers.users import UserRoleUpdate, update_user_role
 from backend.app.schemas.staff_scope import ScopeInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
-from backend.app.services import account_grants, second_step, staff_scope, study_assignment
+from backend.app.services import account_grants, finance_reminders, second_step, staff_scope, study_assignment
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -41,7 +41,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("notifications", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("notifications", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -213,6 +213,17 @@ async def test_installment_is_collected_once(world):
     assert waited and winner[0] == 200
     assert loser == (409, "Bu taksit zaten tahsil edilmiş.")
     assert await world.rows("SELECT status::text, payment_provider_ref FROM installments") == [("PAID", "first")]
+
+
+async def test_two_servers_send_one_reminder(world):
+    """Every server scans on its own clock, so two scans of the same institution can meet."""
+    async def scanning(db):
+        await finance_reminders.scan(db, world.keys["t"], date(2030, 1, 10))
+
+    waited, *outcomes = await world.race(scanning, scanning)
+    assert waited and outcomes == [(200, ""), (200, "")]
+    assert await world.rows("SELECT user_id, stage FROM installment_reminders") == [(world.keys["manager"], "due")]
+    assert await world.rows("SELECT user_id, type::text FROM notifications") == [(world.keys["manager"], "REMINDER")]
 
 
 async def test_last_weekly_right_is_used_once(world):

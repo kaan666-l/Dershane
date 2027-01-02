@@ -25,6 +25,8 @@ Konteyner adımları geçici bir Linux sanal makinesinde denendi, gerçek bir su
 | `HMAC_INDEX_KEY` | runtime.env | T.C. kimlik numarası arama özeti |
 | `ENCRYPTION_KEY` | runtime.env | Telefon ve kurum posta parolası şifrelemesi |
 | `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_SERVER`, `MAIL_PORT`, `MAIL_FROM` | runtime.env | İsteğe bağlı sistem postası |
+| `RATE_LIMIT_STORAGE` | runtime.env | İsteğe bağlı. Tek sunucuda `file`, birden çok API sunucusunda `database` |
+| `API_UPSTREAM` | runtime.env | İsteğe bağlı. Birden çok API sunucusunda adresler, boşlukla ayrılır |
 | `MIGRATION_DATABASE_URL` | migrate.env | Tabloların sahibi olan yönetici rolü. Yalnız `migrate` alır |
 
 Var olan bir veritabanını taşıyorsanız **eski anahtarları aynen kullanın**. Yeni anahtarla eski şifreli alanlar açılmaz. `ENCRYPTION_KEY` daha önce hiç tanımlanmadıysa uygulama her açılışta geçici anahtar üretmiştir, o dönemde yazılan telefon ve posta parolaları kurtarılamaz ve yeniden girilmelidir.
@@ -43,7 +45,7 @@ $run = $admin = $db = $null
     $ErrorActionPreference = 'Stop'
     if ($PSVersionTable.PSVersion -lt '7.4') { throw 'PowerShell 7.4 veya üstü gerekir.' }
     if (-not (Test-Path compose.yaml)) { throw 'Proje kökünde çalıştırın.' }
-    $dirty = (Get-ChildItem env:).Name -match '^(SITE_ADDRESS|(MIGRATION_)?DATABASE_URL|SECRET_KEY|FERNET_KEY|HMAC_INDEX_KEY|ENCRYPTION_KEY|MAIL_\w+|COMPOSE_\w+)$'
+    $dirty = (Get-ChildItem env:).Name -match '^(SITE_ADDRESS|(MIGRATION_)?DATABASE_URL|SECRET_KEY|FERNET_KEY|HMAC_INDEX_KEY|ENCRYPTION_KEY|RATE_LIMIT_STORAGE|API_UPSTREAM|MAIL_\w+|COMPOSE_\w+)$'
     if ($dirty) { throw "Kabukta tanımlı: $($dirty -join ', ')" }
 
     $global:conf = Join-Path $HOME 'dershane-deploy'
@@ -282,8 +284,33 @@ Silinen satır sayısı 1 değilse `COMMIT` yerine `ROLLBACK` yazın. Kişi şif
 ## Kalıcılık
 
 - `private_uploads`: ödev PDF'leri ve logolar. `caddy_data`: sertifikalar. `docker compose down -v` ikisini de **siler**, kullanmayın.
-- İstek sayaçları `api` konteynerinin içinde, uygulama hesabının ev dizinindedir. Konteyner yenilenince sıfırlanır, bir dakikalık pencereler için bu yeterli.
-- `api` tek konteyner olarak kalmalı. Kopyalar sayaçları paylaşmaz.
+- İstek sayaçları `RATE_LIMIT_STORAGE=file` iken `api` konteynerinin içindedir ve konteyner yenilenince sıfırlanır. Bu kipte `api` tek konteyner olarak kalmalı, kopyalar sayaçları paylaşmaz ve sınırlar kopya sayısı kadar gevşer.
+- `RATE_LIMIT_STORAGE=database` iken sayaçlar veritabanındadır. Adresler okunur biçimde değil, `HMAC_INDEX_KEY` ile özetlenerek yazılır.
+
+## İkinci API sunucusu
+
+Oturumlar, iki adımlı doğrulama ve taksit hatırlatmaları zaten veritabanında tutulur. İkinci sunucudan önce üç şey ortak olmalı:
+
+1. **Ayarlar:** İki sunucuda aynı `RELEASE`, `DATABASE_URL` ve aynı anahtarlar kullanılır. Anahtarlar farklıysa oturumlar, şifreli alanlar ve sayaçlar tutmaz.
+2. **Sayaçlar:** `migrate` çalıştıktan sonra iki `runtime.env` dosyasına da `RATE_LIMIT_STORAGE=database` yazın.
+3. **Dosyalar:** `private_uploads` iki sunucuda da aynı ağ klasörüne bağlanır ve uid 10001 yazabilir. Ortak değilse ödev dosyası ve logo yalnız yüklendiği sunucuda açılır.
+
+Örnekte `10.0.0.11` Caddy'nin çalıştığı sunucunun, `10.0.0.12` ikinci sunucunun özel ağ adresidir. İkinci sunucuda yalnız `api` açılır:
+
+```yaml
+# compose.second.yaml
+services:
+  api:
+    ports: ["10.0.0.12:8000:8000"]
+    environment:
+      FORWARDED_ALLOW_IPS: 10.0.0.11
+```
+
+Birinci sunucunun `runtime.env` dosyasına `API_UPSTREAM='api:8000 10.0.0.12:8000'` yazıp `web` servisini yenileyin.
+
+- 8000 portunu güvenlik duvarında yalnız `10.0.0.11` adresine açın. İki sunucu arasındaki trafik şifreli değildir, özel ağ dışından geçirmeyin.
+- `FORWARDED_ALLOW_IPS` tek adres kalmalı. Geniş bir aralık, başkasının istemci adresi uydurup sınırları aşmasına izin verir.
+- Duran sunucunun adresini `API_UPSTREAM` değerinden çıkarın. Caddy onu kendiliğinden devre dışı bırakmaz.
 
 ## Güven sınırı
 
@@ -348,8 +375,11 @@ Denenenler: 89 sabit Python paketinin tümü `uv` ile manylinux_2_36 x86_64, Pyt
 
 02.01.2027: `btree_gist` bulunmayan bir PostgreSQL 17 kümesinde geçiş, tablo oluşturmadan açıklamalı hatayla durdu.
 
+02.01.2027: Aynı bilgisayarda iki ayrı API süreci, ayrı sayaç klasörleri, ortak veritabanı ve ortak dosya klasörüyle denendi. Giriş sınırı iki süreçte birlikte uygulandı, hatırlatma bir kez üretildi, birine yüklenen PDF diğerinden açıldı.
+
 Henüz denenmeyenler:
 
+- İki ayrı sunucu, ağ klasörü ve Caddy'nin birden çok `API_UPSTREAM` adresiyle çalışması.
 - Bu dosyadaki ve `recovery.md` içindeki PowerShell bloklarının birebir çalışması, CA dosyasının konteynere bağlanması.
 - Gerçek alan adıyla sertifika alma ve yenileme, HTTP/3 ve gerçek istemci adresinin sayaçlara ulaşması.
 - Önceki gerçek sürüme geri dönüş.
