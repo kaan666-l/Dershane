@@ -35,6 +35,12 @@ ROWS = {
         VALUES (:contract, :t, :u, 1, 1)""",
     "installments": """(id, tenant_id, contract_id, installment_number, amount, due_date, status)
         VALUES (:id, :t, :contract, 1, 1, current_date, 'UNPAID')""",
+    "installment_reminders": "(tenant_id, installment_id, user_id, stage) VALUES (:t, :id, :parent, 'due')",
+    "personal_exams": """(id, tenant_id, student_id, title, exam_date, topics)
+        VALUES (:id, :t, :u, 'RLS', current_date, '[]')""",
+    "teacher_notes": """(id, tenant_id, teacher_id, student_id, tags, body)
+        VALUES (:id, :t, :teacher, :u, '[]', 'Test')""",
+    "teacher_note_recipients": "(tenant_id, note_id, parent_id) VALUES (:t, :id, :parent)",
     "device_tokens": "(id, tenant_id, user_id, fcm_token) VALUES (:id, :t, :u, :name)",
     "homeworks": """(id, tenant_id, teacher_id, title, description, due_date)
         VALUES (:hw, :t, :teacher, 'Test', 'Test', now())""",

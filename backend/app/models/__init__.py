@@ -10,8 +10,11 @@ from .notification import Notification, NotificationType
 from .user import StudentProfile, TeacherProfile, Tenant, User, UserRole, StudentParent
 from .classroom import Classroom
 from .homework import Homework, HomeworkSubmission, HomeworkStatus
+from .teacher_note import TeacherNote, TeacherNoteRecipient
 from backend.app.models.device_token import DeviceToken
 __all__ = [
+    "TeacherNote",
+    "TeacherNoteRecipient",
     "Base",
     "TenantIsolatedMixin",
     "TimestampMixin",

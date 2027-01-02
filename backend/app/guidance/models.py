@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Date, DateTime, SmallInteger, func
+from sqlalchemy import CheckConstraint, Date, DateTime, SmallInteger, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import Uuid, ForeignKeyConstraint, Column, String, Text, ForeignKey, Float, Boolean, Enum as SQLEnum
 from sqlalchemy.orm import relationship
@@ -14,12 +14,8 @@ class RiskLevel(str, enum.Enum):
     HIGH = "HIGH"
     CRITICAL = "CRITICAL"
 
-class PracticeExam(TenantIsolatedMixin, Base):
-    __tablename__ = "practice_exams"
-    __table_args__ = (
-        ForeignKeyConstraint(["tenant_id", "student_id"], ["users.tenant_id", "users.id"]),
-    )
-    id = Column(Uuid, primary_key=True, default=uuid.uuid4)
+class ExamColumns:
+    id =Column(Uuid, primary_key=True, default=uuid.uuid4)
     student_id = Column(Uuid, nullable=False)
     title = Column(String(100), nullable=False)
     exam_date = Column(Date, nullable=False)
@@ -35,6 +31,23 @@ class PracticeExam(TenantIsolatedMixin, Base):
     def percent(self):
         total = sum(t["correct"] + t["wrong"] + t["blank"] for t in self.topics)
         return 100 * self.net / total
+
+
+class PracticeExam(ExamColumns, TenantIsolatedMixin, Base):
+    __tablename__ = "practice_exams"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "student_id"], ["users.tenant_id", "users.id"]),
+    )
+
+
+class PersonalExam(ExamColumns, TenantIsolatedMixin, Base):
+    """Uploaded by the student. Kept apart so that it never enters institution results or risk analysis."""
+    __tablename__ = "personal_exams"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "student_id"], ["users.tenant_id", "users.id"]),
+        UniqueConstraint("tenant_id", "student_id", "exam_date", "title", name="uq_personal_exams_student_exam"),
+        CheckConstraint("divisor IN (3, 4)", name="ck_personal_exams_divisor"),
+    )
 
 
 class StudentRiskLog(Base, TenantIsolatedMixin, TimestampMixin):
