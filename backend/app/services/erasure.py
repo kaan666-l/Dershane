@@ -147,7 +147,8 @@ async def obstacles(db, person):
         if await any_of("""SELECT FROM student_parents l JOIN users s ON s.tenant_id = l.tenant_id AND s.id = l.student_id
                 WHERE l.tenant_id = {t} AND l.parent_id = {p} AND NOT l.is_deleted AND s.is_active AND NOT s.is_deleted"""):
             found.append("Veli hâlâ kayıtlı bir öğrenciye bağlı. Önce öğrencinin bilgilerinden bağını kaldırın.")
-    elif await any_of("SELECT FROM class_schedules WHERE tenant_id = {t} AND teacher_id = {p}") or await any_of(
+    elif await any_of("""SELECT FROM class_schedules WHERE tenant_id = {t} AND teacher_id = {p}
+            AND (ends_on IS NULL OR ends_on > (now() AT TIME ZONE 'Europe/Istanbul')::date)""") or await any_of(
             "SELECT FROM study_sessions WHERE tenant_id = {t} AND teacher_id = {p} AND status <> 'CANCELLED' AND end_datetime > now()"):
         found.append("Bu kişinin ders programında veya gelecek etütlerinde kaydı var. Önce bunları devredin veya kaldırın.")
     return found

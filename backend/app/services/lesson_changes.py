@@ -13,7 +13,7 @@ from ..models.lesson_change import LessonChange as Change
 from ..schemas.institution import Hours, preferences
 from .attendance import member_join, participant_id
 from .lesson_attendance import hold
-from .lesson_days import at, dated, overlapping
+from .lesson_days import at, dated, in_force, not_over, overlapping, valid_on
 from .notification_service import notify
 from .parent_rights import rights
 from .planning import day_notes, full_name, in_class
@@ -78,7 +78,7 @@ async def affected(db, tenant):
 async def hour_of(db, tenant, lesson_id, origin):
     """The lesson and the change of that day, if there is one."""
     lesson = await db.scalar(select(Lesson).where(Lesson.tenant_id == tenant, Lesson.id == lesson_id))
-    if lesson is None or lesson.day_of_week != origin.weekday():
+    if lesson is None or not in_force(lesson, origin):
         raise HTTPException(404, "Ders bulunamadı. Sayfayı yenileyin.")
     return lesson, await db.scalar(select(Change).where(Change.tenant_id == tenant, Change.lesson_id == lesson_id, Change.day == origin))
 
@@ -132,7 +132,7 @@ async def free_teachers(db, tenant, lesson, origin, teacher, start, end, names, 
         db, tenant, midnight(day), midnight(day + timedelta(days=1)), Session.teacher_id.in_(names))}
     branches = dict((await db.execute(select(TeacherProfile.user_id, TeacherProfile.branch).where(
         TeacherProfile.tenant_id == tenant, TeacherProfile.is_deleted.is_(False)))).all())
-    weekly = (await db.scalars(select(Lesson).where(Lesson.tenant_id == tenant))).all()
+    weekly = (await db.scalars(select(Lesson).where(Lesson.tenant_id == tenant, valid_on(day)))).all()
     subject = lesson.subject.casefold()
     subjects = {(row.teacher_id, row.subject.casefold()) for row in weekly} | {(key, (value or "").casefold()) for key, value in branches.items()}
     classes = {(row.teacher_id, row.classroom_id) for row in weekly}
@@ -145,12 +145,13 @@ async def free_teachers(db, tenant, lesson, origin, teacher, start, end, names, 
     return sorted(free, key=lambda person: (not person["same_subject"], not person["knows_class"], person["hours"], person["name"]))
 
 
-async def working_hours(db, tenant):
+async def working_hours(db, tenant, lesson):
     """The hours of the institution. Until they are entered, the days and the hours of its own timetable are used."""
     prefs = await preferences(db, tenant)
     if "hours" in prefs:
         return Hours(**prefs["hours"])
-    weekly = (await db.execute(select(Lesson.day_of_week, Lesson.start_time, Lesson.end_time).where(Lesson.tenant_id == tenant))).all()
+    weekly = (await db.execute(select(Lesson.day_of_week, Lesson.start_time, Lesson.end_time).where(
+        Lesson.tenant_id == tenant, not_over(datetime.now(ISTANBUL).date())))).all() or [lesson]
     return Hours(days=sorted({row.day_of_week for row in weekly}), start=f"{min(row.start_time for row in weekly):%H:%M}",
                  end=f"{max(row.end_time for row in weekly):%H:%M}")
 
@@ -167,7 +168,7 @@ async def free_slots(db, tenant, lesson, origin, teacher, length):
     busy = {(hour.start, hour.end) for hour in hours if teacher == hour.teacher_id or lesson.classroom_id == hour.room_id}
     busy |= {(row.start, row.end) for row in sessions}
     _, closed, leaves = await calendar_data(db, tenant, {teacher}, begin, finish)
-    rule, found = await working_hours(db, tenant), []
+    rule, found = await working_hours(db, tenant, lesson), []
     for day in (first + timedelta(days=offset) for offset in range(SEARCH)):
         near = [hour for hour in hours if hour.room_id == lesson.classroom_id and hour.day == day]
         start, last, free = at(day, time.fromisoformat(rule.start)), at(day, time.fromisoformat(rule.end)), []

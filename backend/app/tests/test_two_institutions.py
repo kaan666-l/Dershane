@@ -119,6 +119,7 @@ class House:
             await do("MUDUR", "PUT", "/class-schedules/attendance", json=[
                 dict(mark, lesson_id=own["lesson_id"], day=LESSON_DAY, student_id=student)])
         await do("MUDUR", "PUT", f"/class-schedules/{own['lesson_id']}/days/{NEXT_LESSON}", json=dict(action="cancel"))
+        await do("MUDUR", "POST", "/class-schedules/draft", json=dict(copy_of=NEXT_LESSON))
         for action, room in (("paused", None), ("continue", own["classroom_id"])):
             await do("MUDUR", "POST", "/users/students/term", json=dict(student_ids=[people["KARDES"]], action=action, classroom_id=room))
         await do("MUDUR", "POST", "/holidays/", json=dict(name="Kapalı", **interval("2031-02-03")))
@@ -207,7 +208,7 @@ async def street(monkeypatch, pdf_store):
 
 
 # The value of a parameter when it is not an id.
-PLAIN = dict(day=DAY, start=DAY, days=7, extension="csv", q="ikiz", number="0", count_number="2", start_datetime=f"{DAY}T11:00:00+03:00",
+PLAIN = dict(day=DAY, start=DAY, starts_on=NEXT_LESSON, days=7, extension="csv", q="ikiz", number="0", count_number="2", start_datetime=f"{DAY}T11:00:00+03:00",
              end_datetime=f"{DAY}T12:00:00+03:00", expected_start=f"{DAY}T09:00:00+03:00")
 # {user_id} is a student in most operations. These are about staff.
 STAFF = {"/users/{user_id}/scope", "/users/{user_id}/role", "/users/{user_id}/second-step", "/users/{user_id}/sessions"}
@@ -267,6 +268,9 @@ BODIES = {
     ("put", "/class-schedules/attendance"): [lambda o: [dict(lesson_id=o["lesson_id"], day=LESSON_DAY, student_id=o["student_id"],
                                                              status="present")]],
     ("put", "/class-schedules/{lesson_id}/days/{day}"): [lambda o: dict(action="change", teacher_id=o["teacher_id"])],
+    ("put", "/class-schedules/draft"): [lambda o: dict(version=1, lessons=[dict(
+        lesson_id=o["lesson_id"], teacher_id=o["teacher_id"], classroom_id=o["classroom_id"], subject="Fen", day_of_week=1,
+        start_time="09:00", end_time="10:00")])],
     ("post", "/availability/"): [lambda o: dict(teacher_id=o["teacher_id"], day_of_week=3, start_time="09:00", end_time="10:00")],
     ("post", "/holidays/teacher-leaves"): [lambda o: dict(teacher_id=o["teacher_id"], **interval("2031-03-03"))],
     ("post", "/class-schedules/"): [lambda o: dict(teacher_id=o["teacher_id"], classroom_id=o["classroom_id"], subject="Fen",
@@ -315,6 +319,16 @@ def id_fields(schema):
     return found
 
 
+def sent_ids(body):
+    """The same names in a body that is sent."""
+    found = set()
+    for row in body if isinstance(body, list) else [body]:
+        for name, value in row.items():
+            deep = isinstance(value, list) and value and isinstance(value[0], dict)
+            found |= sent_ids(value) if deep else {name} if ANY_ID.search(json.dumps(value)) else set()
+    return found
+
+
 def requests(method, path, operation):
     """Each way to call the operation, as a function of the records it should name."""
     content = operation.get("requestBody", {}).get("content", {})
@@ -328,8 +342,7 @@ def requests(method, path, operation):
     own = Own({name: str(uuid4()) for name in ("student_id", "parent_id", "teacher_id", "classroom_id", "session_id", "sibling", "person_id",
                                             "lesson_id", "payment_id", "request_id")})
     sent = [body(own) for body in bodies]
-    named = {name for body in sent for row in (body if isinstance(body, list) else [body]) for name, value in row.items()
-             if ANY_ID.search(json.dumps(value))}
+    named = set().union(*map(sent_ids, sent))
     assert named == wanted, f"{method} {path}: add a body with {wanted - named} to BODIES"
     return [lambda o, body=body: dict(json=body(o)) for body in bodies] or [lambda o: dict(json={})]
 

@@ -24,7 +24,7 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 200
+OPERATIONS = 206
 EMPTY = {
     ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
     ("post", "/auth/second-step/disable"), ("delete", "/users/{user_id}/second-step"),
@@ -32,6 +32,7 @@ EMPTY = {
     ("post", "/auth/logout"), ("post", "/auth/reset-password"), ("post", "/auth/verify-email"),
     ("delete", "/availability/{record_id}"), ("delete", "/class-schedules/{lesson_id}"),
     ("put", "/class-schedules/{lesson_id}/days/{day}"), ("delete", "/class-schedules/{lesson_id}/days/{day}"),
+    ("delete", "/class-schedules/draft"),
     ("delete", "/holidays/{holiday_id}"), ("delete", "/holidays/teacher-leaves/{leave_id}"),
     ("delete", "/users/{user_id}"), ("patch", "/users/{user_id}/reactivate"),
     ("patch", "/users/{user_id}/parents/{parent_id}"), ("delete", "/users/{user_id}/parents/{parent_id}"),
@@ -54,7 +55,7 @@ ACCEPTED = {("post", "/auth/forgot-password"), ("post", "/auth/request-verificat
 CREATED = {("post", path) for path in (
     "/auth/register", "/users/", "/users/students/import", "/users/link-parent", "/study-sessions/book",
     "/study-sessions/assign", "/availability/", "/availability/upload-document/{teacher_id}", "/holidays/",
-    "/holidays/teacher-leaves", "/notifications/device-token", "/class-schedules/", "/classrooms/", "/homeworks/",
+    "/holidays/teacher-leaves", "/notifications/device-token", "/class-schedules/", "/class-schedules/draft", "/classrooms/", "/homeworks/",
     "/homeworks/with-attachment", "/my-exams/", "/teacher-notes/", "/teacher-notes/{note_id}/study-request", "/consents/",
     "/data-requests/", "/data-requests/mine", "/enrolments/students/{student_id}", "/users/{user_id}/login-code",
     "/candidates/", "/candidates/{candidate_id}/register",
@@ -213,7 +214,7 @@ async def test_calendar_bodies_are_unchanged(portal, same):
     created = await same(api, "POST", "/class-schedules/", 201, json=lesson)
     row, = await same(api, "GET", "/class-schedules/")
     assert row == dict(lesson, id=created["id"], classroom="A", teacher="Account 4 Test",
-                       start_time="17:00:00", end_time="18:00:00")
+                       start_time="17:00:00", end_time="18:00:00", starts_on=None, ends_on=None)
 
     holiday = dict(name="Gezi", **interval("2024-06-05"))
     assert (await same(api, "POST", "/holidays/", 201, json=holiday))["holiday_name"] == "Gezi"

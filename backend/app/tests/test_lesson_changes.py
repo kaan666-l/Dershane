@@ -178,7 +178,7 @@ async def test_an_hour_moves_only_where_everybody_is_free(school, now):
     assert (await api.delete(f"/class-schedules/{lesson}")).status_code == 204  # The timetable changes, the roll stays.
     kept = [row for row in (await api.get(LESSONS, params=dict(day=TUESDAY))).json() if row["status"]]
     assert [(row["subject"], row["status"]) for row in kept] == [("Fizik", "absent")]
-    assert not await read(conn, tenant, "SELECT 1 FROM lesson_changes")
+    assert moved in await week(api)  # It was held on that day, so the calendar still tells it.
 
 
 async def test_a_cancelled_hour_is_gone_for_one_week(school, now):

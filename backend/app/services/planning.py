@@ -11,7 +11,7 @@ from ..models.homework import Homework, HomeworkStatus, HomeworkSubmission as Su
 from ..models.user import StudentProfile, TeacherProfile
 from ..schemas.institution import Hours, preferences
 from .attendance import LEGACY, member_join, participant_id, roster_query
-from .lesson_days import dated
+from .lesson_days import dated, not_over
 from .study_assignment import active_users, pending_query
 from .study_calendar import ISTANBUL, calendar_data, conflict, official_days
 
@@ -108,7 +108,7 @@ async def timeline(db, tenant, first_day, days):
     items.sort(key=lambda i: (i["start_datetime"], i["end_datetime"], i["subject"], i["id"]))
     teachers = [dict(id=row.id, name=full_name(row.first_name, row.last_name), branch=row.branch,
                      coach=row.role == UserRole.OGRENCI_KOCU, has_hours=bool(windows.get(row.id))) for row in staff]
-    return items, teachers, closed, await db.scalar(select(exists().where(Lesson.tenant_id == tenant)))
+    return items, teachers, closed, await db.scalar(select(exists().where(Lesson.tenant_id == tenant, not_over(first_day))))
 
 
 async def own_lessons(db, actor):

@@ -337,10 +337,17 @@ async def test_a_mark_outlives_the_timetable_and_the_class(school):
     await write(conn, tenant, "UPDATE student_profiles SET classroom_id = NULL WHERE user_id = :u", u=ids[2])
     assert {row["student_id"] for row in (await api.get(LESSONS, params=dict(day=MONDAY))).json()} == {ids[2], ids[6]}
     assert (await api.delete("/class-schedules/" + lesson)).status_code == 204
-    row, = (await api.get(LESSONS, params=dict(day=MONDAY))).json()
-    assert (row["student_id"], row["subject"], row["status"], row["classroom"]) == (ids[2], "Fizik", "absent", "11-B")
-    await mark(api, lesson, ids[6], "present", 404)
+    rows = {row["student_id"]: row for row in (await api.get(LESSONS, params=dict(day=MONDAY))).json()}
+    assert rows.keys() == {ids[2], ids[6]}  # The lesson was held that day, so the roll is still complete.
+    row = rows[ids[2]]
+    assert (row["subject"], row["status"], row["classroom"]) == ("Fizik", "absent", "11-B")
     await mark(api, lesson, ids[2], "excused", reason="Rapor getirdi")
+    # Without the lesson the mark still tells what it was about.
+    await write(conn, tenant, "DELETE FROM class_schedules WHERE id = :l", l=lesson)
+    row, = (await api.get(LESSONS, params=dict(day=MONDAY))).json()
+    assert (row["student_id"], row["subject"], row["status"], row["classroom"]) == (ids[2], "Fizik", "excused", "11-B")
+    await mark(api, lesson, ids[6], "present", 404)
+    await mark(api, lesson, ids[2], "excused", reason="Rapor getirdi, kontrol edildi")
     await login(2)
     assert [(item["subject"], item["status"]) for item in (await api.get(REPORT)).json()["lessons"]] == [("Fizik", "excused")]
 

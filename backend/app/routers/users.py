@@ -327,7 +327,7 @@ def audit_title(path):
         ("/users/{user_id}", "Hesabı pasifleştirme"), ("users", "Kullanıcı"), ("attendance", "Yoklama"), ("study-sessions", "Etüt"),
         ("homeworks", "Ödev"), ("smtp-settings", "E-posta gönderimi"), ("test-email", "Test e-postası"),
         ("logo", "Kurum logosu"), ("tenants", "Kurum ayarları"), ("finance", "Finans"),
-        ("guidance", "Rehberlik"), ("availability", "Müsaitlik"), ("holidays", "Tatil"), ("/days/", "Tek günlük ders değişikliği"), ("class-schedules", "Ders programı"),
+        ("guidance", "Rehberlik"), ("availability", "Müsaitlik"), ("holidays", "Tatil"), ("/days/", "Tek günlük ders değişikliği"), ("class-schedules/draft", "Yeni program taslağı"), ("class-schedules", "Ders programı"),
         ("classrooms", "Derslik"), ("notifications", "Bildirim"), ("auth", "Hesap güvenliği"),
     ):
         if key in path:

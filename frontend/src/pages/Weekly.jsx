@@ -2,21 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import Badge from '../components/Badge';
 import Button from '../components/Button';
 import ConfirmDialog from '../components/ConfirmDialog';
-import Input from '../components/Input';
 import Segments from '../components/Segments';
 import api from '../services/api';
+import { addDays, formatDay, today } from '../services/calendarLayout';
 import { DEMO_NAME, demoLessons } from '../services/demoSchedule';
 import { reasonOf } from '../services/schoolLanguage';
 import { getAssignmentOptions } from '../services/studySessionService';
+import LessonFields, { lessonMessages, missingField } from './LessonFields';
 import LessonWeek from './LessonWeek';
+import TimetableDraft from './TimetableDraft';
 
 const weekdays = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
 const field = 'mt-1 w-full min-w-0 rounded-xl border border-slate-500/30 px-3 py-2 bg-transparent';
-const lessonMessages = {
-  subject: 'Dersin adını yazın.',
-  start_time: 'Başlangıç saatini kontrol edin.',
-  end_time: 'Ders bitişi başlangıçtan sonra olmalı.',
-};
 const iso = d => d.toISOString().slice(0, 10);
 
 function weekOf(date) {
@@ -25,22 +22,32 @@ function weekOf(date) {
   return weekdays.map((_, i) => iso(new Date(d.getTime() + i * 86400000)));
 }
 
+const about = {
+  week: 'Haftanın gerçekte yapılacak dersleri. Saatler Türkiye saatidir.',
+  plan: 'Bu dersler her hafta tekrar eder. Tek bir günü değiştirmek için Haftanın dersleri bölümünü kullanın.',
+  draft: 'Yeni programı hazırlayın, neyi değiştireceğini görün ve başlayacağı günü seçin.',
+};
+
 // Öğrenci ve veli yalnız tarihli haftayı görür. Müdür ve öğretmen her hafta tekrar eden programı da düzenler.
+// Yeni programı yalnız müdür hazırlar.
 export default function Weekly({ me, childId, dark, openCalendar }) {
   const staff = ['MUDUR', 'OGRETMEN'].includes(me.role);
   const [view, setView] = useState('week');
+  const [published, setPublished] = useState('');
+  const open = next => { setPublished(''); setView(next); };
   return <section className="space-y-5">
     <header className="space-y-3">
       <div><h1 className="text-2xl font-bold">{me.role === 'OGRETMEN' ? 'Programım' : 'Ders Programı'}</h1>
-        <p className="text-sm text-ink-muted">{view === 'week' ? 'Haftanın gerçekte yapılacak dersleri. Saatler Türkiye saatidir.'
-          : 'Bu dersler her hafta tekrar eder. Tek bir günü değiştirmek için Haftanın dersleri bölümünü kullanın.'}</p></div>
-      {staff && <Segments label="Program görünümü" value={view} options={[['week', 'Haftanın dersleri'], ['plan', 'Sabit program']]} onChange={setView} />}
+        <p className="text-sm text-ink-muted">{about[view]}</p></div>
+      {staff && <Segments label="Program görünümü" value={view} options={[['week', 'Haftanın dersleri'], ['plan', 'Sabit program'], ...(me.role === 'MUDUR' ? [['draft', 'Yeni program']] : [])]} onChange={open} />}
     </header>
-    {view === 'week' ? <LessonWeek me={me} childId={childId} openCalendar={openCalendar} /> : <Plan me={me} dark={dark} />}
+    {view === 'week' && <LessonWeek me={me} childId={childId} openCalendar={openCalendar} />}
+    {view === 'plan' && <Plan me={me} dark={dark} note={published} />}
+    {view === 'draft' && <TimetableDraft onPublished={text => { setPublished(text); setView('plan'); }} />}
   </section>;
 }
 
-function Plan({ me, dark }) {
+function Plan({ me, dark, note }) {
   const teaching = me.role === 'OGRETMEN';
   const [date, setDate] = useState(() => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }));
   const week = weekOf(date);
@@ -48,11 +55,12 @@ function Plan({ me, dark }) {
   const [data, setData] = useState(null);
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(note);
   const [error, setError] = useState('');
   const [invalid, setInvalid] = useState('');
   const [removing, setRemoving] = useState(null);
   const heading = useRef(null);
+  useEffect(() => { if (note) heading.current.focus(); }, [note]);
   const [room, setRoom] = useState('');
   const [sample, setSample] = useState(false);
   const card = dark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
@@ -92,8 +100,8 @@ function Plan({ me, dark }) {
     setMessage('');
     setError('');
     setInvalid('');
-    if (!values.subject.trim()) return reject(form, 'subject');
-    if (values.start_time >= values.end_time) return reject(form, 'end_time');
+    const missing = missingField(values);
+    if (missing) return reject(form, missing);
     setBusy(true);
     try {
       await api.post('/class-schedules/', values);
@@ -118,7 +126,6 @@ function Plan({ me, dark }) {
     }
   }
 
-  const fieldError = name => invalid === name && lessonMessages[name];
   // Örnek yalnız gerçek program tamamen boşken seçilebilir ve kayıt oluşturmaz.
   const canSample = data?.lessons?.length === 0;
   const demo = canSample && sample;
@@ -127,7 +134,7 @@ function Plan({ me, dark }) {
   return <div className="space-y-5">
     {removing && <ConfirmDialog title="Dersi kaldır" confirmLabel="Dersi kaldır" onConfirm={() => remove(removing.id)}
       onClose={() => setRemoving(null)} onDone={() => finish('Ders kaldırıldı.')}>
-      {`${weekdays[removing.day_of_week]} ${removing.start_time.slice(0, 5)} – ${removing.end_time.slice(0, 5)} ${removing.subject} dersi (${removing.classroom}) haftalık programdan kaldırılsın mı?`}
+      {`${weekdays[removing.day_of_week]} ${removing.start_time.slice(0, 5)} – ${removing.end_time.slice(0, 5)} ${removing.subject} dersi (${removing.classroom}) haftalık programdan kaldırılsın mı? Yapılmış dersler ve yoklamalar kalır.`}
     </ConfirmDialog>}
     <header className="flex flex-wrap items-center justify-between gap-3">
       <h2 ref={heading} tabIndex={-1} className="focus-ring text-lg font-semibold">Her hafta tekrar eden dersler</h2>
@@ -151,18 +158,7 @@ function Plan({ me, dark }) {
           {!data.rooms.length || !data.teachers.length ? <p className="pt-3 text-sm">Önce kurumda bir öğretmen ve derslik tanımlanmalı.</p> :
             <form className="mt-4 grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3 text-sm" onSubmit={add}
               onChange={() => { setInvalid(''); setError(''); }}>
-              <Input label="Ders" name="subject" maxLength={200} required error={fieldError('subject')} />
-              <Input label="Sınıf" name="classroom_id" required>
-                {data.rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-              </Input>
-              <Input label="Öğretmen" name="teacher_id" required>
-                {data.teachers.map(t => <option key={t.id} value={t.id}>{t.first_name} {t.last_name}</option>)}
-              </Input>
-              <Input label="Gün" name="day_of_week">
-                {weekdays.map((label, i) => <option key={label} value={i}>{label}</option>)}
-              </Input>
-              <Input label="Başlangıç" name="start_time" type="time" required error={fieldError('start_time')} />
-              <Input label="Bitiş" name="end_time" type="time" required error={fieldError('end_time')} />
+              <LessonFields rooms={data.rooms} teachers={data.teachers} invalid={invalid} />
               {error && <p role="alert" className="col-span-full font-medium text-danger">{error}</p>}
               <div className="col-span-full flex justify-end">
                 <Button type="submit" variant="primary" aria-disabled={busy}>{busy ? 'Kaydediliyor…' : 'Dersi kaydet'}</Button>
@@ -185,6 +181,8 @@ function Plan({ me, dark }) {
               {rows.map(r => <div key={r.id} className="flex flex-wrap gap-x-4 gap-y-1 text-sm items-center">
                 <span className="tabular-nums font-semibold">{r.start_time.slice(0, 5)} – {r.end_time.slice(0, 5)}</span>
                 <strong>{r.subject}</strong><span>{r.classroom} · {r.teacher}</span>
+                {r.starts_on > today() && <Badge tone="accent">{formatDay(r.starts_on)} günü başlıyor</Badge>}
+                {r.ends_on && <Badge tone="warn">Son gün {formatDay(addDays(r.ends_on, -1))}</Badge>}
                 {!demo && <button type="button" className="focus-ring ml-auto text-rose-700 in-[.scheme-dark]:text-rose-300 text-xs" disabled={busy}
                   aria-label={`Kaldır · ${r.subject}, ${label} ${r.start_time.slice(0, 5)}`} onClick={() => { setMessage(''); setRemoving(r); }}>Kaldır</button>}
               </div>)}

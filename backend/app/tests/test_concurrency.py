@@ -28,7 +28,7 @@ from backend.app.models.etut import ClassSchedule
 from backend.app.models.staff_scope import StaffScope
 from backend.app.models.user import StudentProfile
 from backend.app.routers import users
-from backend.app.routers.class_schedules import LessonInput, add_lesson
+from backend.app.routers.class_schedules import add_lesson
 from backend.app.routers.study_sessions import book_study_session
 from backend.app.routers.users import UserRoleUpdate, update_user_role
 from backend.app.schemas.attendance import LessonItem
@@ -38,7 +38,8 @@ from backend.app.schemas.lesson_change import HourChange
 from backend.app.schemas.staff_scope import ScopeInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
 from backend.app.schemas.term import TermChange
-from backend.app.services import account_grants, candidates, data_requests, enrolment, finance_reminders, lesson_attendance, lesson_changes, second_step, staff_scope, student_import, student_papers, study_assignment, terms
+from backend.app.schemas.timetable import DraftInput, Publish, WeeklyLesson
+from backend.app.services import account_grants, candidates, data_requests, enrolment, finance_reminders, lesson_attendance, lesson_changes, second_step, staff_scope, student_import, student_papers, study_assignment, terms, timetables
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -49,7 +50,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("lesson_changes", "student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("timetable_drafts", "lesson_changes", "student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -204,7 +205,7 @@ def booking(world, teacher, student, hour=9):
 
 def teaching(world, teacher, room):
     async def work(db):
-        await add_lesson(LessonInput(
+        await add_lesson(WeeklyLesson(
             teacher_id=world.keys[teacher], classroom_id=world.keys[room], subject="Ders",
             day_of_week=study_day().weekday(), start_time=time(9), end_time=time(10)), person(world, "manager"), db)
     return work
@@ -444,7 +445,7 @@ async def test_two_managers_send_the_same_list(world):
 
 async def test_two_people_mark_the_same_hour(world):
     """The first mark of a student has no row to lock. The second person waits, sees it, and must explain a change."""
-    lesson = await world.once(lambda db: add_lesson(LessonInput(
+    lesson = await world.once(lambda db: add_lesson(WeeklyLesson(
         teacher_id=world.keys["teacher"], classroom_id=world.keys["home"], subject="Fizik", day_of_week=0,
         start_time=time(9), end_time=time(10)), person(world, "manager"), db))
 
@@ -520,6 +521,38 @@ async def test_one_teacher_is_not_given_two_lessons_at_once(world):
     waited, winner, loser = await world.race(give(lessons[0]), give(lessons[1], start_datetime=same_hour))
     assert waited and winner[0] == 200 and loser == (409, "Eş Zamanlı bu saatte home sınıfında Fizik dersinde.")
     assert await world.rows("SELECT lesson_id FROM lesson_changes") == [(lessons[0],)]
+
+
+async def test_one_new_timetable_begins(world):
+    """Two managers open a draft at once and publish it at once. A booking that waited sees the new lessons."""
+    manager, day = person(world, "manager"), datetime.now(ISTANBUL).date() + timedelta(days=7)
+    while day in official_days(day.year, "public"):
+        day += timedelta(days=1)
+
+    async def start(db):
+        await timetables.start(db, manager, None)
+
+    async def publish(db):
+        await timetables.publish(db, manager, Publish(version=2, starts_on=day))
+
+    async def add(db):
+        await add_lesson(lesson, manager, db)
+
+    waited, winner, loser = await world.race(start, start)
+    assert waited and winner[0] == 200 and loser == (409, "Zaten bir taslak var. Görmek için sayfayı yenileyin.")
+    lesson = WeeklyLesson(teacher_id=world.keys["teacher"], classroom_id=world.keys["home"], subject="Fizik", day_of_week=day.weekday(),
+                          start_time=time(9), end_time=time(10))
+    await world.once(lambda db: timetables.write(db, manager, DraftInput(version=1, lessons=[lesson.model_dump()])))
+    waited, winner, loser = await world.race(publish, publish)
+    assert waited and winner[0] == 200 and loser == (404, "Taslak bulunamadı. Sayfayı yenileyin.")
+    assert await world.rows("SELECT subject, starts_on, ends_on FROM class_schedules") == [("Fizik", day, None)]
+
+    lesson.start_time, lesson.end_time = time(11), time(12)
+    await world.once(lambda db: timetables.start(db, manager, day))
+    await world.once(lambda db: timetables.write(db, manager, DraftInput(version=1, lessons=[lesson.model_dump()])))
+    waited, winner, loser = await world.race(publish, add)
+    assert waited and winner[0] == 200 and loser == (409, "Öğretmen veya derslik bu saatte dolu.")
+    assert await world.rows("SELECT start_time, starts_on, ends_on FROM class_schedules") == [(time(11), day, None)]
 
 
 async def test_two_managers_take_the_same_paper(world):

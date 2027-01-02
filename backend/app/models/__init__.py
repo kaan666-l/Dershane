@@ -22,6 +22,7 @@ from backend.app.models.enrolment import EnrolmentFile
 from backend.app.models.candidate import Candidate, CandidateEvent
 from backend.app.models.class_stay import ClassStay
 from backend.app.models.lesson_change import LessonChange
+from backend.app.models.timetable_draft import TimetableDraft
 from backend.app.models.student_paper import StudentPaper
 from backend.app.models.lesson_attendance import AttendanceCorrection, LessonMark
 __all__ = [

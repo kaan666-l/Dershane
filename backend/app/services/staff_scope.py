@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 from sqlalchemy import and_, delete, func, or_, select, true, union, union_all
 
+from ..core.config import APP_TZ
 from ..models import StudentProfile, User, UserRole
 from ..models.classroom import Classroom
 from ..models.etut import (
@@ -16,9 +17,14 @@ from ..models.etut import (
     member_join, participant_id,
 )
 from ..models.staff_scope import StaffScope as Scope
+from .lesson_days import valid_on
 
 LIMITED = (UserRole.OGRETMEN, UserRole.REHBERLIKCI, UserRole.OGRENCI_KOCU)
 SESSION_DAYS = 30
+
+
+def today():
+    return datetime.now(APP_TZ).date()
 
 
 def links(tenant, *only):
@@ -36,7 +42,7 @@ def links(tenant, *only):
         select(Scope.staff_id.label("staff"), Classroom.id.label("room"), Classroom.name.label("name")).join(
             Classroom, and_(Classroom.id == Scope.classroom_id, room)).where(Scope.tenant_id == tenant),
         select(Lesson.teacher_id, Classroom.id, Classroom.name).join(
-            Classroom, and_(Classroom.id == Lesson.classroom_id, room)).where(Lesson.tenant_id == tenant),
+            Classroom, and_(Classroom.id == Lesson.classroom_id, room)).where(Lesson.tenant_id == tenant, valid_on(today())),
         select(Scope.staff_id, Scope.classroom_id, Scope.class_branch).where(
             Scope.tenant_id == tenant, Scope.class_branch.is_not(None)),
     ).cte("classes")
@@ -93,7 +99,7 @@ async def require_students(db, actor, ids):
 async def require_class(db, teacher, classroom_id):
     """Teachers add lessons only to classes they already have. Otherwise a lesson would open any class to them."""
     lesson = select(Lesson.id).where(
-        Lesson.tenant_id == teacher.tenant_id, Lesson.teacher_id == teacher.id, Lesson.classroom_id == classroom_id)
+        Lesson.tenant_id == teacher.tenant_id, Lesson.teacher_id == teacher.id, Lesson.classroom_id == classroom_id, valid_on(today()))
     name = select(Classroom.name).where(
         Classroom.tenant_id == teacher.tenant_id, Classroom.id == classroom_id).scalar_subquery()
     chosen = select(Scope.id).where(Scope.tenant_id == teacher.tenant_id, Scope.staff_id == teacher.id, or_(
@@ -125,7 +131,7 @@ async def read(db, tenant, staff_id):
     await staff_member(db, tenant, staff_id)
     rows = (await db.scalars(select(Scope).where(Scope.tenant_id == tenant, Scope.staff_id == staff_id))).all()
     lessons = await db.scalars(select(Classroom.name).join(Lesson, Lesson.classroom_id == Classroom.id).where(
-        Lesson.tenant_id == tenant, Lesson.teacher_id == staff_id, Classroom.tenant_id == tenant,
+        Lesson.tenant_id == tenant, Lesson.teacher_id == staff_id, valid_on(today()), Classroom.tenant_id == tenant,
         Classroom.is_deleted.is_(False)).distinct().order_by(Classroom.name))
     return dict(everyone=any(row.everyone for row in rows), lessons=lessons.all(),
                 classroom_ids=[row.classroom_id for row in rows if row.classroom_id],

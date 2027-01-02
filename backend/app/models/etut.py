@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime, time
+from datetime import date, datetime, time
 from typing import Optional
 
 from sqlalchemy import (
@@ -46,9 +46,12 @@ class ClassSchedule(TenantIsolatedMixin, Base):
     start_time: Mapped[time] = mapped_column(Time)
     end_time: Mapped[time] = mapped_column(Time)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    starts_on: Mapped[date | None]  # Empty for a lesson that was added to the timetable directly.
+    ends_on: Mapped[date | None]    # The first day without the lesson.
 
     __table_args__ = (
         CheckConstraint("day_of_week BETWEEN 0 AND 6 AND start_time < end_time"),
+        CheckConstraint("starts_on < ends_on", name="ck_class_schedules_days"),
         ForeignKeyConstraint(["tenant_id", "classroom_id"], ["classrooms.tenant_id", "classrooms.id"]),
         ForeignKeyConstraint(["tenant_id", "teacher_id"], ["users.tenant_id", "users.id"]),
     )
