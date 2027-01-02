@@ -21,10 +21,10 @@ INVENTORY = {
         suggestion="contract", tables=("student_parents",)),
     "lessons": dict(
         title="Ders, etüt ve yoklama", people="Öğrenci ve öğretmen",
-        data="Program, bulunduğu sınıflar, etüt ve görüşmeler, katılım durumu, yoklama notu",
+        data="Program, bulunduğu sınıflar, etüt ve görüşmeler, sırada beklediği dolu saatler, katılım durumu, yoklama notu",
         purpose="Eğitimi planlamak, devamsızlığı izlemek ve veliye bildirmek",
         readers=f"{STAFF}, {OWN}",
-        suggestion="contract", tables=("class_schedules", "study_sessions", "study_session_students", "lesson_marks", "attendance_corrections", "class_stays")),
+        suggestion="contract", tables=("class_schedules", "study_sessions", "study_session_students", "study_waits", "lesson_marks", "attendance_corrections", "class_stays")),
     "education": dict(
         title="Ödev, deneme, not ve başarı uyarısı", people="Öğrenci",
         data="Ödev ve teslim dosyaları, deneme sonuçları, öğretmen notları, başarı düşüşü uyarıları ve çözüm notları",

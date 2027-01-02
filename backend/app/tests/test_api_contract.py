@@ -24,7 +24,7 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 206
+OPERATIONS = 212
 EMPTY = {
     ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
     ("post", "/auth/second-step/disable"), ("delete", "/users/{user_id}/second-step"),
@@ -32,7 +32,7 @@ EMPTY = {
     ("post", "/auth/logout"), ("post", "/auth/reset-password"), ("post", "/auth/verify-email"),
     ("delete", "/availability/{record_id}"), ("delete", "/class-schedules/{lesson_id}"),
     ("put", "/class-schedules/{lesson_id}/days/{day}"), ("delete", "/class-schedules/{lesson_id}/days/{day}"),
-    ("delete", "/class-schedules/draft"),
+    ("delete", "/class-schedules/draft"), ("post", "/study-sessions/waiting"), ("delete", "/study-sessions/waiting/{wait_id}"),
     ("delete", "/holidays/{holiday_id}"), ("delete", "/holidays/teacher-leaves/{leave_id}"),
     ("delete", "/users/{user_id}"), ("patch", "/users/{user_id}/reactivate"),
     ("patch", "/users/{user_id}/parents/{parent_id}"), ("delete", "/users/{user_id}/parents/{parent_id}"),
@@ -54,7 +54,7 @@ CLOSED = {("post", FINANCE + "/pay-installment/{installment_id}"), ("post", FINA
 ACCEPTED = {("post", "/auth/forgot-password"), ("post", "/auth/request-verification")}
 CREATED = {("post", path) for path in (
     "/auth/register", "/users/", "/users/students/import", "/users/link-parent", "/study-sessions/book",
-    "/study-sessions/assign", "/availability/", "/availability/upload-document/{teacher_id}", "/holidays/",
+    "/study-sessions/assign", "/study-sessions/waiting/{wait_id}/accept", "/availability/", "/availability/upload-document/{teacher_id}", "/holidays/",
     "/holidays/teacher-leaves", "/notifications/device-token", "/class-schedules/", "/class-schedules/draft", "/classrooms/", "/homeworks/",
     "/homeworks/with-attachment", "/my-exams/", "/teacher-notes/", "/teacher-notes/{note_id}/study-request", "/consents/",
     "/data-requests/", "/data-requests/mine", "/enrolments/students/{student_id}", "/users/{user_id}/login-code",

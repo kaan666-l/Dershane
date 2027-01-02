@@ -36,6 +36,8 @@ ROWS = {
     "class_schedules": """(id, tenant_id, classroom_id, teacher_id, subject, day_of_week, start_time, end_time)
         VALUES (:id, :t, :room, :teacher, 'Test', 1, '09:00', '10:00')""",
     "lesson_changes": "(id, tenant_id, lesson_id, day, actor_id, changed_at) VALUES (:id, :t, :id, current_date, :u, now())",
+    "study_waits": """(id, tenant_id, student_id, teacher_id, subject, start_datetime, end_datetime)
+        VALUES (:id, :t, :u, :teacher, 'Test', now(), now() + interval '1 hour')""",
     "timetable_drafts": "(id, tenant_id, lessons, actor_id, updated_at) VALUES (:id, :t, '[]', :u, now())",
     "student_profiles": "(user_id, tenant_id, classroom_id) VALUES (:u, :t, :room)",
     "teacher_profiles": "(user_id, tenant_id, branch) VALUES (:teacher, :t, 'Test')",

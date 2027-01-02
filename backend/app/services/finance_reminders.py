@@ -22,6 +22,7 @@ from ..schemas.institution import Finance
 from .notification_service import create_notification
 from .parent_rights import rights
 from .planning import full_name
+from . import study_waits
 
 logger = logging.getLogger(__name__)
 INTERVAL = 15 * 60
@@ -106,15 +107,15 @@ async def refresh(db, tenant):
 
 
 async def run_periodically():
-    """Refresh the institutions this process already knows, each in its own tenant-bound session."""
+    """Refresh the institutions this process already knows, each in its own tenant-bound session. Study hours whose offer
+    ended go to the next student in the line at the same time."""
     while True:
         await asyncio.sleep(60)
-        for tenant, scanned in list(last_scan.items()):
-            if monotonic() - scanned < INTERVAL:
-                continue
+        for tenant in list(last_scan):
             try:
                 async with database.AsyncSessionLocal() as db:
                     await database.bind_tenant(db, tenant)
-                    await refresh(db, tenant)
+                    await refresh(db, tenant)  # Returns at once when a request did the scan. The line of a study hour does not wait for it.
+                    await study_waits.sweep(db, tenant)
             except Exception as exc:
-                logger.error("Düzenli taksit taraması tamamlanamadı. Hata sınıfı: %s", type(exc).__name__)
+                logger.error("Düzenli tarama tamamlanamadı. Hata sınıfı: %s", type(exc).__name__)

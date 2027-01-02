@@ -324,7 +324,7 @@ def audit_title(path):
         ("privacy", "Aydınlatma metni"), ("/consents", "Açık rıza"), ("/data-requests", "Kişisel veri başvurusu"),
         ("students/term", "Dönem değişikliği"), ("/papers", "Öğrenci belgesi"), ("/enrolments", "Kayıt ve ayrılma dosyası"), ("/candidates", "Aday öğrenci"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"), ("/parents", "Veli bağlantısı"),
         ("emergency-contact", "Acil durum kişisi"), ("student-number", "Öğrenci numarası"),
-        ("/users/{user_id}", "Hesabı pasifleştirme"), ("users", "Kullanıcı"), ("attendance", "Yoklama"), ("study-sessions", "Etüt"),
+        ("/users/{user_id}", "Hesabı pasifleştirme"), ("users", "Kullanıcı"), ("attendance", "Yoklama"), ("study-sessions/waiting", "Etüt sırası"), ("study-sessions", "Etüt"),
         ("homeworks", "Ödev"), ("smtp-settings", "E-posta gönderimi"), ("test-email", "Test e-postası"),
         ("logo", "Kurum logosu"), ("tenants", "Kurum ayarları"), ("finance", "Finans"),
         ("guidance", "Rehberlik"), ("availability", "Müsaitlik"), ("holidays", "Tatil"), ("/days/", "Tek günlük ders değişikliği"), ("class-schedules/draft", "Yeni program taslağı"), ("class-schedules", "Ders programı"),

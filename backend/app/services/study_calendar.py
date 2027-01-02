@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select
 
 from ..models.etut import StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member
+from ..models.study_wait import StudyWait as Wait
 from ..models.user import StudentProfile
 from ..schemas.institution import Hours, preferences
 from ..models import TeacherAvailability, TeacherLeave, TenantHoliday, User, UserRole
@@ -146,6 +147,10 @@ async def openings(db, tenant, teacher, day, days, room=None, student=None):
     intervals.extend(await db.execute(select(Session.start_datetime, Session.end_datetime).where(
         Session.tenant_id == tenant, Session.is_deleted.is_(False), Session.status != State.CANCELLED,
         Session.start_datetime < last, Session.end_datetime > first, or_(*conditions))))
+    # A free hour that is kept for a student in its line is open to that student only.
+    kept = select(Wait.start_datetime, Wait.end_datetime).where(
+        Wait.tenant_id == tenant, Wait.teacher_id == teacher, Wait.outcome.is_(None), Wait.offered_until > datetime.now(ISTANBUL))
+    intervals.extend(await db.execute(kept.where(Wait.student_id != student) if student else kept))
     intervals.extend((lesson.start, lesson.end) for lesson in await dated(db, tenant, day, days)
                      if lesson.teacher_id == teacher or lesson.room_id in rooms)
     prefs = await preferences(db, tenant)

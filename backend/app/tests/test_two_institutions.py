@@ -31,6 +31,7 @@ ROLES = ("MUDUR", "OGRETMEN", "OGRENCI_KOCU", "REHBERLIKCI", "OGRENCI", "VELI")
 ANY_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 DAY = "2024-06-03"  # A Monday.
 LESSON_DAY = "2024-06-04"
+FREE_DAY = "2031-02-17"  # A Monday that has not come.
 NEXT_LESSON = (datetime.now(APP_TZ) + timedelta(days=8 - datetime.now(APP_TZ).weekday())).date().isoformat()  # Next Tuesday.
 CANDIDATE = dict(first_name="Ece", last_name="Aday", phone="0555 000 11 22", source="web")
 # These answers also tell when or how often something was asked, and the public search lists every institution that chose
@@ -120,6 +121,10 @@ class House:
                 dict(mark, lesson_id=own["lesson_id"], day=LESSON_DAY, student_id=student)])
         await do("MUDUR", "PUT", f"/class-schedules/{own['lesson_id']}/days/{NEXT_LESSON}", json=dict(action="cancel"))
         await do("MUDUR", "POST", "/class-schedules/draft", json=dict(copy_of=NEXT_LESSON))
+        taken = interval(FREE_DAY, "16:00", "17:00")
+        await do("MUDUR", "POST", "/study-sessions/assign", json=dict(teacher_id=teacher, student_id=people["KARDES"], subject="Optik", **taken))
+        await do("OGRENCI", "POST", "/study-sessions/waiting", json=dict(teacher_id=teacher, subject="Optik", start_datetime=taken["start_datetime"]))
+        own["wait_id"] = (await do("OGRENCI", "GET", "/study-sessions/waiting"))[0]["id"]
         for action, room in (("paused", None), ("continue", own["classroom_id"])):
             await do("MUDUR", "POST", "/users/students/term", json=dict(student_ids=[people["KARDES"]], action=action, classroom_id=room))
         await do("MUDUR", "POST", "/holidays/", json=dict(name="Kapalı", **interval("2031-02-03")))
@@ -268,6 +273,7 @@ BODIES = {
     ("put", "/class-schedules/attendance"): [lambda o: [dict(lesson_id=o["lesson_id"], day=LESSON_DAY, student_id=o["student_id"],
                                                              status="present")]],
     ("put", "/class-schedules/{lesson_id}/days/{day}"): [lambda o: dict(action="change", teacher_id=o["teacher_id"])],
+    ("post", "/study-sessions/waiting"): [lambda o: dict(teacher_id=o["teacher_id"], subject="Fen", start_datetime=f"{FREE_DAY}T16:00:00+03:00")],
     ("put", "/class-schedules/draft"): [lambda o: dict(version=1, lessons=[dict(
         lesson_id=o["lesson_id"], teacher_id=o["teacher_id"], classroom_id=o["classroom_id"], subject="Fen", day_of_week=1,
         start_time="09:00", end_time="10:00")])],

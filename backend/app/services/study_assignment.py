@@ -2,13 +2,14 @@ from datetime import datetime, time, timedelta
 from types import SimpleNamespace
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from ..models import User, UserRole
 from ..models.classroom import Classroom
 from ..models.etut import StudySession as Session, StudySessionStudent as Member, StudySessionStatus as State
+from ..models.study_wait import StudyWait as Wait
 from ..models.user import StudentProfile
 from ..schemas.study import StudyAssignment, StudySessionCreate
 from .attendance import member_join, participant_id
@@ -103,12 +104,23 @@ async def validate_slot(db, tenant, payload, ids, *, coaching=False, moving=None
     if await db.scalar(select(Session.id).outerjoin(Member, member_join).where(
         *scope, Session.start_datetime < end, Session.end_datetime > start, or_(*conflicts)).limit(1)):
         raise HTTPException(400, "Öğretmen, öğrenci veya derslik bu saatte başka bir etütte.")
+    if await db.scalar(select(Wait.id).where(
+        Wait.tenant_id == tenant, Wait.teacher_id == payload.teacher_id, Wait.student_id.not_in(ids), Wait.outcome.is_(None),
+        Wait.offered_until > datetime.now(ISTANBUL), Wait.start_datetime < end, Wait.end_datetime > start).limit(1)):
+        raise HTTPException(409, "Bu saat bekleme listesindeki öğrenciye ayrıldı. Başka bir saat seçin.")
     monday = datetime.combine(local.date() - timedelta(days=local.weekday()), time.min, tzinfo=ISTANBUL)
     if await db.scalar(select(participant_id).select_from(Session).outerjoin(Member, member_join).where(
         *scope, participant_id.in_(ids), Session.start_datetime >= monday,
         Session.start_datetime < monday + timedelta(days=7),
     ).group_by(participant_id).having(func.count() >= rules.weekly).limit(1)):
         raise HTTPException(400, "Öğrencinin haftalık etüt kotası doldu.")
+
+
+async def settle(db, tenant, session, ids):
+    """Whoever has the hour now does not wait for it any longer, however the hour was given."""
+    await db.execute(update(Wait).where(
+        Wait.tenant_id == tenant, Wait.teacher_id == session.teacher_id, Wait.student_id.in_(ids), Wait.outcome.is_(None),
+        Wait.start_datetime < session.end_datetime, Wait.end_datetime > session.start_datetime).values(outcome="taken"))
 
 
 async def book(db, tenant, student_id, payload: StudySessionCreate):
@@ -126,6 +138,7 @@ async def book(db, tenant, student_id, payload: StudySessionCreate):
         await db.flush()
     except IntegrityError as exc:
         raise HTTPException(400, "Bu zaman aralığı doldu. Lütfen farklı bir saat deneyin.") from exc
+    await settle(db, tenant, session, [student_id])
     coaches = (await advisers(db, tenant, [student_id], [UserRole.OGRENCI_KOCU]))[student_id]
     for coach in coaches:
         await create_notification(db, tenant, coach, "Onay Bekleyen Yeni Etüt",
@@ -172,6 +185,7 @@ async def assign(db, actor, payload: StudyAssignment):
         await db.flush()
         if not payload.student_id:
             db.add_all(Member(tenant_id=tenant, session_id=session.id, student_id=i) for i in ids)
+        await settle(db, tenant, session, ids)
         recipients = set(ids) | ({session.teacher_id} - {actor.id})
         await notify(db, tenant, "session", recipients, "Görüşme planlandı" if coaching else "Etüt planlandı",
                      f"{session.subject} · {session.start_datetime.astimezone(ISTANBUL):%d.%m.%Y %H:%M}",

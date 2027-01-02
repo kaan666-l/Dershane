@@ -357,6 +357,7 @@ export default function InstitutionSettings({ dark, me, staff, dirtyRef, updateM
           {number('minutes', 'Varsayılan etüt süresi (dakika)', 'Yeni etütlerde bitiş saati otomatik önerilir. 30–120 dakika.', 30, 120)}
           {number('weekly', 'Haftalık etüt ve koçluk hakkı', 'Bir öğrencinin bir haftada alabileceği toplam randevu.', 1, 50)}
           {number('cancellation', 'İptal için en az süre (saat)', 'Müdür dışındaki kişiler bu süre içinde iptal edemez.', 0, 168)}
+          {number('offer', 'Boşalan saati ayırma süresi (saat)', 'Boşalan etüt saati sıradaki öğrenciye bu kadar süre ayrılır, sonra sonrakine geçer.', 1, 72)}
           {number('absences', 'Devamsızlık uyarısı', 'Bu kadar yok kaydında sorumlu ekibe haber verilir.', 1, 100)}
           <label className="font-semibold sm:col-span-2">Sınav Net Hesabı
             <select className={input} value={d.divisor} onChange={e => change({ divisor: Number(e.target.value) })}>

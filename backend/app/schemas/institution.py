@@ -51,6 +51,7 @@ class Rules(SettingsInput):
     minutes: int = Field(45, ge=30, le=120)
     weekly: int = Field(10, ge=1, le=50)
     cancellation: int = Field(2, ge=0, le=168)
+    offer: int = Field(12, ge=1, le=72)  # Hours for which a free study hour is kept for the first one in its line.
     absences: int = Field(3, ge=1, le=100)
     divisor: Literal[3, 4] = 4
     high: int = Field(15, ge=1, le=100)

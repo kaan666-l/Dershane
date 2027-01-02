@@ -4,7 +4,7 @@ from base64 import b64encode
 from contextlib import asynccontextmanager, suppress
 from hashlib import sha256
 
-from backend.app.routers import auth, availability, candidates, class_schedules, classrooms, consents, dashboard, data_requests, enrolments, holidays, homework, notifications, parent, student_papers, study_sessions, teacher_notes, tenant, terms
+from backend.app.routers import auth, availability, candidates, class_schedules, classrooms, consents, dashboard, data_requests, enrolments, holidays, homework, notifications, parent, student_papers, study_sessions, study_waits, teacher_notes, tenant, terms
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -140,7 +140,7 @@ app.include_router(portal_router)
 # Geçerli adresler /api/v1 altındadır. Aynı yönlendiriciler eski istemciler için kök yollarda da açık kalır.
 # Kök yolların kaldırılması ayrı karardır, kullanımını core/api_usage.py ölçer.
 for router in (
-    auth.router, users.router, study_sessions.router, availability.router, holidays.router, notifications.router,
+    auth.router, users.router, study_waits.router, study_sessions.router, availability.router, holidays.router, notifications.router,
     classrooms.router, class_schedules.router, dashboard.router, parent.router, homework.router, tenant.router,
     personal_exams_router, teacher_notes.router, consents.router, data_requests.router, enrolments.router, candidates.router, terms.router, student_papers.router,
 ):

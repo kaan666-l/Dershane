@@ -319,6 +319,8 @@ async def test_the_copy_holds_what_is_kept(portal):
         VALUES (gen_random_uuid(), :t, :s, '0a1b2c3d', 'Öğrenim belgesi', '', 'received', :m, now())"""), dict(t=tenant, s=ids[2], m=ids[1]))
     await conn.execute(text("""INSERT INTO class_stays (id, tenant_id, student_id, class_name, started_at, ended_at, outcome, actor_id)
         VALUES (gen_random_uuid(), :t, :s, '11-B', '2025-09-01', '2026-06-15', 'moved', :m)"""), dict(t=tenant, s=ids[2], m=ids[1]))
+    await conn.execute(text("""INSERT INTO study_waits (id, tenant_id, student_id, teacher_id, subject, start_datetime, end_datetime, outcome)
+        VALUES (gen_random_uuid(), :t, :s, :o, 'Optik', '2026-05-04 14:00+03', '2026-05-04 15:00+03', 'missed')"""), dict(t=tenant, s=ids[2], o=ids[0]))
     await scope(conn, None)
     item = (await api.get("/api/v1/finance/contracts", headers=manager)).json()[0]["installments"][0]
     paid = dict(payment_method="BANK_TRANSFER", provider_ref="D-5")
@@ -328,10 +330,11 @@ async def test_the_copy_holds_what_is_kept(portal):
     assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
     book = load_workbook(BytesIO(answer.content))
     sheets = {sheet.title: [[cell.value for cell in row] for row in sheet] for sheet in book}
-    assert set(sheets) == {"Kimlik", "Neden tutuluyor", "Veli bağları", "Etüt ve yoklama", "Önceki sınıflar", "Ders yoklaması", "Yoklama düzeltmeleri", "Ödevler",
+    assert set(sheets) == {"Kimlik", "Neden tutuluyor", "Veli bağları", "Etüt ve yoklama", "Beklediği saatler", "Önceki sınıflar", "Ders yoklaması", "Yoklama düzeltmeleri", "Ödevler",
                            "Denemeler", "Öğretmen notları",
                            "Taksitler", "Tahsilatlar", "Aday görüşmeleri", "Belgeler", "Kayıt ve ayrılma dosyası", "Bildirimler", "Başvurular", "İşlemler", "Hesap olayları"}
     assert ["Ad soyad", "Account 2 Test"] in sheets["Kimlik"]
+    assert [row[3:] for row in sheets["Beklediği saatler"]] == [["Konu", "Son durum"], ["Optik", "Ayrılan süre doldu"]]
     assert any(row[0] == "Sözleşme ve taksitler" and row[4:] == ["Kanun gereği", "Ayrıldıktan sonra 10 yıl"] for row in sheets["Neden tutuluyor"])
     assert sheets["Ödevler"][1][0] == "'=1+1" and sheets["Ödevler"][1][2] == "Eksik"
     assert sheets["Denemeler"][1][3:] == ["Fizik", 5, 1, 0] and "Yok" in sheets["Etüt ve yoklama"][1]

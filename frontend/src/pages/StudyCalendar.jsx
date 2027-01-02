@@ -13,6 +13,7 @@ import { addDays, addMonths, cardLines, clock, dropTime, formatDay, freeBlocks, 
 import { DEMO_NAME, demoLessons } from '../services/demoSchedule';
 import { reasonOf } from '../services/schoolLanguage';
 import StudyAssignment from './StudyAssignment';
+import { WaitingLines } from './StudyWaits';
 
 // 40 dakikalık kart dört satır taşır: saat ve durum, ders, öğretmen, katılımcı ve salon.
 const HOUR = 104;
@@ -461,6 +462,7 @@ export default function StudyCalendar({ me, dark, focus = {}, room, setRoom, not
     <div className="grid items-start gap-4 xl:grid-cols-[250px_minmax(0,1fr)]">
       <aside className="grid items-start gap-4 max-xl:order-2 sm:grid-cols-2 xl:grid-cols-1">
         <MiniCalendar date={date} onDate={setDate} />
+        <WaitingLines version={version} onDay={setDate} />
         <fieldset className="space-y-2 rounded-panel border border-line bg-surface p-3 text-sm">
           <legend className="sr-only">Takvim katmanları</legend><p aria-hidden="true" className="font-semibold">Katmanlar</p>
           {layerNames.map(([key, name]) => <label key={key} className="flex cursor-pointer items-center gap-2">

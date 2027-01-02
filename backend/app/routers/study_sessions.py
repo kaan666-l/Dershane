@@ -29,7 +29,7 @@ from ..schemas.study import (
     MoveCheck, PendingSession, ScheduledSession, StudyAssignment, StudyMove, StudySessionCreate, StudySessionOut,
 )
 
-from ..services import attendance, attendance_changes, lesson_attendance, planning, study_assignment
+from ..services import attendance, attendance_changes, lesson_attendance, planning, study_assignment, study_waits
 from ..services.staff_scope import limit, require_students
 from ..services.study_calendar import require_available
 from .parent import require_child
@@ -102,6 +102,8 @@ async def move_study_session(
 ) -> StudySessionOut:
     """Müdür, başlamamış ve yoklaması alınmamış etüdün saatini değiştirir."""
     session = await study_assignment.move(db, actor, session_id, payload)
+    await db.flush()
+    await study_waits.advance(db, actor.tenant_id, session.teacher_id)  # Somebody may wait for the hour it left.
     return await commit_session(db, session, actor.tenant_id)
 
 
@@ -213,6 +215,8 @@ async def cancel_study_session(
             title="Etüt İptal Edildi", message="Planlanmış bir etüt seansınız iptal edildi.",
             notification_type=NotificationType.SESSION_CANCELLED,
         )
+    await db.flush()
+    await study_waits.advance(db, current_user.tenant_id, study_session.teacher_id)
 
     return await commit_session(db, study_session, current_user.tenant_id)
 

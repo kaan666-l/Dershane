@@ -26,6 +26,7 @@ from backend.app.models import Tenant, User, UserRole
 from backend.app.models.classroom import Classroom
 from backend.app.models.etut import ClassSchedule
 from backend.app.models.staff_scope import StaffScope
+from backend.app.models.study_wait import StudyWait
 from backend.app.models.user import StudentProfile
 from backend.app.routers import users
 from backend.app.routers.class_schedules import add_lesson
@@ -39,7 +40,7 @@ from backend.app.schemas.staff_scope import ScopeInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
 from backend.app.schemas.term import TermChange
 from backend.app.schemas.timetable import DraftInput, Publish, WeeklyLesson
-from backend.app.services import account_grants, candidates, data_requests, enrolment, finance_reminders, lesson_attendance, lesson_changes, second_step, staff_scope, student_import, student_papers, study_assignment, terms, timetables
+from backend.app.services import account_grants, candidates, data_requests, enrolment, finance_reminders, lesson_attendance, lesson_changes, second_step, staff_scope, student_import, student_papers, study_assignment, study_waits, terms, timetables
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -50,7 +51,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("timetable_drafts", "lesson_changes", "student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("study_waits", "timetable_drafts", "lesson_changes", "student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -521,6 +522,55 @@ async def test_one_teacher_is_not_given_two_lessons_at_once(world):
     waited, winner, loser = await world.race(give(lessons[0]), give(lessons[1], start_datetime=same_hour))
     assert waited and winner[0] == 200 and loser == (409, "Eş Zamanlı bu saatte home sınıfında Fizik dersinde.")
     assert await world.rows("SELECT lesson_id FROM lesson_changes") == [(lessons[0],)]
+
+
+async def test_a_kept_hour_is_given_once(world):
+    """The one it is kept for is faster or slower than somebody else. Either way one student has the hour."""
+    keys, day = world.keys, datetime.now(ISTANBUL).date() + timedelta(days=7)
+    while day in official_days(day.year, "public"):
+        day += timedelta(days=1)
+    start = datetime.combine(day, time(14), ISTANBUL)
+    pupil, classmate, manager = (person(world, name) for name in ("pupil", "classmate", "manager"))
+
+    async def line(db):
+        db.add_all(StudyWait(id=keys["item"] if who is pupil else keys["lab"], tenant_id=keys["t"], student_id=who.id, teacher_id=keys["teacher"],
+                             subject="Optik", start_datetime=start, end_datetime=start + timedelta(hours=1)) for who in (pupil, classmate))
+
+    async def ask(db):
+        await study_waits.advance(db, keys["t"], keys["teacher"])
+
+    async def take(db):
+        await study_waits.accept(db, pupil, keys["item"])
+
+    async def leave(db):
+        await study_waits.leave(db, pupil, keys["item"])
+
+    async def book(db):
+        await study_assignment.book(db, keys["t"], keys["outsider"], StudySessionCreate(
+            teacher_id=keys["teacher"], subject="Fen", start_datetime=start + timedelta(minutes=30), end_datetime=start + timedelta(minutes=90)))
+
+    async def take_next(db):
+        await study_waits.accept(db, classmate, keys["lab"])
+
+    offers = "SELECT count(*) FROM study_waits WHERE offered_until IS NOT NULL AND outcome IS NULL"
+    await world.once(line)
+    waited, *outcomes = await world.race(ask, ask)
+    assert waited and outcomes == [(200, ""), (200, "")] and await world.rows(offers) == [(1,)]
+    assert await world.rows("SELECT count(*) FROM notifications") == [(1,)]
+    waited, winner, loser = await world.race(take, book)
+    assert waited and winner[0] == 200 and loser[0] == 400
+    assert await world.rows("SELECT student_id FROM study_sessions") == [(keys["pupil"],)]
+
+    await world.once(lambda db: db.execute(text("DELETE FROM study_sessions")))
+    await world.once(lambda db: db.execute(text("UPDATE study_waits SET outcome = NULL, offered_until = CASE WHEN id = :i THEN now() + interval '1 hour' END"),
+                                           dict(i=keys["item"])))
+    waited, winner, loser = await world.race(take, take)
+    assert waited and winner[0] == 200 and loser == (404, "Sıra kaydı bulunamadı. Sayfayı yenileyin.")
+    await world.once(lambda db: db.execute(text("DELETE FROM study_sessions")))
+    await world.once(lambda db: db.execute(text("UPDATE study_waits SET outcome = NULL")))
+    waited, winner, loser = await world.race(leave, take_next)
+    assert waited and winner[0] == loser[0] == 200  # Who waited for the one in front is asked and answers in the same moment.
+    assert await world.rows("SELECT student_id FROM study_sessions") == [(keys["classmate"],)]
 
 
 async def test_one_new_timetable_begins(world):
