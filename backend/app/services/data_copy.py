@@ -64,6 +64,10 @@ SHEETS = {
         i.status::text AS "Durum", i.paid_at AS "Ödendiği gün", i.payment_method::text AS "Yöntem", i.payment_provider_ref AS "Belge no"
         FROM contracts c JOIN installments i ON i.tenant_id = c.tenant_id AND i.contract_id = c.id
         WHERE c.tenant_id = :t AND c.student_id = :p ORDER BY c.created_at, 2""",
+    "Tahsilatlar": """SELECT p.paid_on AS "Gün", i.installment_number AS "Taksit", p.amount AS "Tutar", p.method AS "Yöntem", p.reference AS "Belge no",
+        p.reason AS "Geri alınma nedeni" FROM payments p JOIN installments i ON i.tenant_id = p.tenant_id AND i.id = p.installment_id
+        JOIN contracts c ON c.tenant_id = i.tenant_id AND c.id = i.contract_id
+        WHERE p.tenant_id = :t AND c.student_id = :p ORDER BY p.position""",
     "Kayıt ve ayrılma dosyası": """SELECT CASE f.kind WHEN 'join' THEN 'Kayıt' ELSE 'Ayrılma' END AS "Dosya", f.on_date AS "Tarih",
         s->>'title' AS "İşlem", CASE s->>'state' WHEN 'done' THEN 'Yapıldı' WHEN 'skipped' THEN 'Gerekmiyor' ELSE 'Bekliyor' END AS "Durumu",
         (s->>'at')::timestamptz AS "İşaretlendiği tarih"

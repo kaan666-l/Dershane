@@ -49,6 +49,7 @@ GROUPS = {
         "students_downloaded": "Öğrenci listesi indirildi",
         "history_downloaded": "İşlem geçmişi indirildi",
         "payment_recorded": "Tahsilat kaydedildi",
+        "payment_taken_back": "Tahsilat kaydı geri alındı",
         "data_copied": "Kişinin veri kopyası indirildi",
         "data_erased": "Kişinin verileri silindi",
     },

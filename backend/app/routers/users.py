@@ -305,7 +305,7 @@ def audit_title(path):
         ("/auth/login", "Hesaba giriş"), ("login-code", "Giriş kodu verme"), ("/sessions", "Cihaz oturumunu kapatma"),
         ("second-step", "İki adımlı doğrulama"), ("/scope", "Personel sorumluluğu"), ("reset-password", "Şifre yenileme"),
         ("students/export", "Öğrenci listesini indirme"), ("students/import", "Öğrenci listesi yükleme"),
-        ("reactivate", "Hesabı yeniden açma"), ("manual-pay", "Taksit tahsilatı"),
+        ("reactivate", "Hesabı yeniden açma"), ("manual-pay", "Taksit tahsilatı"), ("take-back", "Tahsilatı geri alma"), ("/cash", "Gün sonu kasa sayımı"),
         ("teacher-notes", "Öğretmen notu"), ("my-exams", "Kişisel deneme"), ("/exams/bulk", "Toplu deneme belgesi"),
         ("/cancel", "Etüt iptali"), ("/approve", "Etüt onayı"), ("/assign", "Etüt atama"), ("/move", "Etüt saati değişikliği"),
         ("/exams/preview", "Deneme belgesi önizleme"),

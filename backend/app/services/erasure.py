@@ -44,6 +44,7 @@ PARTS = {
     "money": (
         ("student_parents", "(student_id = {p} OR parent_id = {p}) AND " + PAYING),
         ("installment_reminders", "user_id = {p} OR installment_id IN (SELECT id FROM installments WHERE " + OF_CONTRACTS + ")"),
+        ("payments", "installment_id IN (SELECT id FROM installments WHERE " + OF_CONTRACTS + ")"),
         ("installments", OF_CONTRACTS), ("contracts", "student_id = {p}"), ("enrolment_files", "student_id = {p}")),
     "family": (("student_parents", "(student_id = {p} OR parent_id = {p}) AND NOT (" + PAYING + ")"),),
     "messages": (
@@ -135,6 +136,9 @@ async def obstacles(db, person):
             found.append("Öğrenci hâlâ kayıtlı. Önce Öğrenciler sayfasından hesabını pasifleştirin.")
         if await any_of(f"SELECT FROM installments WHERE tenant_id = {{t}} AND NOT is_deleted AND status <> 'PAID' AND {OF_CONTRACTS}"):
             found.append("Ödenmemiş taksit var. Alacak kapanmadan kayıtlar silinemez.")
+        if await any_of(f"""SELECT FROM payments WHERE tenant_id = {{t}} AND installment_id IN (SELECT id FROM installments WHERE {OF_CONTRACTS})
+                AND position > (SELECT max(through) FROM cash_counts WHERE tenant_id = {{t}})"""):
+            found.append("Öğrencinin gün sonu sayımına girmemiş tahsilatı var. Önce Finans sayfasında gün sonunu kapatın.")
     elif person.role == UserRole.VELI:
         if await any_of("""SELECT FROM student_parents l JOIN users s ON s.tenant_id = l.tenant_id AND s.id = l.student_id
                 WHERE l.tenant_id = {t} AND l.parent_id = {p} AND NOT l.is_deleted AND s.is_active AND NOT s.is_deleted"""):

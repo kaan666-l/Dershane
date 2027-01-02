@@ -141,9 +141,13 @@ class House:
         await do("MUDUR", "POST", f"/teacher-notes/{own['returned']}/return", json=dict(version=1, reason="Eksik"))
         contract = await do("MUDUR", "POST", FINANCE + "/contracts", json=dict(
             student_id=student, total_amount="900.00", installment_count=3, first_due_date=datetime.now(APP_TZ).date().isoformat()))
-        unpaid, *_, paid = contract["installments"]  # Unpaid and due today, so a reminder is written as well.
-        await do("MUDUR", "POST", f"{FINANCE}/installments/{paid['id']}/manual-pay", json=dict(payment_method="CASH"))
-        own["installment_id"] = unpaid["id"]
+        *_, paid = contract["installments"]  # The first one stays unpaid and is due today, so a reminder is written as well.
+        await do("MUDUR", "POST", FINANCE + "/cash/counts", json=dict(previous=0, counted=5))
+        await do("MUDUR", "POST", f"{FINANCE}/installments/{paid['id']}/manual-pay", json=dict(
+            payment_method="CASH", request_id=own.setdefault("request_id", str(uuid4()))))
+        await do("MUDUR", "POST", FINANCE + "/cash/counts", json=dict(previous=1, expected=305, counted=305))
+        own["installment_id"] = paid["id"]
+        own["payment_id"] = (await do("MUDUR", "GET", FINANCE + "/contracts"))[0]["installments"][-1]["payments"][0]["id"]
         image = BytesIO()
         Image.new("RGB", (4, 4), "teal").save(image, format="PNG")
         own["key"] = (await do("MUDUR", "PUT", "/tenants/me/logo", files=dict(file=("a.png", image.getvalue(), "image/png"))))["logo"]
@@ -193,7 +197,7 @@ async def street(monkeypatch, pdf_store):
 
 
 # The value of a parameter when it is not an id.
-PLAIN = dict(day=DAY, start=DAY, days=7, extension="csv", q="ikiz", number="0", start_datetime=f"{DAY}T11:00:00+03:00",
+PLAIN = dict(day=DAY, start=DAY, days=7, extension="csv", q="ikiz", number="0", count_number="2", start_datetime=f"{DAY}T11:00:00+03:00",
              end_datetime=f"{DAY}T12:00:00+03:00", expected_start=f"{DAY}T09:00:00+03:00")
 # {user_id} is a student in most operations. These are about staff.
 STAFF = {"/users/{user_id}/scope", "/users/{user_id}/role", "/users/{user_id}/second-step", "/users/{user_id}/sessions"}
@@ -216,8 +220,9 @@ def address(path, operation, own):
     return filled, query
 
 
-# A class of the other institution looks like a class without students.
-EMPTY = {("/study-sessions/assign", "classroom_id", 422), ("/homeworks/", "classroom_id", 400)}
+# A class of the other institution looks like a class without students, its request like one that was never sent.
+EMPTY = {("/study-sessions/assign", "classroom_id", 422), ("/homeworks/", "classroom_id", 400),
+         (FINANCE + "/installments/{installment_id}/manual-pay", "request_id", 409)}
 TOPICS = [dict(topic="Fizik", correct=5, wrong=1, blank=0)]
 SLOT = interval(DAY, "13:00", "14:00")
 NOTE = dict(tags=["Odaklanma"], body="Not")
@@ -226,7 +231,8 @@ TODAY = datetime.now(APP_TZ).date().isoformat()
 BODIES = {
     ("post", FINANCE + "/contracts"): [lambda o: dict(student_id=o["student_id"], total_amount=100, installment_count=1,
                                                       first_due_date=DAY)],
-    ("post", FINANCE + "/installments/{installment_id}/manual-pay"): [lambda o: dict(payment_method="CASH")],
+    ("post", FINANCE + "/installments/{installment_id}/manual-pay"): [lambda o: dict(payment_method="CASH", request_id=o["request_id"])],
+    ("post", FINANCE + "/installments/{installment_id}/take-back"): [lambda o: dict(payment_id=o["payment_id"], reason="Yanlış kayıt")],
     ("patch", GUIDANCE + "/risks/{risk_id}/resolve"): [lambda o: dict(note="Görüşüldü")],
     ("post", GUIDANCE + "/exams"): [lambda o: dict(student_id=o["student_id"], title="Deneme", exam_date=DAY, topics=TOPICS)],
     ("post", "/users/"): [lambda o: dict(email="yeni@example.com", password="Uzun-Parola-1", first_name="Yeni", last_name="Kişi",
@@ -301,7 +307,7 @@ def requests(method, path, operation):
     bodies = BODIES.get((method, path), ())
     wanted = id_fields(content["application/json"]["schema"])
     own = Own({name: str(uuid4()) for name in ("student_id", "parent_id", "teacher_id", "classroom_id", "session_id", "sibling", "person_id",
-                                            "lesson_id")})
+                                            "lesson_id", "payment_id", "request_id")})
     sent = [body(own) for body in bodies]
     named = {name for body in sent for row in (body if isinstance(body, list) else [body]) for name, value in row.items()
              if ANY_ID.search(json.dumps(value))}

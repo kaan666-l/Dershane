@@ -1,8 +1,7 @@
 from datetime import date, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 from decimal import Decimal
-from uuid import UUID
-from backend.app.finance.models import Contract, Installment, InstallmentStatus, PaymentMethod
+from backend.app.finance.models import Contract, Installment, InstallmentStatus
 
 class FinanceService:
     @staticmethod
@@ -61,18 +60,3 @@ class FinanceService:
         await db.commit()
         await db.refresh(contract)
         return contract
-
-    @staticmethod
-    async def mark_installment_as_paid(
-        db: AsyncSession, installment: Installment, payment_method: PaymentMethod,
-        approved_by_id: UUID, provider_ref: str | None = None,
-    ) -> Installment:
-        installment.status = InstallmentStatus.PAID
-        installment.paid_at = date.today()
-        installment.payment_method = payment_method
-        installment.payment_provider_ref = provider_ref
-        installment.approved_by_id = approved_by_id
-        
-        await db.commit()
-        await db.refresh(installment)
-        return installment

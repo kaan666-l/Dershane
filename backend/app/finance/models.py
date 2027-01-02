@@ -2,8 +2,8 @@ from __future__ import annotations
 import uuid
 import enum
 from sqlalchemy import (
-    CheckConstraint, Column, Date, DateTime, Enum as SQLEnum, ForeignKey, ForeignKeyConstraint, Integer, Numeric, String,
-    UniqueConstraint, func,
+    BigInteger, CheckConstraint, Column, Date, DateTime, Enum as SQLEnum, ForeignKey, ForeignKeyConstraint, Identity, Integer, Numeric,
+    String, UniqueConstraint, func,
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import UUID
@@ -53,6 +53,60 @@ class Installment(Base, TenantIsolatedMixin, TimestampMixin):
     payment_provider_ref = Column(String(255), nullable=True) # Iyzico/PayTR işlem referansı
 
     contract = relationship("Contract", back_populates="installments")
+
+
+class Payment(Base, TenantIsolatedMixin):
+    """One collected amount, or the same amount below zero when it is taken back. Never changed, see cash.py."""
+    __tablename__ = "payments"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_payments_tenant_id_id"),
+        UniqueConstraint("tenant_id", "position", name="uq_payments_position"),
+        UniqueConstraint("tenant_id", "reverses_id", name="uq_payments_reversed_once"),
+        UniqueConstraint("tenant_id", "request_id", name="uq_payments_request"),
+        ForeignKeyConstraint(["tenant_id", "installment_id"], ["installments.tenant_id", "installments.id"], ondelete="RESTRICT"),
+        ForeignKeyConstraint(["tenant_id", "actor_id"], ["users.tenant_id", "users.id"], ondelete="RESTRICT"),
+        ForeignKeyConstraint(["tenant_id", "reverses_id"], ["payments.tenant_id", "payments.id"]),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    position = Column(BigInteger, Identity(always=True), nullable=False)  # Order of entry. A count covers the entries up to one.
+    installment_id = Column(UUID(as_uuid=True), nullable=False)
+    amount = Column(Numeric(10, 2), nullable=False)
+    method = Column(String(15))  # Empty only for payments older than this list.
+    reference = Column(String(255))
+    paid_on = Column(Date, nullable=False)
+    reason = Column(String(300))
+    reverses_id = Column(UUID(as_uuid=True))
+    request_id = Column(UUID(as_uuid=True))  # The same request sent twice is carried out once.
+    actor_id = Column(UUID(as_uuid=True))
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.clock_timestamp())
+
+
+class CashCount(Base, TenantIsolatedMixin):
+    """The money in the box, counted by a person and compared with the payments since the count before."""
+    __tablename__ = "cash_counts"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "number", name="uq_cash_count_number"),
+        ForeignKeyConstraint(["tenant_id", "actor_id"], ["users.tenant_id", "users.id"], ondelete="RESTRICT"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    number = Column(Integer, nullable=False)
+    through = Column(BigInteger, nullable=False)
+    opening = Column(Numeric(12, 2), nullable=False)
+    cash_in = Column(Numeric(12, 2), nullable=False)
+    cash_out = Column(Numeric(12, 2), nullable=False)
+    counted = Column(Numeric(12, 2), nullable=False)
+    handed_over = Column(Numeric(12, 2), nullable=False)
+    transfers = Column(Numeric(12, 2), nullable=False)
+    notes = Column(Numeric(12, 2), nullable=False)
+    explanation = Column(String(500))
+    actor_id = Column(UUID(as_uuid=True), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.clock_timestamp())
+
+    @property
+    def expected(self):
+        return self.opening + self.cash_in - self.cash_out
 
 
 class InstallmentReminder(Base, TenantIsolatedMixin):

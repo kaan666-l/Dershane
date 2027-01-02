@@ -15,7 +15,8 @@ Deneme tek sınıfla başlar. Kâğıt yoklama deneme bitene kadar sürer.
 2. Gün sonunda sorumlu kişi Yoklama sayfasında günü ve sınıfı seçer, kâğıtla satır satır karşılaştırır.
 3. Fark varsa doğrusunu bulur. Uygulamadaki kayıt yanlışsa nedenini yazarak düzeltir, neden geçmişte kalır. Kâğıt yanlışsa aşağıdaki tabloya yazar.
 4. Eksik yoklamalar listesi boşalmadan gün kapatılmaz.
-5. Aynı gün girilen öğrenci, ödev, deneme ve tahsilat kayıtlarını da kurumun kendi kaydıyla karşılaştırır.
+5. Aynı gün girilen öğrenci, ödev ve deneme kayıtlarını da kurumun kendi kaydıyla karşılaştırır.
+6. Tahsilat uygulamadan izleniyorsa Finans > Gün sonu bölümünde kasadaki para sayılır, havaleler banka hesabıyla karşılaştırılır. Fark varsa nedeni yazılır.
 
 | Gün | Karşılaştıran | Öğrenci sayısı | Farklı kayıt | Açıklaması | Kapandı mı |
 |---|---|---|---|---|---|

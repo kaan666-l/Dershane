@@ -42,6 +42,9 @@ ROWS = {
     "installments": """(id, tenant_id, contract_id, installment_number, amount, due_date, status)
         VALUES (:id, :t, :contract, 1, 1, current_date, 'UNPAID')""",
     "installment_reminders": "(tenant_id, installment_id, user_id, stage) VALUES (:t, :id, :parent, 'due')",
+    "payments": "(id, tenant_id, installment_id, amount, method, paid_on) VALUES (:id, :t, :id, 1, 'CASH', current_date)",
+    "cash_counts": """(tenant_id, number, through, opening, cash_in, cash_out, counted, handed_over, transfers, notes, actor_id)
+        VALUES (:t, 1, 0, 1, 0, 0, 1, 0, 0, 0, :u)""",
     "personal_exams": """(id, tenant_id, student_id, title, exam_date, topics)
         VALUES (:id, :t, :u, 'RLS', current_date, '[]')""",
     "teacher_notes": """(id, tenant_id, teacher_id, student_id, tags, body)
@@ -71,7 +74,7 @@ ROWS = {
 }
 
 # Rows that the application may add and, with the data of a person, remove. It may never change them.
-FIXED = {"attendance_corrections"}
+FIXED = {"attendance_corrections", "payments"}
 
 
 @pytest_asyncio.fixture

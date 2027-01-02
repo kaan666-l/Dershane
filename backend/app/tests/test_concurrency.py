@@ -18,10 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from backend.app import database
-from backend.app.finance import router as finance
+from backend.app.finance import cash, router as finance
 from backend.app.finance.models import Contract, Installment
 from backend.app.finance.router import manual_pay_installment
-from backend.app.finance.schemas import ManualPaymentRequest
+from backend.app.finance.schemas import CashClose, ManualPaymentRequest
 from backend.app.models import Tenant, User, UserRole
 from backend.app.models.classroom import Classroom
 from backend.app.models.staff_scope import StaffScope
@@ -45,7 +45,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -227,6 +227,22 @@ async def test_installment_is_collected_once(world, monkeypatch):
     assert loser == (409, "Bu taksit zaten tahsil edilmiş.")
     assert await world.rows("SELECT status::text, payment_provider_ref FROM installments") == [("PAID", "first")]
     assert events == ["payment_recorded"]
+
+
+async def test_a_count_waits_for_the_payment_being_recorded(world, monkeypatch):
+    """Otherwise the payment would belong to no count. A count outlives every cleanup, so this one is not kept."""
+    counted(monkeypatch, finance)
+
+    async def paying(db):
+        await manual_pay_installment(world.keys["item"], ManualPaymentRequest(payment_method="CASH"), person(world, "manager"), db)
+
+    async def counting(db):
+        count = await cash.close(db, person(world, "manager"), CashClose(previous=0, counted=5))
+        raise HTTPException(418, count.through)
+
+    waited, winner, (status, through) = await world.race(paying, counting)
+    assert waited and winner[0] == 200 and status == 418
+    assert await world.rows("SELECT position FROM payments") == [(through,)]
 
 
 async def test_two_servers_send_one_reminder(world):

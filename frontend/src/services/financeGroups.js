@@ -1,5 +1,5 @@
 // Sözleşmeleri öğrenciye göre toplar. Tutarlar kuruş olarak toplanır, ondalık yuvarlama hatası birikmez.
-const cents = amount => Math.round(Number(amount) * 100);
+export const cents = amount => Math.round(Number(amount) * 100);
 const total = items => items.reduce((sum, item) => sum + cents(item.amount), 0) / 100;
 const byDate = (a, b) => a.due_date.localeCompare(b.due_date) || a.installment_number - b.installment_number;
 

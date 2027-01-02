@@ -24,7 +24,7 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 169
+OPERATIONS = 174
 EMPTY = {
     ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
     ("post", "/auth/second-step/disable"), ("delete", "/users/{user_id}/second-step"),
@@ -55,7 +55,7 @@ CREATED = {("post", path) for path in (
     "/holidays/teacher-leaves", "/notifications/device-token", "/class-schedules/", "/classrooms/", "/homeworks/",
     "/homeworks/with-attachment", "/my-exams/", "/teacher-notes/", "/teacher-notes/{note_id}/study-request", "/consents/",
     "/data-requests/", "/data-requests/mine", "/enrolments/students/{student_id}", "/users/{user_id}/login-code",
-    FINANCE + "/contracts", GUIDANCE + "/exams", GUIDANCE + "/exams/bulk",
+    FINANCE + "/contracts", FINANCE + "/cash/counts", GUIDANCE + "/exams", GUIDANCE + "/exams/bulk",
 )}
 UPLOADS = {("post", "/users/students/import"), ("post", "/users/students/import/preview"), ("put", "/tenants/me/logo"), ("post", "/my-exams/preview"),
            ("post", "/availability/upload-document/{teacher_id}"), ("post", "/homeworks/with-attachment"),
