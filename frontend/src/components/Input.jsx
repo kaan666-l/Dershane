@@ -1,11 +1,11 @@
 import { useId } from 'react';
 
-// Seçenek (children) verilirse aynı etiket ve hata düzeniyle seçim kutusu olur.
+// Seçenek (children) verilirse aynı etiket ve hata düzeniyle seçim kutusu, rows verilirse çok satırlı metin alanı olur.
 export default function Input({ label, help, error, icon: Icon, className = '', children, ...props }) {
   const id = useId();
-  const Field = children ? 'select' : 'input';
+  const Field = children ? 'select' : props.rows ? 'textarea' : 'input';
   const notes = [help && id + 'help', error && id + 'error'].filter(Boolean).join(' ');
-  return <div className={'min-w-0 ' + className}>
+  return <div className={'min-w-0 print:hidden ' + className}>
     <label htmlFor={id} className="mb-1 block text-sm font-medium text-ink">
       {label}{props.required && <span aria-hidden="true" className="text-danger"> *</span>}
     </label>

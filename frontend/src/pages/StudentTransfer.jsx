@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import api from '../services/api';
+import { reasonOf } from '../services/schoolLanguage';
 
 export default function StudentTransfer({ onImport }) {
   const [busy, setBusy] = useState(false);
@@ -38,14 +39,13 @@ export default function StudentTransfer({ onImport }) {
       form.reset();
       onImport();
     } catch (err) {
-      const detail = err.response?.data?.detail;
-      setError(typeof detail === 'string' ? detail : 'Aktarım doğrulanamadı. Listeyi yenileyin.');
+      setError(reasonOf(err, 'Aktarım doğrulanamadı. Listeyi yenileyin.'));
     } finally {
       setBusy(false);
     }
   }
 
-  return <details className="rounded-xl border border-slate-500/30 p-4 text-sm">
+  return <details className="print:hidden rounded-xl border border-slate-500/30 p-4 text-sm">
     <summary className="cursor-pointer font-semibold">Toplu öğrenci aktarımı · Excel ve CSV</summary>
     <fieldset className="mt-4 space-y-4" disabled={busy}>
       <p>Ad, Soyad, E-posta ve Sınıf sütunlarını kullanın. Sınıf boş kalabilir. En fazla 100 satır, 1 MB.

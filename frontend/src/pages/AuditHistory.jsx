@@ -37,7 +37,7 @@ export default function AuditHistory() {
       setParams(Object.fromEntries([...new FormData(e.currentTarget)].filter(([, value]) => value)));
     }}>
       <label>Tarih<input className={field} name="day" type="date" /><small>Türkiye saatine göre gün seçin.</small></label>
-      <label>Yöntem<select className={field} name="method"><option value="">Tümü</option>
+      <label>İşlem türü<select className={field} name="method"><option value="">Tümü</option>
         {Object.entries(methods).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </select><small>Değişikliğin türünü seçin.</small></label>
       <label>Rol<select className={field} name="role"><option value="">Tümü</option>

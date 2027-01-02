@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../services/api';
+import { reasonOf } from '../services/schoolLanguage';
 
 const weekdays = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
 const stamp = value => new Date(value).toLocaleString('tr-TR', {
@@ -44,8 +45,7 @@ export default function CalendarSettings({ teachers, dark }) {
       setMessage(response.data?.message || (form ? 'Müsaitlik eklendi.' : 'Kayıt kaldırıldı.'));
       setVersion(v => v + 1);
     } catch (err) {
-      const detail = err.response?.data?.detail;
-      setError(typeof detail === 'string' ? detail : 'Takvim güncellenemedi. Alanları kontrol edin.');
+      setError(reasonOf(err, 'Takvim güncellenemedi. Alanları kontrol edin.'));
     } finally {
       setSaving(false);
     }
@@ -110,7 +110,7 @@ export default function CalendarSettings({ teachers, dark }) {
         {!data.windows.length ? <p className="text-sm">Haftalık saat kısıtı yok. İlk kayıtla birlikte sadece tanımlı aralıklar kullanılabilir.</p> :
           <ul>{data.windows.map(w => entry('/availability/' + w.id,
             weekdays[w.day_of_week] + ' · ' + w.start_time.slice(0, 5) + ' – ' + w.end_time.slice(0, 5)))}</ul>}
-        <details>
+        <details className="print:hidden">
           <summary className="cursor-pointer font-medium">Ders programından aktar</summary>
           <form name="upload" onSubmit={submit} className="mt-3 space-y-3 text-sm">
             <p>PDF veya Excel dosyasında Gün, Başlangıç ve Bitiş sütunlarını kullanın. Pazartesi için 0, Pazar için 6 yazın. En fazla 5 MB.</p>

@@ -72,7 +72,8 @@ export default function DataTable({ label, rows, columns, filters = [], searchTe
     <div ref={results} tabIndex={-1} className="focus-ring space-y-3 rounded-panel">
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-2">
         <p role="status" className="text-sm tabular-nums text-ink-muted">{loading ? 'Kayıtlar yükleniyor…'
-          : filtering ? `${rows.length} kayıttan ${found.length} sonuç` : `${rows.length} kayıt`}</p>
+          : filtering ? `${rows.length} kayıttan ${found.length} sonuç` : `${rows.length} kayıt`}
+          {pages > 1 && <span className="hidden print:inline"> · Bu çıktıda {(current - 1) * size + 1}–{(current - 1) * size + visible.length} arası yer alır</span>}</p>
         {filtering && <Button variant="quiet" onClick={clear}>Filtreleri temizle</Button>}
       </div>
       {loading ? <div className="divide-y divide-line rounded-panel border border-line bg-surface">
@@ -86,16 +87,16 @@ export default function DataTable({ label, rows, columns, filters = [], searchTe
         // Dar ekranda satırlar kart düzenine geçer. Açık roller tablo anlamını ve aria-sort bilgisini korur.
         : <div className="relative rounded-panel border border-line bg-surface">
           <table role="table" aria-label={label} className="w-full text-left text-sm max-md:block">
-            <thead role="rowgroup" className="max-md:block">
+            <thead role="rowgroup" className="max-md:block max-md:print:hidden">
               <tr role="row" className="border-b border-line text-ink-muted max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:px-4 max-md:py-2">
                 {columns.map(column => {
                   const sorting = column.key === sort.key;
                   const Icon = !sorting ? ArrowUpDown : sort.descending ? ArrowDown : ArrowUp;
                   return <th key={column.key} role="columnheader" scope="col"
                     aria-sort={!sorting ? undefined : sort.descending ? 'descending' : 'ascending'}
-                    className={'whitespace-nowrap font-medium md:px-4 md:py-2 ' + (column.value ? '' : 'max-md:sr-only md:text-right')}>
+                    className={'whitespace-nowrap font-medium md:px-4 md:py-2 ' + (column.value ? '' : 'max-md:sr-only md:text-right print:hidden')}>
                     {column.value ? <button type="button" title="Sıralamayı değiştir"
-                      className={'focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-control hover:text-ink ' + (sorting ? 'font-semibold text-ink' : '')}
+                      className={'print-keep focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-control hover:text-ink ' + (sorting ? 'font-semibold text-ink' : '')}
                       onClick={() => { setSort({ key: column.key, descending: sorting && !sort.descending }); setPage(1); }}>
                       {column.label}<Icon size={14} aria-hidden="true" className="shrink-0" />
                     </button> : column.label}
@@ -110,7 +111,7 @@ export default function DataTable({ label, rows, columns, filters = [], searchTe
                   if (!index) return <th key={column.key} role="rowheader" scope="row"
                     className="wrap-anywhere font-semibold max-md:block max-md:text-base md:px-4 md:py-3">{content}</th>;
                   return <td key={column.key} role="cell"
-                    className={'max-md:flex max-md:items-center max-md:justify-between max-md:gap-4 md:px-4 md:py-3 ' + (column.className || '')}>
+                    className={'max-md:flex max-md:items-center max-md:justify-between max-md:gap-4 md:px-4 md:py-3 ' + (column.value ? '' : 'print:hidden ') + (column.className || '')}>
                     {column.value && <span aria-hidden="true" className="shrink-0 text-ink-muted md:hidden">{column.label}</span>}
                     <div className={'min-w-0 wrap-anywhere ' + (column.value ? 'max-md:text-right' : 'flex justify-end gap-2 max-md:w-full')}>{content}</div>
                   </td>;

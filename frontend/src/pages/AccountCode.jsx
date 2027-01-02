@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import api from '../services/api';
+import { reasonOf } from '../services/schoolLanguage';
 
 export default function AccountCode() {
   const [stage, setStage] = useState('start');
@@ -21,8 +22,7 @@ export default function AccountCode() {
         setStage('done');
       }
     } catch (error) {
-      const detail = error.response?.data?.detail;
-      setMessage(typeof detail === 'string' ? detail : 'Bilgilerinizi ve bağlantınızı kontrol edin.');
+      setMessage(reasonOf(error, 'Bilgilerinizi ve bağlantınızı kontrol edin.'));
     } finally {
       setBusy(false);
     }

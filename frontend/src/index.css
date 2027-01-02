@@ -2,6 +2,7 @@
 
 /* Ortak tasarım değişkenleri. Tailwind'in kendi renkleri değişmez, bu adları kullanmayan ekranlar etkilenmez. */
 @theme {
+  --color-canvas: #f5f6f8;
   --color-surface: #ffffff;
   --color-line: #e2e8f0;
   --color-line-strong: #7c8aa0;
@@ -24,6 +25,7 @@
 
 /* Mevcut koyu görünüm sınıfı aynı adların yalnız değerini değiştirir. */
 .scheme-dark {
+  --color-canvas: #020618;
   --color-surface: #0f172b;
   --color-line: #314158;
   --color-line-strong: #62748e;
@@ -40,5 +42,63 @@
   &:focus-visible {
     outline: 2px solid var(--color-accent-text);
     outline-offset: 2px;
+  }
+}
+
+/*
+ * Baskı (Ctrl+P). Üst bardaki kurum kimliği ve sayfanın kayıtları kalır, düğme, form ve gezinme basılmaz.
+ * Bu kurallar katman dışındadır, bu yüzden ekran sınıflarından önce gelir. Bilgi taşıyan düğme print-keep sınıfıyla basılır.
+ */
+@page {
+  size: A4;
+  margin: 14mm 12mm;
+}
+
+@media print {
+  *, ::before, ::after {
+    background: transparent;
+    color: #000;
+    border-color: #cbd5e1;
+    box-shadow: none;
+  }
+
+  html, body {
+    background: #fff;
+  }
+
+  .scheme-dark {
+    color-scheme: light;
+    --color-line: #cbd5e1;
+  }
+
+  aside, nav, form, label, input, select, textarea, iframe, dialog, [popover], button:not(.print-keep), .print-keep svg {
+    display: none;
+  }
+
+  /* Ekranda kaydırılan listeler kağıtta kesilmez. */
+  [class*='overflow-'], [class*='max-h-'] {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .truncate {
+    overflow: visible;
+    white-space: normal;
+  }
+
+  .sticky {
+    position: relative;
+  }
+
+  .min-h-screen, .min-h-dvh {
+    min-height: 0;
+  }
+
+  h1, h2, h3 {
+    break-after: avoid;
+  }
+
+  tr, li {
+    break-inside: avoid;
   }
 }

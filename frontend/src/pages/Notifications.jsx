@@ -5,6 +5,7 @@ import Badge from '../components/Badge';
 import Button from '../components/Button';
 import EmptyState from '../components/EmptyState';
 import Skeleton from '../components/Skeleton';
+import { plainText } from '../services/schoolLanguage';
 
 const size = 20;
 // Yanıtsız istek ekranı en çok bu kadar bekletir (ms).
@@ -76,7 +77,7 @@ export default function Notifications() {
       <Button icon={RefreshCw} onClick={() => show()}>Yenile</Button>
       <Button variant="primary" icon={CheckCheck} disabled={!rows?.length} onClick={() => mark()}>Tümünü okundu işaretle</Button>
     </div>
-    <div role="group" aria-label="Bildirim filtresi" className="flex gap-5 border-b border-line text-sm font-medium">
+    <div role="group" aria-label="Bildirim filtresi" className="flex gap-5 border-b border-line text-sm font-medium print:hidden">
       {[['Tümü', false], ['Okunmamış', true]].map(([label, value]) => <button key={label} type="button" aria-pressed={unread === value}
         className="focus-ring -mb-px border-b-2 border-transparent px-1 py-2 text-ink-muted enabled:hover:text-ink aria-pressed:border-accent-text aria-pressed:text-ink"
         onClick={() => show({ unread: value, offset: 0 })}>{label}</button>)}
@@ -105,8 +106,8 @@ export default function Notifications() {
     {rows?.length > 0 && <ul ref={list} className="divide-y divide-line rounded-panel border border-line bg-surface">
       {rows.slice(0, size).map((n, index) => <li key={n.id} tabIndex={-1} className="focus-ring p-4 sm:flex sm:gap-6 sm:px-5">
         <div className="min-w-0 flex-1 space-y-1">
-          <h2 className={'break-words ' + (n.is_read ? 'font-medium' : 'font-semibold')}>{!n.is_read && <><Badge>Okunmamış</Badge> </>}{n.title}</h2>
-          <p className="whitespace-pre-wrap break-words text-sm leading-6 text-ink-muted">{n.message}</p>
+          <h2 className={'break-words ' + (n.is_read ? 'font-medium' : 'font-semibold')}>{!n.is_read && <><Badge>Okunmamış</Badge> </>}{plainText(n.title)}</h2>
+          <p className="whitespace-pre-wrap break-words text-sm leading-6 text-ink-muted">{plainText(n.message)}</p>
         </div>
         <div className="mt-2 flex min-h-9 shrink-0 items-center justify-between gap-2 [&>button]:-mr-3 sm:mt-0 sm:flex-col sm:items-end sm:justify-start">
           <time dateTime={n.created_at} className="text-sm tabular-nums text-ink-muted">{new Date(n.created_at).toLocaleString('tr-TR', {

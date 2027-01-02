@@ -1,13 +1,15 @@
 import { endTime, Openings, PendingRequests } from './Booking';
 import { useEffect, useState } from 'react';
 import { CalendarPlus, UserCheck } from 'lucide-react';
+import { reasonOf } from '../services/schoolLanguage';
 import { assignStudy, checkAvailability, getAssignmentOptions } from '../services/studySessionService';
 
 const fullName = person => [person.first_name, person.last_name].join(' ');
 const modes = [['single', 'Birebir'], ['group', 'Grup'], ['class', 'Sınıf']];
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
 
-export default function StudyAssignment({ minutes, dark, coach, schedule, onCreated, openAttendance }) {
+// initial takvimden seçilen gün, saat, öğretmen ve dersliği doldurur. embedded yalnız formu gösterir.
+export default function StudyAssignment({ minutes, dark, coach, schedule = [], initial = {}, embedded = false, onCreated, openAttendance }) {
   const [options, setOptions] = useState(null);
   const [mode, setMode] = useState('single');
   const [ids, setIds] = useState([]);
@@ -26,11 +28,11 @@ export default function StudyAssignment({ minutes, dark, coach, schedule, onCrea
   }, []);
 
   const { teachers = [], students = [], rooms = [] } = options || {};
-  const [teacher, setTeacher] = useState('');
-  const [room, setRoom] = useState('');
-  const [day, setDay] = useState(today);
-  const [start, setStart] = useState('');
-  const [end, setEnd] = useState('');
+  const [teacher, setTeacher] = useState(initial.teacher || '');
+  const [room, setRoom] = useState(initial.room || '');
+  const [day, setDay] = useState(() => initial.day || today());
+  const [start, setStart] = useState(initial.start || '');
+  const [end, setEnd] = useState(() => endTime(initial.start, minutes));
   const [checked, setChecked] = useState(null);
   const teacherId = teacher || (teachers.length === 1 ? teachers[0].id : '');
   const from = day + 'T' + start + ':00+03:00';
@@ -85,10 +87,9 @@ export default function StudyAssignment({ minutes, dark, coach, schedule, onCrea
       setSearch('');
       setIds([]);
       setRetry(v => v + 1);
-      onCreated();
+      onCreated(result);
     } catch (err) {
-      const detail = err.response?.data?.detail;
-      setError(typeof detail === 'string' ? detail : 'Atama kaydedilemedi. Alanları ve bağlantınızı kontrol edin.');
+      setError(reasonOf(err, 'Atama kaydedilemedi. Alanları ve bağlantınızı kontrol edin.'));
     } finally {
       setSaving(false);
     }
@@ -96,10 +97,10 @@ export default function StudyAssignment({ minutes, dark, coach, schedule, onCrea
 
   return (
     <section className="mx-auto max-w-5xl space-y-6">
-      <h1 className="text-3xl font-bold">{coach ? 'Görüşme Planla' : 'Etüt & Derslik Yönetimi'}</h1>
+      {!embedded && <h1 className="text-3xl font-bold">{coach ? 'Görüşme Planla' : 'Etüt & Derslik Yönetimi'}</h1>}
       {coach && <PendingRequests />}
       {!options && !error && <p>Seçenekler yükleniyor…</p>}
-      {options && <form onChange={() => { setError(''); setCreated(null); }} onSubmit={submit} className={`rounded-2xl border p-6 ${surface}`}>
+      {options && <form onChange={() => { setError(''); setCreated(null); }} onSubmit={submit} className={embedded ? '' : `rounded-2xl border p-6 ${surface}`}>
         <fieldset disabled={saving} className="grid gap-5">
           <div className="grid gap-4 md:grid-cols-2">
             <label>{coach ? 'Görüşme başlığı' : 'Ders'}<input className={field} name="subject" required minLength={2} maxLength={200} placeholder={coach ? 'Çalışma planı' : 'Matematik'} /></label>
@@ -166,8 +167,8 @@ export default function StudyAssignment({ minutes, dark, coach, schedule, onCrea
           <UserCheck size={16} /> Yoklamayı aç
         </button>
       </div>}
-      <h2 className="text-xl font-semibold">{coach ? 'Görüşmelerim' : 'Etüt programı'}</h2>
-      {!schedule.length && <p className="text-sm opacity-70">Henüz kaydedilmiş bir oturum yok.</p>}
+      {!embedded && <h2 className="text-xl font-semibold">{coach ? 'Görüşmelerim' : 'Etüt programı'}</h2>}
+      {!embedded && !schedule.length && <p className="text-sm opacity-70">Henüz kaydedilmiş bir oturum yok.</p>}
       {schedule.map(s => <div key={s.id} className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${surface}`}>
         <div><strong>{s.subject} · {s.topic}</strong><p className="text-sm opacity-70">{s.date} · {s.classroomName}</p></div>
         <button className="rounded-lg bg-indigo-500/10 px-4 py-2 font-semibold" onClick={() => openAttendance(s.day, s.id)}>Yoklama</button>

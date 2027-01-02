@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Building2, Mail, SlidersHorizontal, CalendarDays, ShieldCheck, Landmark, Check, Upload } from 'lucide-react';
+import ConfirmDialog from '../components/ConfirmDialog';
 import api from '../services/api';
 import CalendarSettings from './CalendarSettings';
 import InstitutionLogo from './InstitutionLogo';
 import AuditHistory from './AuditHistory';
+import { reasonOf } from '../services/schoolLanguage';
 
 const tabs = [
   ['identity', 'Kurum kimliği', 'Kurum Kimliği ve Dönem', Building2],
@@ -99,8 +101,8 @@ function EmailSettings({ d, saved, change, field, test, dirty }) {
         <div className={grid}>
           {field('host', 'Sunucu adresi', 'Yalnız internete açık posta sunucuları kullanılabilir.', { maxLength: 253 })}
           <label>Güvenli bağlantı<select className={input} value={d.port} onChange={e => change({ port: Number(e.target.value) })}>
-            <option value="587">587 · STARTTLS</option><option value="465">465 · SSL/TLS</option>
-          </select><small className={hint}>Sağlayıcının önerdiği seçeneği kullanın.</small></label>
+            <option value="587">587 numaralı güvenli bağlantı</option><option value="465">465 numaralı güvenli bağlantı</option>
+          </select><small className={hint}>Sağlayıcınızın verdiği numarayı seçin.</small></label>
         </div>
       </details>
     </>}
@@ -142,11 +144,15 @@ function Usage() {
   </section>;
 }
 
-function failure(err) {
+// Sunucunun reddettiği alanın formdaki adı.
+function rejectedField(err) {
   const detail = err.response?.data?.detail;
-  if (typeof detail === 'string') return detail;
-  return 'İşlem tamamlanamadı. Alanları kontrol edip yeniden deneyin.';
+  const name = Array.isArray(detail) ? detail[0]?.loc?.at(-1) : '';
+  const mail = { smtp_server: 'host', smtp_from_email: 'email', smtp_username: 'email', smtp_password: 'password' };
+  return typeof name === 'string' ? mail[name] || name : '';
 }
+
+const failure = err => reasonOf(err, 'İşlem tamamlanamadı. Alanları kontrol edip yeniden deneyin.');
 
 export default function InstitutionSettings({ dark, staff, students, dirtyRef, updateMe }) {
   const [tab, setTab] = useState('identity');
@@ -156,6 +162,8 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [invalid, setInvalid] = useState('');
+  const [nextTab, setNextTab] = useState('');
   const dirty = file !== undefined || (d !== null && JSON.stringify(d) !== JSON.stringify(data[tab]));
   const canSave = dirty || (tab === 'hours' && !data?.working_hours_configured);
   const teachers = staff.filter(s => (s.roles.includes('öğretmen') || s.roles.includes('öğrenci koçu')) && s.active !== false);
@@ -185,11 +193,23 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
     setDraft({ ...d, ...values });
     setMessage('');
     setError('');
+    setInvalid('');
   }
   function navigate(key) {
-    if (key === tab || (dirty && !window.confirm('Kaydedilmemiş değişiklikler var. Kaydetmeden geçilsin mi?'))) return;
+    if (key === tab) return;
+    if (dirty) setNextTab(key);
+    else openTab(key);
+  }
+  function fail(form, text, key) {
+    setError(text);
+    setInvalid(key);
+    // Hata metni alana bağlandıktan sonra odaklanır.
+    if (key) setTimeout(() => form.elements[key]?.focus());
+  }
+  function openTab(key) {
     setMessage('');
     setError('');
+    setInvalid('');
     setDraft(data[key]);
     setFile(undefined);
     setTab(key);
@@ -197,7 +217,8 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
   function field(key, label, help, props = {}) {
     const Tag = props.rows ? 'textarea' : 'input';
     return <label className="min-w-0 font-semibold">{label}
-      <Tag className={input} value={d[key] ?? ''} {...props} onChange={e => {
+      <Tag className={input + (invalid === key ? ' border-danger!' : '')} name={key} value={d[key] ?? ''} aria-invalid={invalid === key || undefined}
+        aria-describedby={invalid === key ? 'settings-error' : undefined} {...props} onChange={e => {
         const value = e.target.value;
         change({ [key]: props.type === 'number' && value ? Number(value) : value });
       }} />
@@ -216,13 +237,16 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
   async function save(e) {
     e.preventDefault();
     if (!canSave || busy) return;
+    const target = e.currentTarget;
     setError('');
+    setInvalid('');
     setMessage('');
-    if (tab === 'email' && d.custom && !d.host) return setError('E-posta sağlayıcınızı seçin veya özel sunucu adresini yazın.');
-    if (tab === 'hours' && (!d.days.length || d.start >= d.end)) return setError('En az bir gün seçin. Açılış kapanıştan önce olmalı.');
-    if (tab === 'rules' && d.critical < d.high) return setError('Kritik oran yüksek uyarı oranından az olamaz.');
+    if (tab === 'email' && d.custom && !d.host) return fail(target, 'E-posta sağlayıcınızı seçin veya özel sunucu adresini yazın.', 'host');
+    if (tab === 'hours' && !d.days.length) return fail(target, 'En az bir açık gün seçin.', 'days');
+    if (tab === 'hours' && d.start >= d.end) return fail(target, 'Açılış kapanıştan önce olmalı.', 'end');
+    if (tab === 'rules' && d.critical < d.high) return fail(target, 'Kritik oran yüksek uyarı oranından az olamaz.', 'critical');
     if (tab === 'identity' && d.term && (!/^20\d\d-20\d\d$/.test(d.term) || Number(d.term.slice(-4)) !== Number(d.term.slice(0, 4)) + 1))
-      return setError('Dönem için ardışık iki yıl yazın. Örneğin 2026-2027.');
+      return fail(target, 'Dönem için ardışık iki yıl yazın. Örneğin 2026-2027.', 'term');
     setBusy(true);
     let saved;
     try {
@@ -244,7 +268,7 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
       }
       setMessage('Değişiklikler kaydedildi.');
     } catch (err) {
-      setError((saved ? 'Kurum bilgileri kaydedildi. Logo değişmedi. ' : '') + failure(err));
+      fail(target, (saved ? 'Kurum bilgileri kaydedildi. Logo değişmedi. ' : '') + failure(err), saved ? '' : rejectedField(err));
     } finally {
       if (saved) {
         setData(saved);
@@ -260,6 +284,10 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
   const card = 'min-w-0 space-y-5 rounded-2xl border p-4 sm:p-6 ' +
     (dark ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white shadow-sm');
   return <section className="mx-auto max-w-5xl space-y-5 text-sm">
+    {nextTab && <ConfirmDialog title="Kaydedilmemiş değişiklikler var" confirmLabel="Kaydetmeden geç"
+      onClose={() => setNextTab('')} onDone={() => openTab(nextTab)}>
+      Kaydetmeden geçerseniz bu bölümdeki değişiklikler silinir.
+    </ConfirmDialog>}
     <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Kurum ayarları</h1>
     <nav aria-label="Ayar bölümleri" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
       {tabs.map(([key, name, , Icon]) => <button key={key} type="button" aria-pressed={key === tab} disabled={busy}
@@ -286,7 +314,7 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
                 setError('');
               }} />
             </label>
-            {logo && <button type="button" className="font-medium text-rose-600" onClick={() => {
+            {logo && <button type="button" className="focus-ring rounded-control font-medium text-danger" onClick={() => {
               setFile(data.logo ? null : undefined); setMessage(''); setError('');
             }}>Kaldır</button>}
           </div>
@@ -330,7 +358,8 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
             <p className="text-xs">Bu düğme yalnızca formu doldurur. Onaylamak için Kaydet’e basın.</p>
           </aside>}
           <h3 className="font-semibold">Açık olunan günler</h3>
-          <div className="flex flex-wrap gap-2">{days.map((day, i) =>
+          <div role="group" aria-label="Açık olunan günler" aria-describedby={invalid === 'days' ? 'settings-error' : undefined}
+            className="flex flex-wrap gap-2">{days.map((day, i) =>
             <button key={day} type="button" aria-pressed={d.days.includes(i)}
               className="rounded-lg border border-slate-400/60 px-3 py-2 aria-pressed:bg-indigo-600 aria-pressed:text-white"
               onClick={() => change({ days: d.days.includes(i) ? d.days.filter(n => n !== i) : [...d.days, i].sort() })}>
@@ -370,7 +399,7 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-500/25 pt-4">
         <div className="min-w-0 space-y-1">
           {dirty && <p role="status" className="font-medium text-amber-700 in-[.scheme-dark]:text-amber-300">Kaydedilmemiş değişiklikler var.</p>}
-          {error && <p role="alert" className="text-rose-600 in-[.scheme-dark]:text-rose-300">{error}</p>}
+          {error && <p id="settings-error" role="alert" className="text-rose-600 in-[.scheme-dark]:text-rose-300">{error}</p>}
           {message && <p role="status" className="text-emerald-700 in-[.scheme-dark]:text-emerald-300">{message}</p>}
         </div>
         <button type="submit" className={action + ' inline-flex items-center gap-2'} disabled={!canSave || busy}>
@@ -426,8 +455,7 @@ function Connections({ dark, staff = [], students, rooms }) {
       }
       form.reset();
     } catch (err) {
-      const detail = err.response?.data?.detail;
-      setError(typeof detail === 'string' ? detail : 'Kayıt yapılamadı. Alanları kontrol edin.');
+      setError(reasonOf(err, 'Kayıt yapılamadı. Alanları kontrol edin.'));
     } finally {
       setSaving(false);
     }
@@ -435,8 +463,8 @@ function Connections({ dark, staff = [], students, rooms }) {
 
   return <details className="space-y-4 rounded-2xl border border-slate-500/25 p-4">
       <summary className="cursor-pointer font-semibold">{rooms ? 'Derslikler' : 'Veli bağlantısı'}</summary>
-      {error && <p role="alert" className="text-rose-500">{error}</p>}
-      {message && <p role="status" className="text-emerald-600">{message}</p>}
+      {error && <p role="alert" className="text-danger">{error}</p>}
+      {message && <p role="status" className="text-emerald-700 in-[.scheme-dark]:text-emerald-300">{message}</p>}
       {url && !data && !error && <p>Yükleniyor…</p>}
       {rooms && data && <>
         <form onSubmit={submit}>

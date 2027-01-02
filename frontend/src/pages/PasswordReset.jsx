@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Check, KeyRound, Mail, ShieldCheck } from 'lucide-react';
 import api from '../services/api';
+import { reasonOf } from '../services/schoolLanguage';
 import InstitutionSearch from './InstitutionSearch';
 
 const steps = ['E-posta', 'Kod doğrulama', 'Yeni parola'];
@@ -62,12 +63,11 @@ export default function PasswordReset({ dark, onExit }) {
         onExit(true);
       }
     } catch (err) {
-      const detail = err.response?.data?.detail;
       if (step === 2 && err.response?.status === 400) {
         editEmail();
         setError('Yenileme süresi dolmuş olabilir. Lütfen yeni bir kod isteyin.');
       } else {
-        setError(typeof detail === 'string' ? detail : 'Bilgilerinizi ve bağlantınızı kontrol edip tekrar deneyin.');
+        setError(reasonOf(err, 'Bilgilerinizi ve bağlantınızı kontrol edip tekrar deneyin.'));
       }
     } finally {
       setBusy(false);

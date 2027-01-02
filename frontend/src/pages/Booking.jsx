@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../services/api';
+import { reasonOf } from '../services/schoolLanguage';
 
 export function endTime(start, minutes) {
   if (!start) return '';
@@ -43,7 +44,7 @@ export function Openings({ minutes, teacher, day, room, choose }) {
   </div>;
 }
 
-export default function Booking({ minutes }) {
+export default function Booking({ minutes, subject = '' }) {
   const [teachers, setTeachers] = useState(null);
   const [teacher, setTeacher] = useState('');
   const [day, setDay] = useState(() => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }));
@@ -67,8 +68,7 @@ export default function Booking({ minutes }) {
       setStart('');
       setEnd('');
     } catch (err) {
-      const reason = err.response?.data?.detail;
-      setMessage(typeof reason === 'string' ? reason : 'Talep kaydedilemedi. Ders ve saatleri kontrol edin.');
+      setMessage(reasonOf(err, 'Talep kaydedilemedi. Ders ve saatleri kontrol edin.'));
     } finally {
       setBusy(false);
     }
@@ -77,7 +77,7 @@ export default function Booking({ minutes }) {
   return <form onSubmit={book} onChange={() => setMessage('')} className="border border-slate-500/25 p-5 rounded-2xl space-y-3">
     <h2 className="font-bold text-lg">Etüt talebi</h2>
     <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-sm">
-      <label>Ders<input name="subject" required minLength={2} maxLength={200} className={field} /></label>
+      <label>Ders<input name="subject" defaultValue={subject} required minLength={2} maxLength={200} className={field} /></label>
       <label>Öğretmen<select required className={field} value={teacher} onChange={e => setTeacher(e.target.value)}>
         <option value="">{teachers?.length === 0 ? 'Aktif öğretmen yok' : 'Öğretmen seçin'}</option>
         {teachers?.map(t => <option key={t.id} value={t.id}>{t.first_name} {t.last_name}</option>)}
