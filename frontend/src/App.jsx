@@ -1,26 +1,43 @@
 import api, { API_BASE } from './services/api';
-import { HomeworkList, PdfInput, StudentHomeworks } from './pages/Homework';
-import PasswordReset from './pages/PasswordReset';
-import StudentTransfer from './pages/StudentTransfer';
-import Exams from './pages/Exams';
-import Finance from './pages/Finance';
-import Notifications from './pages/Notifications';
-import InstitutionSettings from './pages/InstitutionSettings';
-import StudyAssignment from './pages/StudyAssignment';
-import AttendanceHistory from './pages/AttendanceHistory';
-import { getChildren, getSchedule } from './services/studySessionService';
-import StudyAttendance from './pages/StudyAttendance';
-import { useState, useEffect, useRef } from 'react';
-import { Sun, Moon, LogIn, Plus, Eye, TriangleAlert, X } from 'lucide-react';
+import { getChildren, getSchedule, getTodayLessons } from './services/studySessionService';
+import { lazy, useState, useEffect, useRef } from 'react';
+import { ClipboardCheck, Sun, Moon, LogIn, MessageSquareText, Plus, Eye, TriangleAlert } from 'lucide-react';
 import Badge from './components/Badge';
 import Button from './components/Button';
+import ConfirmDialog from './components/ConfirmDialog';
 import DataTable from './components/DataTable';
 import EmptyState from './components/EmptyState';
 import Input from './components/Input';
-import Workspace, { Profile, Risks } from './pages/Workspace';
+import Modal from './components/Modal';
+import PageBoundary from './components/PageBoundary';
+import Toast from './components/Toast';
+import Shell from './components/Shell';
 import InstitutionSearch from './pages/InstitutionSearch';
-import Weekly from './pages/Weekly';
-import Booking from './pages/Booking';
+import { today } from './services/calendarLayout';
+import { linksFor } from './services/navigation';
+import { plainReason, reasonOf } from './services/schoolLanguage';
+
+// Sayfalar ilk açıldıklarında indirilir. Giriş ekranı ve menü ilk yüklemede hazırdır.
+const AttendanceHistory = lazy(() => import('./pages/AttendanceHistory'));
+const Booking = lazy(() => import('./pages/Booking'));
+const Exams = lazy(() => import('./pages/Exams'));
+const Finance = lazy(() => import('./pages/Finance'));
+const HomeworkList = lazy(() => import('./pages/Homework').then(page => ({ default: page.HomeworkList })));
+const InstitutionSettings = lazy(() => import('./pages/InstitutionSettings'));
+const ManagerDashboard = lazy(() => import('./pages/ManagerDashboard'));
+const Notifications = lazy(() => import('./pages/Notifications'));
+const PasswordReset = lazy(() => import('./pages/PasswordReset'));
+const PdfInput = lazy(() => import('./pages/Homework').then(page => ({ default: page.PdfInput })));
+const PortalHome = lazy(() => import('./pages/PortalHome'));
+const Profile = lazy(() => import('./pages/Workspace').then(page => ({ default: page.Profile })));
+const Risks = lazy(() => import('./pages/Workspace').then(page => ({ default: page.Risks })));
+const StudentHomeworks = lazy(() => import('./pages/Homework').then(page => ({ default: page.StudentHomeworks })));
+const StudentTransfer = lazy(() => import('./pages/StudentTransfer'));
+const StudyAssignment = lazy(() => import('./pages/StudyAssignment'));
+const StudyAttendance = lazy(() => import('./pages/StudyAttendance'));
+const StudyCalendar = lazy(() => import('./pages/StudyCalendar'));
+const TeacherNotes = lazy(() => import('./pages/TeacherNotes'));
+const Weekly = lazy(() => import('./pages/Weekly'));
 
 const authFetch = (url, options = {}) => {
   const token = localStorage.getItem('access_token');
@@ -48,14 +65,38 @@ const studentMessages = {
   password: 'Öğrenci için bir şifre belirleyin.',
 };
 
+const staffMessages = {
+  first_name: 'Personelin adını yazın.',
+  last_name: 'Personelin soyadını yazın.',
+  email: 'Geçerli bir e-posta adresi yazın.',
+  password: 'Personel için bir şifre belirleyin.',
+};
+
+const homeworkMessages = {
+  title: 'Ödev başlığını yazın.',
+  due_date: 'Son teslim tarihini ve saatini seçin.',
+};
+
+// Sunucunun reddettiği alanları formdaki açıklamalarla eşleştirir.
+const rejectedFields = (detail, messages) => Object.fromEntries((Array.isArray(detail) ? detail : [])
+  .map(({ loc }) => loc?.at(-1)).filter(name => Object.hasOwn(messages, name)).map(name => [name, messages[name]]));
+
+function showErrors(form, setErrors, errors) {
+  setErrors(errors);
+  // Hata metni alana bağlandıktan sonra odaklanır, ekran okuyucu hatayı da okur.
+  setTimeout(() => form.elements[Object.keys(errors)[0]]?.focus());
+}
+
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem('access_token'));
   const [me, setMe] = useState(null);
   const [error, setError] = useState('');
+  const [toast, setToast] = useState(null);
 
   function changeAccount(next) {
     setMe(null);
     setError('');
+    setToast(null);
     if (next) localStorage.setItem('access_token', next);
     else localStorage.removeItem('access_token');
     setToken(next);
@@ -68,6 +109,7 @@ export default function App() {
       if (next === token) return;
       setMe(null);
       setError('');
+      setToast(null);
       setToken(next);
     }
     window.addEventListener('storage', syncAccount);
@@ -150,13 +192,18 @@ export default function App() {
       </div>}
     </main>
   );
-  return <Panel updateMe={setMe} key={me ? `${me.tenant_id}:${me.id}:${me.role}` : 'login'} me={me} changeAccount={changeAccount} />;
+  return <Panel updateMe={setMe} key={me ? `${me.tenant_id}:${me.id}:${me.role}` : 'login'} me={me} changeAccount={changeAccount}
+    toast={toast} setToast={setToast} />;
 }
 
-function Panel({ me, changeAccount, updateMe }) {
-  const settingsDirty = useRef(false);
+function Panel({ me, changeAccount, updateMe, toast, setToast }) {
+  const unsaved = useRef(false);
+  const leaving = useRef(false);
+  const notify = (text, error = false) => setToast({ text, error });
+  const [confirming, setConfirming] = useState(null);
+  const [loginError, setLoginError] = useState('');
   const [darkMode, setDarkMode] = useState(() => {
-    return localStorage.getItem('theme') === 'light' ? false : true;
+    return localStorage.getItem('theme') === 'dark';
   });
 
   const isLoggedIn = Boolean(me);
@@ -181,17 +228,25 @@ function Panel({ me, changeAccount, updateMe }) {
     if (saved === 'profile' || saved === 'exams') return saved;
     if (saved === 'weekly' && (isTeacher || isMudur || isStudent || isParent)) return saved;
     if (saved === 'finance' && isParent) return saved;
+    if (saved === 'notes' && (isTeacher || isMudur || isParent)) return saved;
     if (saved === 'students' && !isParent && !isStudent) return saved;
     if (saved === 'homeworks' && (isStudent || isParent || isTeacher || isMudur)) return saved;
     if (saved === 'notifications' && canReadNotifications) return saved;
     if (['settings', 'finances', 'staff'].includes(saved) && isMudur) return saved;
-    if (isStudent || isParent) return ['attendance', 'studies'].includes(saved) ? saved : 'profile';
+    if (isStudent || isParent) return ['attendance', 'studies'].includes(saved) ? saved : 'home';
     return attendanceUser && ['studyAttendance', 'studies'].includes(saved) ? saved : 'dashboard';
   });
 
   useEffect(() => {
     if (scope) sessionStorage.setItem(`studyTab:${scope}`, activeTab);
   }, [activeTab, scope]);
+
+  // Tarayıcı bu başlığı sekmede ve baskının kenarında gösterir.
+  const pageName = me && (activeTab === 'profile' ? 'Profilim' : linksFor(me.role).find(([key]) => key === activeTab)?.[1]);
+  const institution = me?.tenant_name;
+  useEffect(() => {
+    document.title = [pageName, institution].filter(Boolean).join(' · ') || 'Dershane';
+  }, [pageName, institution]);
 
   const [children, setChildren] = useState(null);
   const [childId, setChildId] = useState('');
@@ -223,7 +278,7 @@ function Panel({ me, changeAccount, updateMe }) {
     if (!studentId || !['homeworks', 'finance'].includes(activeTab)) return;
     const controller = new AbortController();
     const url = activeTab === 'homeworks' ? '/homeworks/student/' + studentId :
-      '/api/v1/portal/my-contracts?student_id=' + studentId;
+      '/portal/my-contracts?student_id=' + studentId;
     setPortalData(null);
     api.get(url, { signal: controller.signal }).then(({ data }) => {
       if (controller.signal.aborted) return;
@@ -241,7 +296,12 @@ function Panel({ me, changeAccount, updateMe }) {
   const [studySessions, setStudySessions] = useState([]);
   const [scheduleVersion, setScheduleVersion] = useState(0);
   const [scheduleError, setScheduleError] = useState('');
-  const showingSchedule = activeTab === 'studies' || activeTab === 'dashboard';
+  // Müdürün takvimi ve günlük durumu kendi verisini yükler.
+  const showingSchedule = !isMudur && (activeTab === 'studies' || activeTab === 'dashboard');
+  const [calendarFocus, setCalendarFocus] = useState({ key: 0 });
+  const [roomFilter, setRoomFilter] = useState('');
+  const [noteVersion, setNoteVersion] = useState(0);
+  const [studySubject, setStudySubject] = useState('');
 
   useEffect(() => {
     if (!showingSchedule || (!attendanceUser && !isStudent && !childId)) {
@@ -259,6 +319,17 @@ function Panel({ me, changeAccount, updateMe }) {
     return () => controller.abort();
   }, [attendanceUser, isStudent, childId, scheduleVersion, showingSchedule]);
 
+  const [todayLessons, setTodayLessons] = useState(null);
+  useEffect(() => {
+    if (!isTeacher || activeTab !== 'dashboard') return;
+    const controller = new AbortController();
+    setTodayLessons(null);
+    getTodayLessons(controller.signal)
+      .then(rows => { if (!controller.signal.aborted) setTodayLessons({ rows }); })
+      .catch(() => { if (!controller.signal.aborted) setTodayLessons({ rows: [], failed: true }); });
+    return () => controller.abort();
+  }, [isTeacher, activeTab]);
+
   function openAttendance(day, id) {
     sessionStorage.setItem(`attendanceDay:${attendanceUser}`, day);
     sessionStorage.setItem(`attendanceSession:${attendanceUser}`, id);
@@ -271,7 +342,7 @@ function Panel({ me, changeAccount, updateMe }) {
   const [newClassBranch, setNewClassBranch] = useState('');
   const [classrooms, setClassrooms] = useState([]);
   useEffect(() => {
-    if (!isMudur || activeTab !== 'students') return;
+    if (!isMudur) return;
     const controller = new AbortController();
     api.get('/classrooms/', { signal: controller.signal }).then(({ data }) => {
       if (!controller.signal.aborted) setClassrooms(data);
@@ -282,6 +353,7 @@ function Panel({ me, changeAccount, updateMe }) {
 
   const [hwFile, setHwFile] = useState(null);
   const [hwSaving, setHwSaving] = useState(false);
+  const [hwErrors, setHwErrors] = useState({});
   const [hwError, setHwError] = useState('');
   const [hwLoading, setHwLoading] = useState(false);
   const [newHwTitle, setNewHwTitle] = useState('');
@@ -298,7 +370,7 @@ function Panel({ me, changeAccount, updateMe }) {
   const [newStudentEmail, setNewStudentEmail] = useState('');
   const [newStudentPassword, setNewStudentPassword] = useState('');
   const currentUserName = me ? [me.first_name, me.last_name].join(' ').trim() || me.email : '';
-  const tenantName = me?.tenant_name || 'Aktif Dershane Kurumu';
+  const tenantName = me?.tenant_name || '';
 
   const [newStaffFirstName, setNewStaffFirstName] = useState('');
   const [newStaffLastName, setNewStaffLastName] = useState('');
@@ -306,6 +378,8 @@ function Panel({ me, changeAccount, updateMe }) {
   const [newStaffPassword, setNewStaffPassword] = useState('');
   const [newStaffRole, setNewStaffRole] = useState('OGRETMEN'); 
   const [newStaffBranch, setNewStaffBranch] = useState('');
+  const [staffErrors, setStaffErrors] = useState({});
+  const [staffSaving, setStaffSaving] = useState(false);
 
   useEffect(() => {
     localStorage.setItem('theme', darkMode ? 'dark' : 'light');
@@ -395,6 +469,7 @@ function Panel({ me, changeAccount, updateMe }) {
               email: u.email || '-',
               active: u.is_active,
               roles: Array.from(new Set(incomingRoles)),
+              branch: u.branch || '',
             });
           }
         });
@@ -414,7 +489,7 @@ function Panel({ me, changeAccount, updateMe }) {
 
   useEffect(() => {
     if (!isMudur && !isTeacher) return;
-    if (!['homeworks', 'dashboard'].includes(activeTab)) return;
+    if (activeTab !== 'homeworks' && (isMudur || activeTab !== 'dashboard')) return;
     const controller = new AbortController();
     setHwLoading(true);
     setHwError('');
@@ -432,6 +507,7 @@ function Panel({ me, changeAccount, updateMe }) {
     e.preventDefault();
     if (signingIn) return;
     setRecovery(null);
+    setLoginError('');
     setSigningIn(true);
     try {
       const response = await fetch(`${API_BASE}/auth/login`, {
@@ -453,11 +529,12 @@ function Panel({ me, changeAccount, updateMe }) {
         if (!localStorage.getItem('access_token')) changeAccount(data.access_token);
       } else {
         const errData = await response.json().catch(() => ({}));
-        alert('Giriş başarısız: ' + (errData.detail || 'E-posta veya şifre hatalı.'));
+        setLoginError(plainReason(errData.detail, response.status,
+          response.status === 401 ? 'E-posta veya şifre hatalı.' : 'Giriş yapılamadı. Bilgileri kontrol edip biraz sonra tekrar deneyin.'));
       }
     } catch (err) {
       console.error('Login bağlantı hatası:', err);
-      alert('Sunucuya bağlanılamadı.');
+      setLoginError('Giriş yapılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.');
     } finally {
       setSigningIn(false);
     }
@@ -467,11 +544,6 @@ function Panel({ me, changeAccount, updateMe }) {
     e.preventDefault();
     if (studentSaving) return;
     const form = e.currentTarget;
-    const showErrors = errors => {
-      setStudentErrors(errors);
-      // Hata metni alana bağlandıktan sonra odaklanır, ekran okuyucu hatayı da okur.
-      setTimeout(() => form.elements[Object.keys(errors)[0]]?.focus());
-    };
 
     const cleanFirst = newFirstName.trim();
     const cleanLast = newLastName.trim();
@@ -479,7 +551,7 @@ function Panel({ me, changeAccount, updateMe }) {
     const values = { first_name: cleanFirst, last_name: cleanLast, class_branch: newClassBranch.trim(),
       email: form.elements.email.validity.typeMismatch ? '' : generatedEmail, password: newStudentPassword };
     const missing = Object.keys(studentMessages).filter(name => !values[name]);
-    if (missing.length) return showErrors(Object.fromEntries(missing.map(name => [name, studentMessages[name]])));
+    if (missing.length) return showErrors(form, setStudentErrors, Object.fromEntries(missing.map(name => [name, studentMessages[name]])));
 
     const parsedGrade = parseInt(newClassBranch, 10);
     const payload = {
@@ -505,7 +577,6 @@ function Panel({ me, changeAccount, updateMe }) {
       if (response.ok) {
         const added = await response.json();
         const createdByLabel = currentUserName || email || 'Yönetici';
-        const institutionLabel = tenantName || 'Aktif Dershane Kurumu';
 
         setStudents((prev) => [
           {
@@ -519,7 +590,7 @@ function Panel({ me, changeAccount, updateMe }) {
             targetUniversity: 'Belirtilmemiş',
             targetDepartment: 'Belirtilmemiş',
             createdByName: createdByLabel,
-            institutionName: institutionLabel,
+            institutionName: tenantName,
           },
           ...prev,
         ]);
@@ -530,22 +601,18 @@ function Panel({ me, changeAccount, updateMe }) {
         setNewPhone('');
         setNewStudentEmail('');
         setNewStudentPassword('');
-        alert('Öğrenci veritabanına kaydedildi!');
+        notify('Öğrenci kaydedildi.');
       } else {
         const { detail } = await response.json().catch(() => ({}));
-        const rejected = {};
-        if (Array.isArray(detail)) detail.forEach(({ loc }) => {
-          const name = loc?.at(-1);
-          if (Object.hasOwn(studentMessages, name)) rejected[name] = studentMessages[name];
-        });
-        else if (response.status === 400 && typeof detail === 'string') rejected.email = detail;
+        const rejected = rejectedFields(detail, studentMessages);
+        if (response.status === 400 && typeof detail === 'string') rejected.email = plainReason(detail, 400, 'Bu e-posta adresi kullanılamadı. Adresi kontrol edin.');
         else if (response.status === 404) rejected.classroom_id = 'Bu derslik artık kayıtlı değil. Başka bir derslik seçin.';
-        if (Object.keys(rejected).length) showErrors(rejected);
-        else alert('Öğrenci eklenemedi: ' + (typeof detail === 'string' ? detail : 'Bilgileri kontrol edip tekrar deneyin.'));
+        if (Object.keys(rejected).length) showErrors(form, setStudentErrors, rejected);
+        else notify('Öğrenci eklenemedi. ' + plainReason(detail, response.status, 'Bilgileri kontrol edip tekrar deneyin.'), true);
       }
     } catch (err) {
       console.error('Öğrenci ekleme hatası:', err);
-      alert('Sunucuya bağlanılamadı.');
+      notify('Kaydın sonucu doğrulanamadı. Tekrar eklemeden önce sayfayı yenileyip listeyi kontrol edin.', true);
     } finally {
       setStudentSaving(false);
     }
@@ -553,19 +620,22 @@ function Panel({ me, changeAccount, updateMe }) {
 
   const handleAddHomework = async (e) => {
     e.preventDefault();
-    if (!newHwTitle || !hwTargetValue) {
-      alert('Lütfen ödev başlığı ve hedef alanını doldurun!');
-      return;
-    }
+    if (hwSaving) return;
+    const form = e.currentTarget;
+    const errors = {};
+    if (!newHwTitle.trim()) errors.title = homeworkMessages.title;
+    if (!newHwDueDate) errors.due_date = homeworkMessages.due_date;
+    if (!hwTargetValue.trim()) errors.target = hwTargetType === 'grade' ? 'Sınıfın adını yazın.' : 'Öğrenciyi arayıp listeden seçin.';
+    if (Object.keys(errors).length) return showErrors(form, setHwErrors, errors);
+    // Geçersiz PDF'in açıklaması alanın yanında durur. Seçim düzeltilmeden ödev eksiz gönderilmez.
+    const pdf = form.querySelector('input[type=file]');
+    if (!pdf.validity.valid) return pdf.focus();
 
     const ids = hwTargetType === 'grade'
       ? students.filter(s => s.status === 'Aktif' && s.grade === hwTargetValue.trim() && s.grade !== '—').map(s => s.id)
       : [hwTargetValue];
-    if (!ids.length) {
-      alert('Bu sınıfta aktif öğrenci bulunamadı.');
-      return;
-    }
-    if (hwSaving) return;
+    if (!ids.length) return showErrors(form, setHwErrors, { target: 'Bu sınıfta aktif öğrenci bulunamadı.' });
+    setHwErrors({});
     setHwSaving(true);
     try {
       const payload = {
@@ -578,7 +648,12 @@ function Panel({ me, changeAccount, updateMe }) {
       setHomeworks(prev => [data, ...prev.filter(hw => hw.id !== data.id)]);
     } catch (error) {
       const detail = error.response?.data?.detail;
-      alert(typeof detail === 'string' ? detail : 'Ödev kaydedilemedi. Öğrenciyi ve teslim tarihini kontrol edin.');
+      const rejected = rejectedFields(detail, homeworkMessages);
+      if (error.response?.status === 404 && typeof detail === 'string') rejected.target = plainReason(detail, 404, 'Seçilen öğrenci bulunamadı.');
+      if (Object.keys(rejected).length) showErrors(form, setHwErrors, rejected);
+      else notify(reasonOf(error, error.response
+        ? 'Ödev kaydedilemedi. Öğrenciyi ve teslim tarihini kontrol edin.'
+        : 'Kaydın sonucu doğrulanamadı. Tekrar atamadan önce sayfayı yenileyip listeyi kontrol edin.'), true);
       return;
     } finally {
       setHwSaving(false);
@@ -590,54 +665,43 @@ function Panel({ me, changeAccount, updateMe }) {
     setNewHwDueDate('');
     setHwTargetValue('');
     setStudentSearchQuery('');
-    alert('Ödev başarıyla atandı!');
+    notify('Ödev atandı.');
   };
 
-  const toggleStudentAccess = async (student) => {
+  const toggleStudentAccess = (student) => {
+    if (!isMudur) return;
     const restore = student.status === 'Pasif';
-    const message = restore
-      ? ' yeniden etkinleştirilsin mi? Öğrenci tekrar giriş yapabilir.'
-      : ' pasifleştirilsin mi? Giriş erişimi kapanır, geçmiş kayıtlar korunur.';
-    if (!isMudur || !window.confirm(student.name + message)) return;
-    try {
-      if (restore) await api.patch('/users/' + student.id + '/reactivate');
-      else await api.delete('/users/' + student.id);
-      setStudents(prev => prev.map(s => s.id === student.id ? { ...s, status: restore ? 'Aktif' : 'Pasif' } : s));
-    } catch {
-      alert('Öğrenci durumu değiştirilemedi. Listeyi yenileyip tekrar deneyin.');
-    }
+    setConfirming({
+      title: restore ? 'Öğrenciyi etkinleştir' : 'Öğrenciyi pasifleştir',
+      confirmLabel: restore ? 'Etkinleştir' : 'Pasifleştir',
+      children: student.name + (restore
+        ? ' yeniden etkinleştirilsin mi? Öğrenci tekrar giriş yapabilir.'
+        : ' pasifleştirilsin mi? Giriş erişimi kapanır, geçmiş kayıtlar korunur.'),
+      onConfirm: async () => {
+        try {
+          if (restore) await api.patch('/users/' + student.id + '/reactivate', undefined, { timeout: 10000 });
+          else await api.delete('/users/' + student.id, { timeout: 10000 });
+          setStudents(prev => prev.map(s => s.id === student.id ? { ...s, status: restore ? 'Aktif' : 'Pasif' } : s));
+        } catch (err) {
+          // Yanıt yoksa veya sunucu hata verdiyse sonuç belirsizdir, pencere yeniden göndermez.
+          if (!(err.response?.status < 500)) throw err;
+          return 'Öğrenci durumu değiştirilemedi. Listeyi yenileyip tekrar deneyin.';
+        }
+      },
+      onDone: () => notify(restore ? 'Öğrenci etkinleştirildi.' : 'Öğrenci pasifleştirildi.'),
+    });
   };
 
-  const handleToggleRole = async (staffId, roleName) => {
-    const targetStaff = staffList.find((st) => st.id === staffId);
-    if (!targetStaff) return;
-
-    const uiToBackendRole = {
-      müdür: 'MUDUR',
-      öğretmen: 'OGRETMEN',
-      rehberlik: 'REHBERLIKCI',
-      öğrenci: 'OGRENCI',
-      veli: 'VELI',
-      'öğrenci koçu': 'OGRENCI_KOCU',
-    };
-
-    const backendToUiRole = {
-      MUDUR: 'müdür',
-      OGRETMEN: 'öğretmen',
-      REHBERLIKCI: 'rehberlik',
-      OGRENCI: 'öğrenci',
-      VELI: 'veli',
-      OGRENCI_KOCU: 'öğrenci koçu',
-    };
-
-    const nextBackendRole = uiToBackendRole[roleName];
-    if (!nextBackendRole) return;
-
+  // Hata metni döndürürse rol yeniden denenebilir. Hata fırlatırsa sonuç belirsizdir, pencere yeniden göndermez.
+  const changeRole = async ({ id: staffId, role, current }) => {
+    if (role === current) return 'Kaydetmek için farklı bir rol seçin.';
     try {
       const response = await authFetch(`${API_BASE}/users/${staffId}/role`, {
         method: 'PATCH',
-        body: JSON.stringify({ role: nextBackendRole }),
+        body: JSON.stringify({ role }),
+        signal: AbortSignal.timeout(10000),
       });
+      if (response.status >= 500) throw new Error('Sunucu hatası: ' + response.status);
 
       if (response.ok) {
         const updatedUser = await response.json();
@@ -645,34 +709,30 @@ function Panel({ me, changeAccount, updateMe }) {
           window.location.reload();
           return;
         }
-        const mappedRole = backendToUiRole[updatedUser.role] || roleName;
-        const nextRoles = [mappedRole];
-
+        const nextRoles = [roleNames[updatedUser.role]];
         setStaffList((prev) =>
           prev.map((st) => (st.id === staffId ? { ...st, roles: nextRoles } : st))
         );
-        setSelectedStaffForRoles((prev) =>
-          prev && prev.id === staffId ? { ...prev, roles: nextRoles } : prev
-        );
       } else {
-        const errData = await response.json().catch(() => ({}));
-        alert('Rol güncellenemedi: ' + (errData.detail || response.status));
+        const { detail } = await response.json().catch(() => ({}));
+        return 'Rol güncellenemedi. ' + plainReason(detail, response.status, 'Listeyi yenileyip tekrar deneyin.');
       }
     } catch (err) {
       console.error('Rol güncelleme hatası:', err);
-      alert('Sunucuya bağlanılamadı.');
+      throw err;
     }
   };
 
   const handleAddStaff = async (e) => {
     e.preventDefault();
-    if (!newStaffFirstName.trim() || !newStaffEmail.trim()) {
-      alert('Lütfen personel adı ve e-posta adresini girin!');
-      return;
-    }
-
+    if (staffSaving) return;
+    const form = e.currentTarget;
     const cleanFirst = newStaffFirstName.trim();
-    const cleanLast = newStaffLastName.trim() || 'Personel';
+    const cleanLast = newStaffLastName.trim();
+    const values = { first_name: cleanFirst, last_name: cleanLast, password: newStaffPassword,
+      email: form.elements.email.validity.typeMismatch ? '' : newStaffEmail.trim() };
+    const missing = Object.keys(staffMessages).filter(name => !values[name]);
+    if (missing.length) return showErrors(form, setStaffErrors, Object.fromEntries(missing.map(name => [name, staffMessages[name]])));
     const roleMap = {
       OGRETMEN: 'öğretmen',
       MUDUR: 'müdür',
@@ -690,6 +750,8 @@ function Panel({ me, changeAccount, updateMe }) {
       ...(newStaffRole === 'OGRETMEN' ? { branch: newStaffBranch.trim() || 'Genel' } : {}),
     };
 
+    setStaffErrors({});
+    setStaffSaving(true);
     try {
       const response = await authFetch(`${API_BASE}/users/`, {
         method: 'POST',
@@ -706,7 +768,9 @@ function Panel({ me, changeAccount, updateMe }) {
             id: created.id,
             name: created.branch ? `${fullName} (${created.branch})` : fullName,
             email: created.email || newStaffEmail.trim(),
+            active: created.is_active,
             roles: [mappedRole],
+            branch: created.branch || '',
           },
           ...prev,
         ]);
@@ -716,33 +780,91 @@ function Panel({ me, changeAccount, updateMe }) {
         setNewStaffEmail('');
         setNewStaffPassword('');
         setNewStaffBranch('');
-        alert('Yeni personel veritabanına eklendi!');
+        notify('Personel kaydedildi.');
       } else {
-        const errData = await response.json().catch(() => ({}));
-        alert('Personel eklenemedi: ' + (errData.detail || response.status));
+        const { detail } = await response.json().catch(() => ({}));
+        const rejected = rejectedFields(detail, staffMessages);
+        if (response.status === 400 && typeof detail === 'string') rejected.email = plainReason(detail, 400, 'Bu e-posta adresi kullanılamadı. Adresi kontrol edin.');
+        if (Object.keys(rejected).length) showErrors(form, setStaffErrors, rejected);
+        else notify('Personel eklenemedi. ' + plainReason(detail, response.status, 'Bilgileri kontrol edip tekrar deneyin.'), true);
       }
     } catch (err) {
       console.error('Personel ekleme hatası:', err);
-      alert('Sunucuya bağlanılamadı.');
+      notify('Kaydın sonucu doğrulanamadı. Tekrar eklemeden önce sayfayı yenileyip listeyi kontrol edin.', true);
+    } finally {
+      setStaffSaving(false);
     }
   };
 
   const handleLogout = async () => {
+    if (leaving.current) return;
+    leaving.current = true;
     const current = localStorage.getItem('access_token');
+    let failed = false;
     try {
       await api.post('/auth/logout', null, { withCredentials: true, timeout: 8000 });
     } catch (err) {
-      if (err.response?.status !== 401) alert('Sunucu oturumları kapatılamadı. Yalnızca bu cihazdan çıkılıyor.');
+      failed = err.response?.status !== 401;
     }
+    leaving.current = false;
     sessionStorage.removeItem(`studyTab:${scope}`);
-    if (localStorage.getItem('access_token') === current) changeAccount(null);
+    const signedOut = localStorage.getItem('access_token') === current;
+    if (signedOut) changeAccount(null);
+    // Hesap değişimi eski bildirimi siler, bu yüzden uyarı sonra verilir ve giriş ekranında görünür.
+    if (failed) notify(signedOut ? 'Diğer cihazlardaki oturumlar kapatılamadı. Yalnızca bu cihazdan çıkıldı.'
+      : 'Oturumlar kapatılamadı. Tekrar deneyin.', true);
   };
 
+  const askToLeave = (children, onDone) => setConfirming({
+    title: 'Kaydedilmemiş değişiklikler var', confirmLabel: 'Kaydetmeden çık', children, onDone,
+  });
+
+  const openTab = tab => {
+    if (tab === 'studies') {
+      setStudySubject('');
+      setScheduleVersion(v => v + 1);
+      setCalendarFocus(prev => ({ key: prev.key + 1 }));
+    }
+    setActiveTab(tab);
+  };
+
+  // Aramadan veya günlük durumdan gelen seçim, sayfa açıldıktan sonra uygulanır.
+  const go = (tab, then) => {
+    const open = () => { openTab(tab); then?.(); };
+    if (unsaved.current && tab !== activeTab) askToLeave('Bu sayfadan çıkarsanız değişiklikler silinir.', open);
+    else open();
+  };
+  const openCalendar = (focus = {}, nextRoom = '') => go('studies', () => {
+    setCalendarFocus(prev => ({ ...focus, key: prev.key + 1 }));
+    setRoomFilter(nextRoom);
+  });
+  const openPending = row => openCalendar({ session: row.id,
+    day: new Date(row.start_datetime).toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }) });
+
+  // Arama yalnız bu hesabın zaten açabildiği listelerden beslenir.
+  const canListStudents = isMudur || isTeacher || ['OGRENCI_KOCU', 'REHBERLIKCI'].includes(me?.role);
+  const searchGroups = [
+    canListStudents && { title: 'Öğrenciler', items: students.map(s => ({ id: 'student-' + s.id, label: s.name, hint: s.grade,
+      run: () => go('students', () => setSelectedStudentForModal(s)) })) },
+    isMudur && { title: 'Öğretmenler', items: staffList.filter(st => st.active !== false && st.roles.includes(roleNames.OGRETMEN))
+      .map(st => ({ id: 'teacher-' + st.id, label: st.name, hint: st.branch, run: () => openCalendar({ teacher: st.id }) })) },
+    isMudur && { title: 'Sınıflar', items: (classrooms || []).map(row => ({ id: 'room-' + row.id, label: row.name, hint: row.capacity + ' kişilik',
+      run: () => openCalendar({}, row.id) })) },
+    isMudur && { title: 'İşlemler', always: true, items: [
+      { id: 'add-study', label: 'Yeni etüt ekle', run: () => openCalendar({ add: true }) },
+      { id: 'upload-exam', label: 'Deneme sonucu yükle', run: () => go('exams') },
+      { id: 'mark-attendance', label: 'Yoklama al', run: () => go('studyAttendance') },
+    ] },
+  ].filter(Boolean);
+  const searchNotice = (canListStudents && studentError) || (isMudur && (staffError || (!classrooms && 'Derslikler alınamadı.'))) || '';
+
   if (!isLoggedIn) {
-    if (recovery === 'active') return <PasswordReset dark={darkMode}
-      onExit={success => setRecovery(success ? 'done' : null)} />;
+    if (recovery === 'active') return <PageBoundary dark={darkMode} onBack={() => setRecovery(null)}>
+      <PasswordReset dark={darkMode} onExit={success => setRecovery(success ? 'done' : null)} />
+    </PageBoundary>;
     return (
       <div className={`min-h-screen flex items-center justify-center p-4 ${darkMode ? 'scheme-dark bg-slate-950 text-white' : 'bg-slate-100 text-slate-900'}`}>
+        <Toast toast={toast} setToast={setToast} />
         <button
           onClick={() => setDarkMode(!darkMode)}
           className="absolute top-6 right-6 p-3 rounded-xl border flex items-center gap-2 text-sm font-medium shadow-sm"
@@ -760,28 +882,11 @@ function Panel({ me, changeAccount, updateMe }) {
           </p>}
           <form onSubmit={handleLogin} className="space-y-4">
             <InstitutionSearch code={subdomain} onChange={setSubdomain} dark={darkMode} />
-            <div>
-              <label className="block text-xs font-semibold uppercase mb-1 opacity-75">E-posta</label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                placeholder="ornek@example.com"
-                className={`w-full border rounded-xl px-4 py-3 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Şifre</label>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                placeholder="••••••••"
-                className={`w-full border rounded-xl px-4 py-3 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-              />
-            </div>
+            <Input label="E-posta" type="email" required autoComplete="username" placeholder="ornek@example.com"
+              value={email} onChange={e => setEmail(e.target.value)} />
+            <Input label="Şifre" type="password" required autoComplete="current-password" placeholder="••••••••"
+              value={password} onChange={e => setPassword(e.target.value)} />
+            {loginError && <p role="alert" className="text-sm font-medium text-danger">{loginError}</p>}
             <button
               type="submit" disabled={signingIn}
               className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-3 rounded-xl shadow-lg flex items-center justify-center gap-2 mt-2"
@@ -794,6 +899,7 @@ function Panel({ me, changeAccount, updateMe }) {
               setPassword('');
               setEmail('');
               setSubdomain('');
+              setLoginError('');
               setRecovery('active');
             }}>Şifremi unuttum / Parola yenile</button>
         </div>
@@ -802,13 +908,13 @@ function Panel({ me, changeAccount, updateMe }) {
   }
 
   const workspace = {
-    me, role: roleNames[me.role], active: activeTab, dark: darkMode, logout: handleLogout,
+    me, role: roleNames[me.role], active: activeTab, dark: darkMode,
     toggle: () => setDarkMode(v => !v),
-    go: tab => {
-      if (settingsDirty.current && tab !== activeTab && !window.confirm('Kaydedilmemiş değişiklikler var. Bu sayfadan çıkılsın mı?')) return;
-      if (tab === 'studies') setScheduleVersion(v => v + 1);
-      setActiveTab(tab);
+    logout: () => {
+      if (unsaved.current) askToLeave('Oturumu kapatırsanız bu sayfadaki değişiklikler silinir.', handleLogout);
+      else handleLogout();
     },
+    go, search: searchGroups, searchNotice, rooms: classrooms, room: roomFilter, setRoom: setRoomFilter, noteVersion,
   };
 
   // ÖĞRENCİ VEYA VELİ GÖRÜNÜMÜ
@@ -828,26 +934,35 @@ function Panel({ me, changeAccount, updateMe }) {
         .reduce((sum, i) => sum + Number(i.amount), 0),
     };
 
+    // Çocuk seçim düğmeleri basılmaz, çıktının kime ait olduğu üst kimlikte yazar.
+    const printed = person && activeTab !== 'notifications'
+      ? [studentProfile.name, studentProfile.grade !== '—' && studentProfile.grade].filter(Boolean).join(' · ') : '';
     return (
-      <Workspace {...workspace}>
+      <Shell {...workspace} student={printed}>
+          <Toast toast={toast} setToast={setToast} />
+          {confirming && <ConfirmDialog {...confirming} onClose={() => setConfirming(null)} />}
           <div className="mx-auto w-full max-w-5xl space-y-6">
-            {activeTab === 'notifications' && <Notifications dark={darkMode} />}
             {isParent && activeTab !== 'notifications' && (childError ? <p role="alert">Bağlı öğrenciler yüklenemedi.</p> :
               !children ? <p>Öğrenciler yükleniyor…</p> :
               !children.length ? <p>Bu veliye bağlı öğrenci bulunamadı.</p> :
-              <label className="flex items-center gap-3">Öğrenci
-                <select className={`rounded-xl border p-2 ${darkMode ? 'bg-slate-900' : 'bg-white'}`} value={childId}
-                  onChange={e => {
-                    setPortalData(null);
-                    setScheduleLoading(true);
-                    setScheduleError('');
-                    setStudySessions([]);
-                    setChildId(e.target.value);
-                    sessionStorage.setItem(`studyChild:${scope}`, e.target.value);
-                  }}>
-                  {children.map(c => <option key={c.id} value={c.id}>{c.first_name} {c.last_name}</option>)}
-                </select>
-              </label>)}
+              <div role="group" aria-label="Öğrenci" className="flex flex-wrap gap-2">
+                {children.map(c => <button key={c.id} type="button" aria-pressed={c.id === childId} onClick={() => {
+                  if (c.id === childId) return;
+                  setPortalData(null);
+                  setScheduleLoading(true);
+                  setScheduleError('');
+                  setStudySessions([]);
+                  setChildId(c.id);
+                  sessionStorage.setItem(`studyChild:${scope}`, c.id);
+                }} className="focus-ring min-h-9 rounded-full border border-line-strong bg-surface px-4 py-1.5 text-sm font-medium wrap-anywhere aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:text-white">
+                  {c.first_name} {c.last_name}</button>)}
+              </div>)}
+            <PageBoundary key={activeTab}>
+            {activeTab === 'notifications' && <Notifications dark={darkMode} />}
+            {activeTab === 'home' && person && <PortalHome key={studentId} name={isStudent ? person.first_name : studentProfile.name}
+              studentId={studentId} childId={childId} go={go} />}
+            {activeTab === 'notes' && isParent && person && <TeacherNotes role={me.role} childId={childId}
+              onDecision={() => setNoteVersion(v => v + 1)} />}
             {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} students={children} />}
             {activeTab === 'weekly' && person && <Weekly key={studentId} me={me} childId={childId} dark={darkMode} />}
             {activeTab === 'profile' && isParent && person && (
@@ -880,7 +995,8 @@ function Panel({ me, changeAccount, updateMe }) {
               </div>
             )}
 
-            {activeTab === 'exams' && person && <Exams key={person.id} studentId={person.id} />}
+            {activeTab === 'exams' && person && <Exams key={person.id} studentId={person.id} dirtyRef={unsaved}
+              onStudy={isStudent ? subject => go('studies', () => setStudySubject(subject)) : undefined} />}
             {activeTab === 'attendance' && person && (
               <AttendanceHistory key={person.id} studentId={person.id} childId={childId} />
             )}
@@ -897,7 +1013,9 @@ function Panel({ me, changeAccount, updateMe }) {
                     ? { ...row, ...result } : row) } : prev) : undefined} />
             )}
 
-            {activeTab === 'studies' && isStudent && <Booking minutes={me.study_minutes} />}
+            {activeTab === 'studies' && isStudent && <PageBoundary section>
+              <Booking key={studySubject} minutes={me.study_minutes} subject={studySubject} />
+            </PageBoundary>}
             {activeTab === 'studies' && person && (
               <div className={`border rounded-2xl overflow-x-auto shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <div className="p-6 border-b border-slate-800">
@@ -956,38 +1074,69 @@ function Panel({ me, changeAccount, updateMe }) {
                 </div>
               </div>
             )}
+            </PageBoundary>
           </div>
-      </Workspace>
+      </Shell>
     );
   }
 
+  const daily = [...studySessions.filter(s => s.day === today()), ...(isTeacher && todayLessons?.rows || [])]
+    .sort((a, b) => a.startsAt - b.startsAt);
+  const flowReady = attendanceUser && !scheduleLoading && (isTeacher ? todayLessons : !scheduleError);
   const upcoming = studySessions.filter(s => s.startsAt > Date.now()).sort((a, b) => a.startsAt - b.startsAt).slice(0, 5);
   return (
-    <Workspace {...workspace}>
+    <Shell {...workspace}>
+        <Toast toast={toast} setToast={setToast} />
+        {confirming && <ConfirmDialog {...confirming} onClose={() => setConfirming(null)} />}
+        <PageBoundary key={activeTab}>
         {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} />}
         {activeTab === 'weekly' && (isTeacher || isMudur) && <Weekly me={me} dark={darkMode} />}
         {activeTab === 'notifications' && canReadNotifications && <Notifications dark={darkMode} />}
-        {activeTab === 'settings' && isMudur && <InstitutionSettings dirtyRef={settingsDirty} updateMe={updateMe} dark={darkMode} students={students} staff={staffList} />}
+        {activeTab === 'settings' && isMudur && <InstitutionSettings dirtyRef={unsaved} updateMe={updateMe} dark={darkMode} students={students} staff={staffList} />}
         {activeTab === 'studyAttendance' && attendanceUser && (
-          <StudyAttendance userId={attendanceUser} dark={darkMode} coach={isCoach} teacher={isTeacher} />
+          <StudyAttendance dirtyRef={unsaved} userId={attendanceUser} dark={darkMode} coach={isCoach} teacher={isTeacher} />
         )}
-        {activeTab === 'exams' && <Exams divisor={me.exam_divisor} students={students} />}
-        {activeTab === 'dashboard' && (
+        {activeTab === 'exams' && <Exams dirtyRef={unsaved} students={students} />}
+        {activeTab === 'notes' && (isTeacher || isMudur) && <TeacherNotes role={me.role} dirtyRef={unsaved}
+          onDecision={() => setNoteVersion(v => v + 1)} />}
+        {activeTab === 'dashboard' && isMudur && <div className="space-y-4">
+          <ManagerDashboard room={roomFilter} rooms={classrooms} go={go} openPending={openPending} openCalendar={() => openCalendar()} />
+          <PageBoundary section><Risks students={students} /></PageBoundary>
+        </div>}
+        {activeTab === 'dashboard' && !isMudur && (
           <section className="space-y-6">
-            <h1 className="text-3xl font-bold">Genel Bakış</h1>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h1 className="text-3xl font-bold">Genel Bakış</h1>
+              {isTeacher && <Button icon={MessageSquareText} onClick={() => go('notes')}>Veli Notları</Button>}
+            </div>
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {[
                 ['students', 'Aktif öğrenci', studentError ? '—' : students.filter(s => s.status === 'Aktif').length],
                 (isMudur || isTeacher) && ['homeworks', 'Kayıtlı ödev', hwError || hwLoading ? '—' : homeworks.length],
                 attendanceUser && ['studies', isCoach ? 'Görüşme' : 'Etüt ve görüşme', scheduleError || scheduleLoading ? '—' : studySessions.length],
               ].filter(Boolean).map(([key, label, value]) => <button key={key} onClick={() => setActiveTab(key)}
-                className={'rounded-2xl border p-5 text-left transition hover:border-indigo-500 ' + (darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')}>
+                className={'print-keep rounded-2xl border p-5 text-left transition hover:border-indigo-500 ' + (darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')}>
                 <span className="text-sm font-medium opacity-75">{label}</span>
                 <strong className="block text-3xl mt-3 tabular-nums">{value}</strong>
               </button>)}
             </div>
             {(studentError || hwError || scheduleError) && <p role="alert">{studentError || hwError || scheduleError}</p>}
-            {!isTeacher && <Risks students={students} />}
+            {!isTeacher && <PageBoundary section><Risks students={students} /></PageBoundary>}
+            {flowReady && <section className="space-y-3">
+              <h2 className="font-bold text-lg">Bugünün akışı</h2>
+              {isTeacher && todayLessons.failed && <p role="alert" className="text-sm font-medium text-danger">Bugünkü sınıf dersleri alınamadı. Sayfayı yenileyin.</p>}
+              {!daily.length ? !scheduleError && !(isTeacher && todayLessons.failed) && <p className="opacity-75 text-sm">
+                {isTeacher ? 'Bugün planlanmış ders, etüt veya görüşme yok.' : 'Bugün planlanmış etüt veya görüşme yok.'}</p> :
+                <ul className="divide-y divide-line rounded-control border border-line bg-surface">{daily.map(s =>
+                  <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                    <div className="min-w-0"><strong className="wrap-anywhere">{s.subject} · {s.topic}</strong>
+                      <p className="text-sm tabular-nums text-ink-muted">{s.date} · {s.classroomName}</p></div>
+                    {s.lesson ? <Badge tone={s.blocked ? 'warn' : undefined}>{s.blocked || 'Ders'}</Badge>
+                      : s.startsAt <= Date.now() ? <Button variant="primary" icon={ClipboardCheck} aria-label={`Yoklama al · ${s.subject} · ${s.date}`}
+                      onClick={() => openAttendance(s.day, s.id)}>Yoklama al</Button>
+                      : <span className="text-sm text-ink-muted">Henüz başlamadı</span>}
+                  </li>)}</ul>}
+            </section>}
             {attendanceUser && !scheduleLoading && !scheduleError && <section className="space-y-3">
               <h2 className="font-bold text-lg">Yaklaşan oturumlar</h2>
               {!upcoming.length && <p className="opacity-75 text-sm">Yaklaşan etüt veya görüşme yok.</p>}
@@ -1003,7 +1152,7 @@ function Panel({ me, changeAccount, updateMe }) {
             <h1 className="text-title">Öğrenci Yönetimi</h1>
             {studentError && students.length > 0 && <p role="alert" className="text-sm font-medium text-danger">{studentError}</p>}
 
-            {isMudur && <StudentTransfer onImport={() => refreshStudents(v => v + 1)} />}
+            {isMudur && <PageBoundary section><StudentTransfer onImport={() => refreshStudents(v => v + 1)} /></PageBoundary>}
             {isMudur && <form
               onSubmit={handleAddStudent} noValidate aria-label="Öğrenci kayıt formu"
               onChange={e => setStudentErrors(prev => ({ ...prev, [e.target.name]: undefined }))}
@@ -1062,101 +1211,60 @@ function Panel({ me, changeAccount, updateMe }) {
           <div className="space-y-6">
             <div>
               <h1 className="text-3xl font-bold">Ödev & Süre Atama Paneli</h1>
-              <p className="text-sm text-slate-400 mt-1">
+              <p className="text-sm text-ink-muted mt-1 print:hidden">
                 Sınıfa veya yukarıdan yazarak aratıp seçtiğiniz bireysel öğrenciye süreli ödev atayın.
               </p>
             </div>
 
             <form
-              onSubmit={handleAddHomework}
-              className={`p-6 rounded-2xl border grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-end shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
+              onSubmit={handleAddHomework} noValidate aria-label="Ödev atama formu"
+              onChange={e => setHwErrors(prev => ({ ...prev, [e.target.name === 'target_type' ? 'target' : e.target.name]: undefined }))}
+              className={`p-4 sm:p-6 rounded-2xl border grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
             >
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Ödev Başlığı</label>
-                <input
-                  type="text"
-                  placeholder="Örn: Paragraf Denemesi"
-                  value={newHwTitle}
-                  onChange={(e) => setNewHwTitle(e.target.value)}
-                  required
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Açıklama</label>
-                <input
-                  type="text"
-                  placeholder="Örn: Sayfa 50-70 arası"
-                  value={newHwDesc}
-                  onChange={(e) => setNewHwDesc(e.target.value)}
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Son Teslim Tarihi (TSİ)</label>
-                <input
-                  type="datetime-local"
-                  value={newHwDueDate}
-                  onChange={(e) => setNewHwDueDate(e.target.value)}
-                  required
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Atama Türü</label>
-                <select
-                  value={hwTargetType}
-                  onChange={(e) => {
-                    setHwTargetType(e.target.value);
-                    setHwTargetValue('');
-                  }}
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                >
-                  <option value="grade">Sınıfa Toplu</option>
-                  <option value="student">Bireysel Öğrenci</option>
-                </select>
-              </div>
+              <Input label="Ödev Başlığı" name="title" required placeholder="Örn: Paragraf Denemesi" error={hwErrors.title}
+                value={newHwTitle} onChange={e => setNewHwTitle(e.target.value)} />
+              <Input label="Açıklama" name="description" placeholder="Örn: Sayfa 50-70 arası"
+                value={newHwDesc} onChange={e => setNewHwDesc(e.target.value)} />
+              <Input label="Son Teslim Tarihi (TSİ)" name="due_date" type="datetime-local" required error={hwErrors.due_date}
+                value={newHwDueDate} onChange={e => setNewHwDueDate(e.target.value)} />
+              <Input label="Atama Türü" name="target_type" value={hwTargetType} onChange={e => {
+                setHwTargetType(e.target.value);
+                setHwTargetValue('');
+              }}>
+                <option value="grade">Sınıfa Toplu</option>
+                <option value="student">Bireysel Öğrenci</option>
+              </Input>
 
-              <div className="relative md:col-span-2">
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">
-                  {hwTargetType === 'grade' ? 'Sınıf Adı (örn: 12-A)' : 'Öğrenci İsmi Yazarak Seç'}
-                </label>
+              <div className="relative min-w-0 md:col-span-2">
                 {hwTargetType === 'grade' ? (
-                  <input
-                    type="text"
-                    placeholder="12-A"
-                    value={hwTargetValue}
-                    onChange={(e) => setHwTargetValue(e.target.value)}
-                    required
-                    className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                  />
+                  <Input key="grade" label="Sınıf Adı (örn: 12-A)" name="target" required placeholder="12-A" error={hwErrors.target}
+                    value={hwTargetValue} onChange={e => setHwTargetValue(e.target.value)} />
                 ) : (
                   <div>
-                    <input
-                      type="text"
-                      placeholder="Öğrenci adı aratın..."
-                      value={studentSearchQuery}
-                      onChange={(e) => {
+                    <Input key="student" label="Öğrenci İsmi Yazarak Seç" name="target" required autoComplete="off"
+                      placeholder="Öğrenci adı aratın..." error={hwErrors.target} value={studentSearchQuery}
+                      onChange={e => {
                         setStudentSearchQuery(e.target.value);
                         setHwTargetValue('');
-                      }}
-                      className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                    />
+                      }} />
                     {studentSearchQuery && !hwTargetValue && (
                       <div className={`absolute left-0 right-0 mt-1 border rounded-xl shadow-2xl z-20 max-h-40 overflow-y-auto ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                         {students
                           .filter((s) => s.status === 'Aktif' && s.name.toLowerCase().includes(studentSearchQuery.toLowerCase()))
                           .map((s) => (
-                            <div
-                              key={s.id}
-                              onClick={() => {
+                            <button
+                              key={s.id} type="button"
+                              onClick={e => {
+                                // Liste seçimle kapanır, odak arama alanına döner.
+                                e.currentTarget.form.elements.target.focus();
                                 setHwTargetValue(s.id);
                                 setStudentSearchQuery(s.name);
+                                setHwErrors(prev => ({ ...prev, target: undefined }));
                               }}
-                              className={`p-3 cursor-pointer text-sm font-medium ${darkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}
+                              className={`focus-ring focus-visible:-outline-offset-2 block w-full p-3 text-left cursor-pointer text-sm font-medium ${darkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}
                             >
                               {s.name} ({s.grade})
-                            </div>
+                            </button>
                           ))}
                       </div>
                     )}
@@ -1165,7 +1273,7 @@ function Panel({ me, changeAccount, updateMe }) {
               </div>
 
               <div className="md:col-span-2 space-y-1">
-                <p className="text-xs font-semibold uppercase text-slate-400">Ödev eki (isteğe bağlı)</p>
+                <p className="text-xs font-semibold uppercase text-ink-muted">Ödev eki (isteğe bağlı)</p>
                 <PdfInput file={hwFile} disabled={hwSaving} onChange={setHwFile} />
               </div>
               <button type="submit" disabled={hwSaving || hwLoading}
@@ -1180,7 +1288,9 @@ function Panel({ me, changeAccount, updateMe }) {
           </div>
         )}
 
-        {activeTab === 'studies' && attendanceUser && (
+        {activeTab === 'studies' && isMudur && <StudyCalendar key={calendarFocus.key} focus={calendarFocus} me={me} dark={darkMode}
+          room={roomFilter} setRoom={setRoomFilter} notify={notify} openAttendance={openAttendance} openLessons={() => go('weekly')} />}
+        {activeTab === 'studies' && attendanceUser && !isMudur && (
           <>
             {scheduleError && <p role="alert">{scheduleError}</p>}
             <StudyAssignment minutes={me.study_minutes} coach={isCoach} dark={darkMode} schedule={studySessions}
@@ -1192,85 +1302,33 @@ function Panel({ me, changeAccount, updateMe }) {
 
         {activeTab === 'staff' && isMudur && (
           <div className="space-y-6">
-            <h1 className="text-title">Personel ve Rol Dağıtımı</h1>
+            <h1 className="text-title">Öğretmenler ve Personel</h1>
 
             <form
-              onSubmit={handleAddStaff}
-              className={`p-6 rounded-2xl border grid sm:grid-cols-2 xl:grid-cols-3 gap-4 items-end shadow-sm ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
+              onSubmit={handleAddStaff} noValidate aria-label="Personel kayıt formu"
+              onChange={e => setStaffErrors(prev => ({ ...prev, [e.target.name]: undefined }))}
+              className="grid items-start gap-4 rounded-panel border border-line bg-surface p-4 sm:grid-cols-2 sm:p-6 xl:grid-cols-3"
             >
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Ad</label>
-                <input
-                  type="text"
-                  placeholder="Örn: Zeynep"
-                  value={newStaffFirstName}
-                  onChange={(e) => setNewStaffFirstName(e.target.value)}
-                  required
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
+              <Input label="Ad" name="first_name" required placeholder="Örn: Zeynep" error={staffErrors.first_name}
+                value={newStaffFirstName} onChange={e => setNewStaffFirstName(e.target.value)} />
+              <Input label="Soyad" name="last_name" required placeholder="Örn: Kaya" error={staffErrors.last_name}
+                value={newStaffLastName} onChange={e => setNewStaffLastName(e.target.value)} />
+              <Input label="E-posta" name="email" type="email" required placeholder="ornek@example.com" error={staffErrors.email}
+                value={newStaffEmail} onChange={e => setNewStaffEmail(e.target.value)} />
+              <Input label="Rol" name="role" value={newStaffRole} onChange={e => setNewStaffRole(e.target.value)}>
+                <option value="OGRETMEN">Öğretmen</option>
+                <option value="MUDUR">Müdür</option>
+                <option value="VELI">Veli</option>
+                <option value="REHBERLIKCI">Rehberlik</option>
+                <option value="OGRENCI_KOCU">Öğrenci Koçu</option>
+              </Input>
+              {newStaffRole === 'OGRETMEN' && <Input label="Branş" name="branch" placeholder="Örn: Matematik"
+                value={newStaffBranch} onChange={e => setNewStaffBranch(e.target.value)} />}
+              <Input key="password" label="Şifre" name="password" type="password" required autoComplete="new-password" error={staffErrors.password}
+                value={newStaffPassword} onChange={e => setNewStaffPassword(e.target.value)} />
+              <div className="col-span-full flex justify-end">
+                <Button type="submit" variant="primary" icon={Plus} aria-disabled={staffSaving}>{staffSaving ? 'Kaydediliyor…' : 'Personel Ekle'}</Button>
               </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Soyad</label>
-                <input
-                  type="text"
-                  placeholder="Örn: Kaya"
-                  value={newStaffLastName}
-                  onChange={(e) => setNewStaffLastName(e.target.value)}
-                  required
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">E-posta</label>
-                <input
-                  type="email"
-                  placeholder="ornek@example.com"
-                  value={newStaffEmail}
-                  onChange={(e) => setNewStaffEmail(e.target.value)}
-                  required
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase mb-1 opacity-75">Rol</label>
-                <select
-                  value={newStaffRole}
-                  onChange={(e) => setNewStaffRole(e.target.value)}
-                  className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                >
-                  <option value="OGRETMEN">Öğretmen</option>
-                  <option value="MUDUR">Müdür</option>
-                  <option value="VELI">Veli</option>
-                  <option value="REHBERLIKCI">Rehberlik</option>
-                  <option value="OGRENCI_KOCU">Öğrenci Koçu</option>
-                </select>
-              </div>
-              <div>
-                {newStaffRole === 'OGRETMEN' && (
-                  <label>Branş
-                  <input
-                    type="text"
-                    placeholder="Örn: Matematik"
-                    value={newStaffBranch}
-                    onChange={(e) => setNewStaffBranch(e.target.value)}
-                    className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                  />
-                  </label>
-                )}
-                <label>Şifre
-                  <input type="password" required autoComplete="new-password"
-                    value={newStaffPassword}
-                    onChange={(e) => setNewStaffPassword(e.target.value)}
-                    className={`w-full border rounded-xl px-4 py-2.5 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300'}`}
-                  />
-                </label>
-              </div>
-              <button
-                type="submit"
-                className="bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2.5 px-4 rounded-xl shadow-lg flex items-center justify-center gap-2"
-              >
-                <Plus className="w-4 h-4" /> Personel Ekle
-              </button>
             </form>
 
             {staffError && <p role="alert" className="text-sm font-medium text-danger">{staffError}</p>}
@@ -1280,85 +1338,47 @@ function Panel({ me, changeAccount, updateMe }) {
               filters={[{ key: 'role', label: 'Rol', value: st => st.roles }]}
               columns={[
                 { key: 'name', label: 'Personel', value: st => st.name },
+                { key: 'branch', label: 'Branş', value: st => st.branch || null },
                 { key: 'email', label: 'E-posta', value: st => st.email === '-' ? null : st.email },
                 { key: 'roles', label: 'Rol', className: 'whitespace-nowrap', value: st => st.roles.join(', '),
                   render: st => <span className="flex flex-wrap gap-1 max-md:justify-end">{st.roles.map(r => <Badge key={r}>{r}</Badge>)}</span> },
                 { key: 'actions', label: 'İşlemler', className: 'whitespace-nowrap',
-                  render: st => <Button aria-label={'Rolleri Düzenle · ' + st.name} onClick={() => setSelectedStaffForRoles(st)}>Rolleri Düzenle</Button> },
+                  render: st => <Button aria-label={'Rolleri Düzenle · ' + st.name} onClick={() => {
+                    const current = Object.keys(roleNames).find(role => st.roles.includes(roleNames[role]));
+                    setSelectedStaffForRoles({ id: st.id, name: st.name, current, role: current });
+                  }}>Rolleri Düzenle</Button> },
               ]} />}
           </div>
         )}
 
+        </PageBoundary>
+
         {/* MODALLAR */}
-        {selectedStudentForModal && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-            <div className={`border rounded-2xl w-full max-w-lg p-6 shadow-2xl relative ${darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}>
-              <button
-                onClick={() => setSelectedStudentForModal(null)}
-                className="absolute top-4 right-4 p-2 rounded-xl text-slate-400 hover:bg-slate-800"
-              >
-                <X className="w-5 h-5" />
-              </button>
-              <h2 className="text-xl font-bold mb-4">{selectedStudentForModal.name} - Detay</h2>
-              <div className="space-y-3 text-sm">
-                <p>
-                  <strong>Sınıf / Şube:</strong> {selectedStudentForModal.grade}
-                </p>
-                <p>
-                  <strong>Telefon:</strong> {selectedStudentForModal.phone}
-                </p>
-                <p>
-                  <strong>Hedef Üniversite:</strong> {selectedStudentForModal.targetUniversity}
-                </p>
-                <p>
-                  <strong>Hedef Bölüm:</strong> {selectedStudentForModal.targetDepartment}
-                </p>
-                <p>
-                  <strong>Kurum:</strong> {selectedStudentForModal.institutionName || tenantName}
-                </p>
-                {selectedStudentForModal.createdByName && <p>
-                  <strong>Kayıt Eden</strong> {selectedStudentForModal.createdByName}
-                </p>}
-              </div>
-            </div>
+        {selectedStudentForModal && <Modal title={selectedStudentForModal.name + ' - Detay'} onClose={() => setSelectedStudentForModal(null)}>
+          <dl className="space-y-3 text-sm">
+            {[['Sınıf / Şube', selectedStudentForModal.grade], ['Telefon', selectedStudentForModal.phone],
+              ['Hedef Üniversite', selectedStudentForModal.targetUniversity], ['Hedef Bölüm', selectedStudentForModal.targetDepartment],
+              ['Kurum', selectedStudentForModal.institutionName || tenantName], ['Kayıt Eden', selectedStudentForModal.createdByName],
+            ].filter(([, value]) => value).map(([label, value]) => <div key={label} className="grid gap-x-4 sm:grid-cols-[10rem_1fr]">
+              <dt className="text-ink-muted">{label}</dt><dd className="min-w-0 wrap-anywhere font-medium">{value}</dd>
+            </div>)}
+          </dl>
+        </Modal>}
+
+        {selectedStaffForRoles && <ConfirmDialog title={selectedStaffForRoles.name + ' - Rolü Düzenle'} confirmLabel="Rolü kaydet"
+          onConfirm={() => changeRole(selectedStaffForRoles)} onDone={() => notify('Rol güncellendi.')}
+          onClose={() => setSelectedStaffForRoles(null)}>
+          <div role="radiogroup" aria-label="Rol" className="space-y-2">
+            {Object.entries(roleNames).map(([role, name]) => <label key={role}
+              className={'flex cursor-pointer items-center justify-between gap-3 rounded-control border p-3 ' +
+                (selectedStaffForRoles.role === role ? 'border-accent-text bg-accent-soft text-accent-text' : 'border-line-strong')}>
+              <span className="font-medium capitalize">{name}</span>
+              <input type="radio" name="role" checked={selectedStaffForRoles.role === role} className="focus-ring size-4 accent-accent"
+                onChange={() => setSelectedStaffForRoles(prev => ({ ...prev, role }))} />
+            </label>)}
           </div>
-        )}
-
-        {selectedStaffForRoles && (() => {
-          const activeStaff =
-            staffList.find((st) => st.id === selectedStaffForRoles.id) ||
-            selectedStaffForRoles;
-
-          return (
-            <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-              <div className={`border rounded-2xl w-full max-w-md p-6 shadow-2xl relative ${darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}>
-                <button
-                  onClick={() => setSelectedStaffForRoles(null)}
-                  className="absolute top-4 right-4 p-2 rounded-xl text-slate-400 hover:bg-slate-800"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-                <h2 className="text-xl font-bold mb-4">{activeStaff.name} - Rolleri Düzenle</h2>
-                <div className="space-y-2">
-                  {['müdür', 'öğretmen', 'rehberlik', 'öğrenci koçu', 'öğrenci', 'veli'].map((role) => (
-                    <label
-                      key={role}
-                      className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer ${activeStaff.roles.includes(role) ? 'border-indigo-600 bg-indigo-600/10 text-indigo-400' : 'border-slate-800 bg-slate-950 text-slate-400'}`}
-                    >
-                      <span className="uppercase text-xs font-bold">{role}</span>
-                      <input
-                        type="checkbox"
-                        checked={activeStaff.roles.includes(role)}
-                        onChange={() => handleToggleRole(activeStaff.id, role)}
-                        className="w-4 h-4 text-indigo-600 rounded"
-                      />
-                    </label>
-                  ))}
-                </div>
-              </div>
-            </div>
-          );
-        })()}
-    </Workspace>
+          {selectedStaffForRoles.id === me.id && <p className="mt-3">Bu sizin hesabınız. Rolünüzü değiştirirseniz yönetim ekranlarına erişiminiz kapanır.</p>}
+        </ConfirmDialog>}
+    </Shell>
   );
 }

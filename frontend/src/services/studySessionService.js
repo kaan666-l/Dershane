@@ -43,6 +43,16 @@ export async function getAttendanceReport(childId, signal) {
   return data;
 }
 
+// Öğretmenin bugünkü sınıf dersleri, günlük akıştaki etütlerle aynı alan adlarıyla.
+export async function getTodayLessons(signal) {
+  const { data } = await api.get('/class-schedules/today', { signal });
+  const clock = value => new Date(value).toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit' });
+  return data.map(row => ({
+    id: row.id, lesson: true, subject: row.subject, topic: 'Sınıf dersi', classroomName: row.classroom,
+    startsAt: Date.parse(row.start_datetime), date: `${clock(row.start_datetime)} – ${clock(row.end_datetime)}`, blocked: row.blocked,
+  }));
+}
+
 export async function getSchedule(signal, childId) {
   const url = childId ? `/parent/child-sessions/${childId}` : '/study-sessions/schedule';
   const response = await api.get(url, { signal });

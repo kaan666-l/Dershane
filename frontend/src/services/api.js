@@ -1,7 +1,8 @@
 import axios from 'axios';
 
+// Bütün istekler sürümlü adrese gider. Sayfalar yolu /api/v1 olmadan yazar.
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL?.trim() ||
-  (import.meta.env.DEV ? 'http://localhost:8000' : '')).replace(/\/+$/, '');
+  (import.meta.env.DEV ? 'http://localhost:8000' : '')).replace(/\/+$/, '') + '/api/v1';
 
 const api = axios.create({
   baseURL: API_BASE,
