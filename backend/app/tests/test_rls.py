@@ -35,6 +35,7 @@ ROWS = {
     "staff_scopes": "(tenant_id, staff_id, student_id) VALUES (:t, :teacher, :u)",
     "class_schedules": """(id, tenant_id, classroom_id, teacher_id, subject, day_of_week, start_time, end_time)
         VALUES (:id, :t, :room, :teacher, 'Test', 1, '09:00', '10:00')""",
+    "lesson_changes": "(id, tenant_id, lesson_id, day, actor_id, changed_at) VALUES (:id, :t, :id, current_date, :u, now())",
     "student_profiles": "(user_id, tenant_id, classroom_id) VALUES (:u, :t, :room)",
     "teacher_profiles": "(user_id, tenant_id, branch) VALUES (:teacher, :t, 'Test')",
     "student_parents": "(id, tenant_id, student_id, parent_id) VALUES (:id, :t, :u, :parent)",

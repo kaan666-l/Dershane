@@ -24,6 +24,7 @@ from backend.app.finance.router import manual_pay_installment
 from backend.app.finance.schemas import CashClose, ManualPaymentRequest
 from backend.app.models import Tenant, User, UserRole
 from backend.app.models.classroom import Classroom
+from backend.app.models.etut import ClassSchedule
 from backend.app.models.staff_scope import StaffScope
 from backend.app.models.user import StudentProfile
 from backend.app.routers import users
@@ -33,10 +34,11 @@ from backend.app.routers.users import UserRoleUpdate, update_user_role
 from backend.app.schemas.attendance import LessonItem
 from backend.app.schemas.candidate import CandidateStep, NewCandidate, Registration
 from backend.app.schemas.data_request import Conclusion, OwnRequest
+from backend.app.schemas.lesson_change import HourChange
 from backend.app.schemas.staff_scope import ScopeInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
 from backend.app.schemas.term import TermChange
-from backend.app.services import account_grants, candidates, data_requests, enrolment, finance_reminders, lesson_attendance, second_step, staff_scope, student_import, student_papers, study_assignment, terms
+from backend.app.services import account_grants, candidates, data_requests, enrolment, finance_reminders, lesson_attendance, lesson_changes, second_step, staff_scope, student_import, student_papers, study_assignment, terms
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -47,7 +49,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("lesson_changes", "student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -494,6 +496,30 @@ async def test_two_managers_move_the_same_class(world):
     assert waited and winner[0] == 200 and loser[0] == 409 and "Zaten bu sınıfta" in loser[1]
     assert await world.rows("SELECT class_name, outcome FROM class_stays") == [("home", "moved")] * 2
     assert await world.rows("SELECT class_branch FROM student_profiles") == [("lab",)] * 2
+
+
+async def test_one_teacher_is_not_given_two_lessons_at_once(world):
+    """Two managers find the same free teacher for two classes. The second one waits and is told."""
+    manager, day = person(world, "manager"), datetime.now(ISTANBUL).date() + timedelta(days=7)
+    while day in official_days(day.year, "public"):
+        day += timedelta(days=1)
+    lessons = [uuid4(), uuid4()]
+
+    async def timetable(db):
+        db.add_all(ClassSchedule(id=lesson, tenant_id=manager.tenant_id, classroom_id=world.keys[room], teacher_id=world.keys["teacher"],
+                                 subject="Fizik", day_of_week=day.weekday(), start_time=time(start), end_time=time(start + 1))
+                   for lesson, room, start in zip(lessons, ("home", "lab"), (9, 11)))
+
+    def give(lesson, **more):
+        async def work(db):
+            await lesson_changes.change(db, manager, lesson, day, HourChange(action="change", teacher_id=world.keys["teacher2"], **more))
+        return work
+
+    await world.once(timetable)
+    same_hour = datetime.combine(day, time(9, 30), ISTANBUL)
+    waited, winner, loser = await world.race(give(lessons[0]), give(lessons[1], start_datetime=same_hour))
+    assert waited and winner[0] == 200 and loser == (409, "Eş Zamanlı bu saatte home sınıfında Fizik dersinde.")
+    assert await world.rows("SELECT lesson_id FROM lesson_changes") == [(lessons[0],)]
 
 
 async def test_two_managers_take_the_same_paper(world):

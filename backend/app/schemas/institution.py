@@ -43,6 +43,7 @@ class Events(SettingsInput):
     missing: bool = True
     submission: bool = True
     session: bool = True
+    schedule: bool = True
     risk: bool = True
 
 

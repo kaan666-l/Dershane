@@ -7,10 +7,11 @@ import holidays
 from fastapi import HTTPException
 from sqlalchemy import or_, select
 
-from ..models.etut import ClassSchedule as Lesson, StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member
+from ..models.etut import StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member
 from ..models.user import StudentProfile
 from ..schemas.institution import Hours, preferences
 from ..models import TeacherAvailability, TeacherLeave, TenantHoliday, User, UserRole
+from .lesson_days import dated, overlapping
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 
@@ -121,12 +122,9 @@ async def calendar_data(db, tenant, teachers, first, last):
 
 
 async def lesson_conflict(db, tenant, teacher, start, end, rooms):
-    local = start.astimezone(ISTANBUL)
-    return await db.scalar(select(Lesson.id).where(
-        Lesson.tenant_id == tenant, Lesson.day_of_week == local.weekday(),
-        or_(Lesson.teacher_id == teacher, Lesson.classroom_id.in_(rooms)),
-        Lesson.start_time < end.astimezone(ISTANBUL).time(), Lesson.end_time > local.time(),
-    ).limit(1))
+    """Whether the teacher or one of these classes has a lesson at that time, with the changes of that day."""
+    lessons = overlapping(await dated(db, tenant, start.astimezone(ISTANBUL).date(), 1), start, end)
+    return any(lesson.teacher_id == teacher or lesson.room_id in rooms for lesson in lessons)
 
 
 async def openings(db, tenant, teacher, day, days, room=None, student=None):
@@ -148,8 +146,8 @@ async def openings(db, tenant, teacher, day, days, room=None, student=None):
     intervals.extend(await db.execute(select(Session.start_datetime, Session.end_datetime).where(
         Session.tenant_id == tenant, Session.is_deleted.is_(False), Session.status != State.CANCELLED,
         Session.start_datetime < last, Session.end_datetime > first, or_(*conditions))))
-    lessons = (await db.scalars(select(Lesson).where(
-        Lesson.tenant_id == tenant, or_(Lesson.teacher_id == teacher, Lesson.classroom_id.in_(rooms))))).all()
+    intervals.extend((lesson.start, lesson.end) for lesson in await dated(db, tenant, day, days)
+                     if lesson.teacher_id == teacher or lesson.room_id in rooms)
     prefs = await preferences(db, tenant)
     hours_rule = Hours(**prefs.get("hours", {}))
     result = []
@@ -169,14 +167,11 @@ async def openings(db, tenant, teacher, day, days, room=None, student=None):
         midnight = datetime.combine(date, time.fromisoformat(hours_rule.start), ISTANBUL)
         if student:
             midnight = max(midnight, datetime.now(ISTANBUL).replace(second=0, microsecond=0) + timedelta(minutes=1))
-        busy = intervals + [(datetime.combine(date, r.start_time, ISTANBUL),
-                             datetime.combine(date, r.end_time, ISTANBUL))
-                            for r in lessons if r.day_of_week == date.weekday()]
         hours = weekly[date.weekday()] if windows[teacher] else [(time.min, limit)]
         for left, right in hours:
             cursor = max(midnight, datetime.combine(date, left, ISTANBUL))
             finish = datetime.combine(date, min(right, limit), ISTANBUL)
-            for start, end in sorted(busy) + [(finish, finish)]:
+            for start, end in sorted(intervals) + [(finish, finish)]:
                 if start > cursor and cursor < finish:
                     result.append(dict(day=date, start=cursor.strftime("%H:%M"),
                                        end=min(start, finish).astimezone(ISTANBUL).strftime("%H:%M")))

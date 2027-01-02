@@ -151,6 +151,7 @@ RULES = {text: text for text in (
     "Bir konu iki kez yazılamaz.",
     "Her konu en az bir soru içermeli.",
     "Yerel saati HH:MM olarak girin.",
+    "Derse girecek öğretmeni veya yeni saati seçin.",
     "Dönem birbirini izleyen iki yıl olmalı.",
     "Destek sorumlusunun adını ve telefonunu birlikte yazın.",
     "Kritik oran yüksek uyarı oranından küçük olamaz.",

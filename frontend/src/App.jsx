@@ -1155,7 +1155,7 @@ function Panel({ me, updateMe, toast, setToast }) {
         {confirming && <ConfirmDialog {...confirming} onClose={() => setConfirming(null)} />}
         <PageBoundary key={activeTab}>
         {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} updateMe={updateMe} />}
-        {activeTab === 'weekly' && (isTeacher || isMudur) && <Weekly me={me} dark={darkMode} />}
+        {activeTab === 'weekly' && (isTeacher || isMudur) && <Weekly me={me} dark={darkMode} openCalendar={day => openCalendar({ day })} />}
         {activeTab === 'notifications' && canReadNotifications && <Notifications dark={darkMode} />}
         {activeTab === 'settings' && isMudur && <InstitutionSettings me={me} dirtyRef={unsaved} updateMe={updateMe} dark={darkMode} staff={staffList}
           onErased={() => { refreshStudents(v => v + 1); refreshStaff(v => v + 1); }} />}

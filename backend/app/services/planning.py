@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 from datetime import datetime, time, timedelta
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 
 from ..models import User, UserRole
 from ..models.classroom import Classroom
@@ -11,6 +11,7 @@ from ..models.homework import Homework, HomeworkStatus, HomeworkSubmission as Su
 from ..models.user import StudentProfile, TeacherProfile
 from ..schemas.institution import Hours, preferences
 from .attendance import LEGACY, member_join, participant_id, roster_query
+from .lesson_days import dated
 from .study_assignment import active_users, pending_query
 from .study_calendar import ISTANBUL, calendar_data, conflict, official_days
 
@@ -43,13 +44,9 @@ def in_class(tenant):
 
 
 async def timeline(db, tenant, first_day, days):
-    """Expand weekly lessons to dates and merge them with sessions. The query count does not grow with rows."""
+    """The lessons of these dates together with the sessions. The query count does not grow with rows."""
     first, last = day_start(first_day), day_start(first_day + timedelta(days=days))
-    lessons = (await db.execute(
-        select(Lesson, Classroom.name, Classroom.capacity, User.first_name, User.last_name, TeacherProfile.branch)
-        .select_from(Lesson).join(Classroom, room_join(Lesson.classroom_id, tenant))
-        .join(User, and_(User.id == Lesson.teacher_id, User.tenant_id == tenant, User.is_deleted.is_(False)))
-        .outerjoin(TeacherProfile, profile_join(tenant)).where(Lesson.tenant_id == tenant))).all()
+    lessons = await dated(db, tenant, first_day, days)
     planned = (Session.tenant_id == tenant, Session.is_deleted.is_(False), Session.status != State.CANCELLED,
                Session.start_datetime >= first, Session.start_datetime < last)
     sessions = (await db.execute(
@@ -81,37 +78,28 @@ async def timeline(db, tenant, first_day, days):
         .where(User.tenant_id == tenant, User.is_active.is_(True), User.is_deleted.is_(False),
                User.role.in_([UserRole.OGRETMEN, UserRole.OGRENCI_KOCU]))
         .order_by(User.first_name, User.last_name))).all()
-    busy = {row[0].teacher_id for row in (*lessons, *sessions)}
+    busy = {lesson.teacher_id for lesson in lessons} | {row[0].teacher_id for row in sessions}
     windows, closed, leaves = await calendar_data(db, tenant, busy | {row.id for row in staff}, first, last)
 
-    def item(row, start, end, **extra):
-        record, room, capacity, first_name, last_name, branch = row
+    def item(start, end, teacher_id, **extra):
         start, end = start.astimezone(ISTANBUL), end.astimezone(ISTANBUL)
         return dict(
-            day=start.date(), start=start.strftime("%H:%M"), end=end.strftime("%H:%M"),
-            start_datetime=start, end_datetime=end, subject=record.subject,
-            teacher_id=record.teacher_id, teacher=full_name(first_name, last_name), branch=branch,
-            room_id=record.classroom_id if room else None, room=room, capacity=capacity,
-            blocked=conflict(start, end, closed + leaves[record.teacher_id], []), **extra)
+            day=start.date(), start=start.strftime("%H:%M"), end=end.strftime("%H:%M"), start_datetime=start, end_datetime=end,
+            teacher_id=teacher_id, blocked=conflict(start, end, closed + leaves[teacher_id], []), **extra)
 
     now = datetime.now(ISTANBUL)
     items = []
-    for offset in range(days):
-        day = first_day + timedelta(days=offset)
-        for row in lessons:
-            lesson = row[0]
-            if lesson.day_of_week == day.weekday():
-                items.append(item(
-                    row, datetime.combine(day, lesson.start_time, ISTANBUL),
-                    datetime.combine(day, lesson.end_time, ISTANBUL),
-                    id=f"{lesson.id}:{day}", kind="lesson", state="lesson", topic=None, coaching=False, movable=False,
-                    students=[], people=enrolled.get(lesson.classroom_id, 0), class_ids=[lesson.classroom_id]))
-    for row in sessions:
-        session = row[0]
+    for lesson in lessons:
+        items.append(item(
+            lesson.start, lesson.end, lesson.teacher_id, id=f"{lesson.id}:{lesson.day}", subject=lesson.subject, teacher=lesson.teacher,
+            branch=lesson.branch, room_id=lesson.room_id, room=lesson.room, capacity=lesson.capacity, kind="lesson", state="lesson",
+            topic=None, coaching=False, movable=False, students=[], people=enrolled.get(lesson.room_id, 0), class_ids=[lesson.room_id]))
+    for session, room, capacity, first_name, last_name, branch in sessions:
         members = people[session.id]
         items.append(item(
-            row, session.start_datetime, session.end_datetime,
-            id=str(session.id), kind="session", state=STATES[session.status], topic=session.notes,
+            session.start_datetime, session.end_datetime, session.teacher_id, id=str(session.id), subject=session.subject,
+            teacher=full_name(first_name, last_name), branch=branch, room_id=session.classroom_id if room else None, room=room,
+            capacity=capacity, kind="session", state=STATES[session.status], topic=session.notes,
             coaching=session.is_coaching, people=len(members),
             students=[{key: member[key] for key in ("id", "name", "class_branch")} for member in members],
             class_ids=list({session.classroom_id, *(member["room_id"] for member in members)} - {None}),
@@ -120,26 +108,18 @@ async def timeline(db, tenant, first_day, days):
     items.sort(key=lambda i: (i["start_datetime"], i["end_datetime"], i["subject"], i["id"]))
     teachers = [dict(id=row.id, name=full_name(row.first_name, row.last_name), branch=row.branch,
                      coach=row.role == UserRole.OGRENCI_KOCU, has_hours=bool(windows.get(row.id))) for row in staff]
-    return items, teachers, closed, bool(lessons)
+    return items, teachers, closed, await db.scalar(select(exists().where(Lesson.tenant_id == tenant)))
 
 
 async def own_lessons(db, actor):
     """Today's classroom lessons of one teacher. `blocked` names the holiday or leave that closes the lesson."""
     tenant = actor.tenant_id
     today = datetime.now(ISTANBUL).date()
-    rows = (await db.execute(
-        select(Lesson, Classroom.name).join(Classroom, room_join(Lesson.classroom_id, tenant))
-        .where(Lesson.tenant_id == tenant, Lesson.teacher_id == actor.id, Lesson.day_of_week == today.weekday())
-        .order_by(Lesson.start_time, Lesson.id))).all()
     _, closed, leaves = await calendar_data(
         db, tenant, {actor.id}, day_start(today), day_start(today + timedelta(days=1)))
-    result = []
-    for lesson, room in rows:
-        start = datetime.combine(today, lesson.start_time, ISTANBUL)
-        end = datetime.combine(today, lesson.end_time, ISTANBUL)
-        result.append(dict(id=lesson.id, subject=lesson.subject, classroom=room, start_datetime=start, end_datetime=end,
-                           blocked=conflict(start, end, closed + leaves[actor.id], [])))
-    return result
+    return [dict(id=lesson.id, subject=lesson.subject, classroom=lesson.room, start_datetime=lesson.start, end_datetime=lesson.end,
+                 blocked=conflict(lesson.start, lesson.end, closed + leaves[actor.id], []))
+            for lesson in await dated(db, tenant, today, 1) if lesson.teacher_id == actor.id]
 
 
 def day_notes(first_day, days, closures):

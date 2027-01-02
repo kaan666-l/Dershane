@@ -42,6 +42,7 @@ const events = [
   ['missing', 'Eksik ödev', 'Ödev eksik işaretlendiğinde öğrenciye ve velisine haber ver.'],
   ['submission', 'Ödev teslimi', 'Teslim dosyası geldiğinde öğretmene haber ver.'],
   ['session', 'Etüt ve görüşmeler', 'Planlama ve iptallerde katılımcılara haber ver.'],
+  ['schedule', 'Ders programı değişikliği', 'Bir dersin öğretmeni veya saati değişince sınıfa, velilerine ve öğretmene haber ver.'],
   ['risk', 'Başarı düşüşü', 'Yeni uyarıları rehberlik ekibine ve koçlara ilet.'],
 ];
 

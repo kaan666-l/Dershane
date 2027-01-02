@@ -3,10 +3,12 @@ import Badge from '../components/Badge';
 import Button from '../components/Button';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Input from '../components/Input';
+import Segments from '../components/Segments';
 import api from '../services/api';
 import { DEMO_NAME, demoLessons } from '../services/demoSchedule';
 import { reasonOf } from '../services/schoolLanguage';
 import { getAssignmentOptions } from '../services/studySessionService';
+import LessonWeek from './LessonWeek';
 
 const weekdays = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
 const field = 'mt-1 w-full min-w-0 rounded-xl border border-slate-500/30 px-3 py-2 bg-transparent';
@@ -23,9 +25,23 @@ function weekOf(date) {
   return weekdays.map((_, i) => iso(new Date(d.getTime() + i * 86400000)));
 }
 
-export default function Weekly({ me, childId, dark }) {
+// Öğrenci ve veli yalnız tarihli haftayı görür. Müdür ve öğretmen her hafta tekrar eden programı da düzenler.
+export default function Weekly({ me, childId, dark, openCalendar }) {
+  const staff = ['MUDUR', 'OGRETMEN'].includes(me.role);
+  const [view, setView] = useState('week');
+  return <section className="space-y-5">
+    <header className="space-y-3">
+      <div><h1 className="text-2xl font-bold">{me.role === 'OGRETMEN' ? 'Programım' : 'Ders Programı'}</h1>
+        <p className="text-sm text-ink-muted">{view === 'week' ? 'Haftanın gerçekte yapılacak dersleri. Saatler Türkiye saatidir.'
+          : 'Bu dersler her hafta tekrar eder. Tek bir günü değiştirmek için Haftanın dersleri bölümünü kullanın.'}</p></div>
+      {staff && <Segments label="Program görünümü" value={view} options={[['week', 'Haftanın dersleri'], ['plan', 'Sabit program']]} onChange={setView} />}
+    </header>
+    {view === 'week' ? <LessonWeek me={me} childId={childId} openCalendar={openCalendar} /> : <Plan me={me} dark={dark} />}
+  </section>;
+}
+
+function Plan({ me, dark }) {
   const teaching = me.role === 'OGRETMEN';
-  const manage = teaching || me.role === 'MUDUR';
   const [date, setDate] = useState(() => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }));
   const week = weekOf(date);
   const monday = week[0];
@@ -46,14 +62,14 @@ export default function Weekly({ me, childId, dark }) {
     const signal = controller.signal;
     setData(null);
     Promise.all([
-      api.get('/class-schedules/', { signal, params: { student_id: childId || undefined } }),
+      api.get('/class-schedules/', { signal }),
       teaching && api.get('/availability/openings', { signal, params: { teacher_id: me.id, day: monday, days: 7 } }),
-      manage && getAssignmentOptions(signal),
+      getAssignmentOptions(signal),
     ]).then(([lessons, openings, options]) => {
       if (!signal.aborted) setData({ lessons: lessons.data, openings: openings?.data, ...options });
     }).catch(() => { if (!signal.aborted) setData({ error: true }); });
     return () => controller.abort();
-  }, [me.id, teaching, manage, childId, monday, version]);
+  }, [me.id, teaching, monday, version]);
 
   // Kaydedilen form veya kaldırılan ders ekrandan çıkar, odak başlığa geçer.
   function finish(text) {
@@ -104,18 +120,17 @@ export default function Weekly({ me, childId, dark }) {
 
   const fieldError = name => invalid === name && lessonMessages[name];
   // Örnek yalnız gerçek program tamamen boşken seçilebilir ve kayıt oluşturmaz.
-  const canSample = manage && data?.lessons?.length === 0;
+  const canSample = data?.lessons?.length === 0;
   const demo = canSample && sample;
   const lessons = demo ? demoLessons(me.tenant_id) : data?.lessons;
 
-  return <section className="space-y-5">
+  return <div className="space-y-5">
     {removing && <ConfirmDialog title="Dersi kaldır" confirmLabel="Dersi kaldır" onConfirm={() => remove(removing.id)}
       onClose={() => setRemoving(null)} onDone={() => finish('Ders kaldırıldı.')}>
       {`${weekdays[removing.day_of_week]} ${removing.start_time.slice(0, 5)} – ${removing.end_time.slice(0, 5)} ${removing.subject} dersi (${removing.classroom}) haftalık programdan kaldırılsın mı?`}
     </ConfirmDialog>}
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><h1 ref={heading} tabIndex={-1} className="focus-ring text-2xl font-bold">{teaching ? 'Programım' : 'Haftalık Ders Programı'}</h1>
-        <p className="text-sm opacity-75">Dersler her hafta tekrar eder. Saatler Türkiye saatidir.</p></div>
+      <h2 ref={heading} tabIndex={-1} className="focus-ring text-lg font-semibold">Her hafta tekrar eden dersler</h2>
       {teaching && <label className="text-sm">Boş saatler için hafta seçin
         <input type="date" className={field} value={date} onChange={e => e.target.value && setDate(e.target.value)} />
       </label>}
@@ -124,7 +139,7 @@ export default function Weekly({ me, childId, dark }) {
     {!data ? <p>Program yükleniyor…</p> : data.error ?
       <button onClick={() => setVersion(v => v + 1)}>Program alınamadı. Tekrar dene</button> : <>
       {room && <p className="hidden print:block">Sınıf: <strong>{data.rooms.find(r => r.id === room)?.name}</strong></p>}
-      {manage && <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-start print:hidden">
+      <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-start print:hidden">
         <select aria-label="Sınıf filtresi" className="rounded-xl p-3 bg-slate-500/10 text-sm" value={demo ? 'demo' : room}
           onChange={e => { setSample(e.target.value === 'demo'); setRoom(e.target.value === 'demo' ? '' : e.target.value); }}>
           <option value="">Tüm sınıflar</option>
@@ -154,7 +169,7 @@ export default function Weekly({ me, childId, dark }) {
               </div>
             </form>}
         </details>
-      </div>}
+      </div>
       {canSample && <p role="status" className="text-sm opacity-80">{demo
         ? <><Badge>Örnek</Badge> Bu dersler gerçek değildir. Kayda geçmez, yoklamaya ve sayımlara katılmaz.</>
         : `Kayıtlı ders yok. Düzeni görmek için sınıf listesinden “${DEMO_NAME}” seçebilirsiniz.`}</p>}
@@ -170,7 +185,7 @@ export default function Weekly({ me, childId, dark }) {
               {rows.map(r => <div key={r.id} className="flex flex-wrap gap-x-4 gap-y-1 text-sm items-center">
                 <span className="tabular-nums font-semibold">{r.start_time.slice(0, 5)} – {r.end_time.slice(0, 5)}</span>
                 <strong>{r.subject}</strong><span>{r.classroom} · {r.teacher}</span>
-                {manage && !demo && <button type="button" className="focus-ring ml-auto text-rose-700 in-[.scheme-dark]:text-rose-300 text-xs" disabled={busy}
+                {!demo && <button type="button" className="focus-ring ml-auto text-rose-700 in-[.scheme-dark]:text-rose-300 text-xs" disabled={busy}
                   aria-label={`Kaldır · ${r.subject}, ${label} ${r.start_time.slice(0, 5)}`} onClick={() => { setMessage(''); setRemoving(r); }}>Kaldır</button>}
               </div>)}
               {teaching && <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
@@ -181,5 +196,5 @@ export default function Weekly({ me, childId, dark }) {
         })}
       </div>
     </>}
-  </section>;
+  </div>;
 }

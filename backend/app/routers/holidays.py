@@ -19,6 +19,7 @@ from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.models.holiday import TenantHoliday, TeacherLeave
 from ..schemas.responses import Message, Timestamp, errors
+from ..services.lesson_changes import affected
 from ..services.study_calendar import check_teacher, retire
 
 router = APIRouter(prefix="/holidays", tags=["Holidays & Leaves"], responses=errors(401, 403))
@@ -101,7 +102,9 @@ async def create_teacher_leave(
     )
     db.add(leave)
     await db.commit()
-    return {"message": "Öğretmen izin kaydı başarıyla oluşturuldu."}
+    waiting = sum(hour["teacher_id"] == payload.teacher_id for hour in (await affected(db, current_user.tenant_id))["lessons"])
+    return {"message": "Öğretmen izin kaydı başarıyla oluşturuldu." + (
+        f" Bu öğretmenin karar bekleyen {waiting} dersi var. Ders Programı sayfasında öğretmenini veya saatini değiştirin." if waiting else "")}
 
 
 @router.get("/", response_model=CalendarEntries)

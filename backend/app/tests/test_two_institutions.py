@@ -31,6 +31,7 @@ ROLES = ("MUDUR", "OGRETMEN", "OGRENCI_KOCU", "REHBERLIKCI", "OGRENCI", "VELI")
 ANY_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 DAY = "2024-06-03"  # A Monday.
 LESSON_DAY = "2024-06-04"
+NEXT_LESSON = (datetime.now(APP_TZ) + timedelta(days=8 - datetime.now(APP_TZ).weekday())).date().isoformat()  # Next Tuesday.
 CANDIDATE = dict(first_name="Ece", last_name="Aday", phone="0555 000 11 22", source="web")
 # These answers also tell when or how often something was asked, and the public search lists every institution that chose
 # to be found. They are still searched for the other institution's ids.
@@ -117,6 +118,7 @@ class House:
         for mark in (dict(status="absent"), dict(status="late", reason="Derse geç geldi")):
             await do("MUDUR", "PUT", "/class-schedules/attendance", json=[
                 dict(mark, lesson_id=own["lesson_id"], day=LESSON_DAY, student_id=student)])
+        await do("MUDUR", "PUT", f"/class-schedules/{own['lesson_id']}/days/{NEXT_LESSON}", json=dict(action="cancel"))
         for action, room in (("paused", None), ("continue", own["classroom_id"])):
             await do("MUDUR", "POST", "/users/students/term", json=dict(student_ids=[people["KARDES"]], action=action, classroom_id=room))
         await do("MUDUR", "POST", "/holidays/", json=dict(name="Kapalı", **interval("2031-02-03")))
@@ -217,14 +219,14 @@ def address(path, operation, own):
         {"key": "consent"} if path.startswith("/consents/") else \
         {"key": "access" if path.endswith("/copy") else "erase"} if path.startswith("/data-requests/") else \
         {"note_id": "returned"} if path == "/teacher-notes/{note_id}" else {}  # Only a returned note can be written again.
-    query, filled = {}, path
+    query, filled, plain = {}, path, PLAIN | (dict(day=NEXT_LESSON) if "/days/" in path else {})
     for item in operation.get("parameters", ()):
         name = item["name"]
         identity = '"uuid"' in json.dumps(item["schema"])
         if item["in"] == "path":
-            filled = filled.replace("{" + name + "}", PLAIN[name] if name in PLAIN else own[names.get(name, name)])
+            filled = filled.replace("{" + name + "}", plain[name] if name in plain else own[names.get(name, name)])
         elif identity or item.get("required"):
-            query[name] = own[names.get(name, name)] if identity else PLAIN[name]
+            query[name] = own[names.get(name, name)] if identity else plain[name]
     return filled, query
 
 
@@ -264,6 +266,7 @@ BODIES = {
     ("put", "/study-sessions/attendance"): [lambda o: [dict(session_id=o["session_id"], student_id=o["student_id"], status="present")]],
     ("put", "/class-schedules/attendance"): [lambda o: [dict(lesson_id=o["lesson_id"], day=LESSON_DAY, student_id=o["student_id"],
                                                              status="present")]],
+    ("put", "/class-schedules/{lesson_id}/days/{day}"): [lambda o: dict(action="change", teacher_id=o["teacher_id"])],
     ("post", "/availability/"): [lambda o: dict(teacher_id=o["teacher_id"], day_of_week=3, start_time="09:00", end_time="10:00")],
     ("post", "/holidays/teacher-leaves"): [lambda o: dict(teacher_id=o["teacher_id"], **interval("2031-03-03"))],
     ("post", "/class-schedules/"): [lambda o: dict(teacher_id=o["teacher_id"], classroom_id=o["classroom_id"], subject="Fen",

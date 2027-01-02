@@ -38,7 +38,7 @@ INVENTORY = {
         data="Uygun saatler, izin tarihleri ve gerekçesi, sorumlu olunan öğrenciler",
         purpose="Program yapmak ve erişimi görevle sınırlamak",
         readers="Müdür. Uygun saatleri öğrenci de görür.",
-        suggestion="contract", tables=("teacher_availabilities", "teacher_leaves", "staff_scopes")),
+        suggestion="contract", tables=("teacher_availabilities", "teacher_leaves", "lesson_changes", "staff_scopes")),
     "money": dict(
         title="Sözleşme ve taksitler", people="Öğrenci ve ödeme sorumlusu veli",
         data="Sözleşme tutarı, taksitler, ödeme tarihi ve yöntemi, belge numarası, geri alınan tahsilat ve nedeni, hatırlatmalar, kayıt ve ayrılma dosyasında "

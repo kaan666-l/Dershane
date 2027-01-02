@@ -13,13 +13,14 @@ from sqlalchemy.orm import aliased
 from ..models import User, UserRole
 from ..models.class_stay import ClassStay as Stay
 from ..models.classroom import Classroom
-from ..models.etut import ClassSchedule as Lesson, StudySession as Session
+from ..models.etut import StudySession as Session
 from ..models.lesson_attendance import LessonMark as Mark
 from ..models.user import StudentProfile
 from ..schemas.attendance import LessonItem, LessonRow, MissingRoll
 from .attendance import LEGACY, roster_query
 from .attendance_changes import Change, announce, correct, latest
-from .planning import TREND_DAYS, daily_counts, day_start, full_name, in_class, room_join
+from .lesson_days import dated
+from .planning import TREND_DAYS, daily_counts, day_start, full_name, in_class
 from .study_assignment import active_users
 from .study_calendar import ISTANBUL, calendar_data, conflict, conflicts, slot
 
@@ -32,25 +33,23 @@ def own(query, actor, column):
 
 
 async def hours_of(db, actor, first, days):
-    """Every lesson hour of these days, by lesson and day. `blocked` names the holiday or leave that closes it."""
-    tenant = actor.tenant_id
-    rows = (await db.execute(own(
-        select(Lesson, Classroom.name, User.first_name, User.last_name)
-        .join(Classroom, room_join(Lesson.classroom_id, tenant))
-        .join(User, and_(User.id == Lesson.teacher_id, User.tenant_id == tenant))
-        .where(Lesson.tenant_id == tenant), actor, Lesson.teacher_id))).all()
+    """Every lesson hour of these days, by lesson and day. `blocked` names the holiday or leave that closes it.
+
+    An hour that came from another day has its own id, because the lesson may have its usual hour on that day as well.
+    """
+    found = [hour for hour in await dated(db, actor.tenant_id, first, days)
+             if actor.role != UserRole.OGRETMEN or hour.teacher_id == actor.id]
     _, closed, leaves = await calendar_data(
-        db, tenant, {row[0].teacher_id for row in rows}, day_start(first), day_start(first + timedelta(days=days)))
-    hours = {}
-    for day in (first + timedelta(days=offset) for offset in range(days)):
-        for lesson, room, *teacher in rows:
-            if lesson.day_of_week == day.weekday():
-                start, end = (datetime.combine(day, clock, ISTANBUL) for clock in (lesson.start_time, lesson.end_time))
-                hours[lesson.id, day] = Hour(
-                    lesson_id=lesson.id, day=day, start=start, end=end, subject=lesson.subject, teacher_id=lesson.teacher_id,
-                    teacher=full_name(*teacher), room_id=lesson.classroom_id, room=room, created=lesson.created_at,
-                    blocked=conflict(start, end, closed + leaves[lesson.teacher_id], []))
-    return hours
+        db, actor.tenant_id, {hour.teacher_id for hour in found}, day_start(first), day_start(first + timedelta(days=days)))
+    for hour in found:
+        hour.lesson_id, hour.blocked = hour.id, conflict(hour.start, hour.end, closed + leaves[hour.teacher_id], [])
+    return {(hour.id, hour.day): hour for hour in found}
+
+
+async def hold(db, hours):
+    """Whoever marks or changes one of these hours takes turns, also for the first mark of a student."""
+    for hour in sorted(hours):
+        await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(hour, 0))))
 
 
 async def classes_of(db, tenant, rooms, past=None):
@@ -141,9 +140,7 @@ async def save(db, actor, items: list[LessonItem]):
     marks = {(item.day, item.lesson_id, item.student_id): item for item in items}
     if len(marks) != len(items):
         raise HTTPException(422, "Aynı öğrencinin aynı derste iki kaydı olamaz.")
-    # Two people who mark the same hour take turns, also for the first mark of a student.
-    for hour in sorted({f"{item.lesson_id}:{item.day}" for item in items}):
-        await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(hour, 0))))
+    await hold(db, {f"{item.lesson_id}:{item.day}" for item in items})
     now, changes, result = datetime.now(ISTANBUL), [], []
     for day in sorted({item.day for item in items}):
         entries = await roll(db, actor, day)

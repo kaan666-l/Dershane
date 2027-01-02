@@ -12,16 +12,19 @@ from ..dependencies import require_roles
 from ..models import User, UserRole
 from ..models.classroom import Classroom
 from ..models.etut import ClassSchedule as Lesson, StudySession, StudySessionStatus, StudySessionStudent
+from ..models.lesson_change import LessonChange
 from ..models.user import StudentProfile
 from ..schemas.attendance import LessonItem, LessonRow, RollSheet
+from ..schemas.lesson_change import Affected, ChangeOptions, HourChange, LessonWeek
 from ..schemas.responses import errors
-from ..services import lesson_attendance, planning
+from ..services import lesson_attendance, lesson_changes, planning
 from ..services.attendance import member_join, participant_id
 from ..services.staff_scope import require_class
 from .parent import require_child
 
 router = APIRouter(prefix="/class-schedules", tags=["Class schedules"], responses=errors(401, 403))
 staff = require_roles([UserRole.MUDUR, UserRole.OGRETMEN])
+manager = require_roles([UserRole.MUDUR])
 
 
 class LessonInput(BaseModel):
@@ -51,6 +54,19 @@ class CreatedLesson(BaseModel):
     id: UUID
 
 
+async def class_of(db, actor, student_id):
+    """The class of the student who asks, or of the child of the parent who asks."""
+    if actor.role == UserRole.VELI:
+        if not student_id:
+            raise HTTPException(422, "Öğrenci seçin.")
+        await require_child(db, actor, student_id)
+    elif student_id and student_id != actor.id:
+        raise HTTPException(403, "Yalnızca kendi programınızı görebilirsiniz.")
+    return await db.scalar(select(Classroom.id).join(StudentProfile, planning.in_class(actor.tenant_id)).where(
+        StudentProfile.user_id == (student_id or actor.id), StudentProfile.tenant_id == actor.tenant_id,
+        StudentProfile.is_deleted.is_(False)).limit(1))
+
+
 @router.get("/", response_model=list[LessonOut], responses=errors(422))
 async def lessons(
     classroom_id: UUID | None = None, student_id: UUID | None = None,
@@ -58,6 +74,13 @@ async def lessons(
     db: AsyncSession = SESSION,
 ):
     tenant = actor.tenant_id
+    if actor.role in (UserRole.OGRENCI, UserRole.VELI):
+        room = await class_of(db, actor, student_id)
+        if classroom_id and classroom_id != room:
+            raise HTTPException(403, "Bu sınıfa erişemezsiniz.")
+        if not room:
+            return []
+        classroom_id = room
     query = select(Lesson, Classroom.name, User.first_name, User.last_name).join(
         Classroom, and_(Classroom.id == Lesson.classroom_id, Classroom.tenant_id == tenant,
                         Classroom.is_deleted.is_(False))).join(
@@ -65,27 +88,46 @@ async def lessons(
                    User.is_deleted.is_(False))).where(Lesson.tenant_id == tenant)
     if actor.role == UserRole.OGRETMEN:
         query = query.where(Lesson.teacher_id == actor.id)
-    elif actor.role in (UserRole.OGRENCI, UserRole.VELI):
-        if actor.role == UserRole.VELI:
-            if not student_id:
-                raise HTTPException(422, "Öğrenci seçin.")
-            await require_child(db, actor, student_id)
-        elif student_id and student_id != actor.id:
-            raise HTTPException(403, "Yalnızca kendi programınızı görebilirsiniz.")
-        room = await db.scalar(select(Classroom.id).join(StudentProfile, planning.in_class(tenant)).where(
-            StudentProfile.user_id == (student_id or actor.id), StudentProfile.tenant_id == tenant,
-            StudentProfile.is_deleted.is_(False)).limit(1))
-        if classroom_id and classroom_id != room:
-            raise HTTPException(403, "Bu sınıfa erişemezsiniz.")
-        if not room:
-            return []
-        classroom_id = room
     if classroom_id:
         query = query.where(Lesson.classroom_id == classroom_id)
     rows = await db.execute(query.order_by(Lesson.day_of_week, Lesson.start_time, Classroom.name))
     return [dict(id=lesson.id, classroom=name, teacher=f"{first} {last}",
                  **LessonInput.model_validate(lesson, from_attributes=True).model_dump())
             for lesson, name, first, last in rows]
+
+
+@router.get("/week", response_model=LessonWeek, responses=errors(422))
+async def lesson_week(
+    day: date, student_id: UUID | None = None,
+    actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI, UserRole.VELI])),
+    db: AsyncSession = SESSION,
+):
+    """The week of this day as it will take place, with the changes of single days."""
+    room = await class_of(db, actor, student_id) if actor.role in (UserRole.OGRENCI, UserRole.VELI) else None
+    return await lesson_changes.week(db, actor, day, room)
+
+
+@router.get("/affected", response_model=Affected)
+async def affected_lessons(actor: User = Depends(manager), db: AsyncSession = SESSION):
+    """What falls into the leave of a teacher and still waits for a decision."""
+    return await lesson_changes.affected(db, actor.tenant_id)
+
+
+@router.get("/{lesson_id}/days/{day}/options", response_model=ChangeOptions, responses=errors(404))
+async def change_options(lesson_id: UUID, day: date, teacher_id: UUID | None = None, actor: User = Depends(manager), db: AsyncSession = SESSION):
+    """Teachers who are free at that hour, and times at which the class and the teacher are free."""
+    return await lesson_changes.options(db, actor.tenant_id, lesson_id, day, teacher_id)
+
+
+@router.put("/{lesson_id}/days/{day}", status_code=204, responses=errors(400, 404, 409, 422))
+async def change_hour(lesson_id: UUID, day: date, data: HourChange, actor: User = Depends(manager), db: AsyncSession = SESSION):
+    """Changes this hour only. The same lesson of the other weeks stays as it is."""
+    await lesson_changes.change(db, actor, lesson_id, day, data)
+
+
+@router.delete("/{lesson_id}/days/{day}", status_code=204, responses=errors(404, 409))
+async def restore_hour(lesson_id: UUID, day: date, actor: User = Depends(manager), db: AsyncSession = SESSION):
+    await lesson_changes.restore(db, actor, lesson_id, day)
 
 
 class TodayLesson(BaseModel):
@@ -158,6 +200,12 @@ async def add_lesson(data: LessonInput, actor: User = Depends(staff), db: AsyncS
         start.cast(Time) < data.end_time, end.cast(Time) > data.start_time)
     if await db.scalar(busy.limit(1)):
         raise HTTPException(409, "Planlanmış bir etüt veya görüşmeyle çakışıyor.")
+    start, end = (func.timezone("Europe/Istanbul", moment) for moment in (LessonChange.start_datetime, LessonChange.end_datetime))
+    if await db.scalar(select(LessonChange.id).join(Lesson, Lesson.id == LessonChange.lesson_id).where(
+        LessonChange.tenant_id == tenant, Lesson.tenant_id == tenant, LessonChange.end_datetime > datetime.now(timezone.utc),
+        or_(LessonChange.teacher_id == teacher, Lesson.classroom_id == room), extract("isodow", start) == data.day_of_week + 1,
+        start.cast(Time) < data.end_time, end.cast(Time) > data.start_time).limit(1)):
+        raise HTTPException(409, "Tek günlük bir ders değişikliğiyle çakışıyor.")
     lesson = Lesson(tenant_id=tenant, **data.model_dump())
     db.add(lesson)
     await db.commit()

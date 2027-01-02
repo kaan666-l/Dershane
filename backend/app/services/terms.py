@@ -6,16 +6,18 @@ of a lesson in the past, is read from the class the student was in at that time 
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import Time, and_, func, select
+from sqlalchemy import and_, func, select
 
+from ..core.config import APP_TZ
 from ..finance.models import Contract, Installment, InstallmentStatus
 from ..models import StudentProfile, User, UserRole
 from ..models.class_stay import ClassStay
 from ..models.classroom import Classroom
-from ..models.etut import ClassSchedule as Lesson, StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member
+from ..models.etut import StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member
 from . import enrolment
 from .account_grants import close_sessions
 from .attendance import member_join, participant_id
+from .lesson_days import dated, overlapping
 from .planning import full_name, in_class
 from .security_events import note
 
@@ -91,10 +93,10 @@ async def examine(db, actor, data, *, lock=False):
             Classroom.id == data.classroom_id, Classroom.tenant_id == tenant, Classroom.is_deleted.is_(False)))
         if room is None:
             raise HTTPException(404, "Derslik bulunamadı.")
-        start, end = (func.timezone("Europe/Istanbul", moment) for moment in (Session.start_datetime, Session.end_datetime))
-        clashing = set(await db.scalars(upcoming(tenant, ids).with_only_columns(participant_id).join(Lesson, and_(
-            Lesson.tenant_id == tenant, Lesson.classroom_id == room.id, Lesson.day_of_week == func.extract("isodow", start) - 1,
-            Lesson.start_time < end.cast(Time), Lesson.end_time > start.cast(Time)))))
+        sessions = (await db.execute(upcoming(tenant, ids))).all()
+        days = {session.start_datetime.astimezone(APP_TZ).date() for _, session in sessions}
+        hours = [hour for hour in await dated(db, tenant, min(days), (max(days) - min(days)).days + 1) if hour.room_id == room.id] if days else []
+        clashing = {student for student, session in sessions if overlapping(hours, session.start_datetime, session.end_datetime)}
     planned = dict((await db.execute(upcoming(tenant, ids).with_only_columns(participant_id, func.count()).group_by(participant_id))).all())
     owed = dict((await db.execute(select(Contract.student_id, func.sum(Installment.amount)).join(Installment, and_(
         Installment.contract_id == Contract.id, Installment.tenant_id == tenant)).where(
