@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 # The test suite resets counters. Never point it at a running worker's store.
 _limit_dir = TemporaryDirectory(prefix="dershane-pytest-")
 os.environ["DERSHANE_LIMIT_DIR"] = _limit_dir.name
+# Nor at a real Firebase project: a test must never reach a registered device.
+os.environ["FIREBASE_CREDENTIALS_PATH"] = os.path.join(_limit_dir.name, "absent.json")
 
 
 def pytest_unconfigure(config):

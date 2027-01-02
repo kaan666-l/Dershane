@@ -2,7 +2,7 @@
 
 Yedeği yalnız **taze ve yalıtılmış** bir ortama geri yükler. Çalışan veritabanının veya yükleme biriminin üzerine yazmaz. Komutlar [README.md](README.md) içindeki kabuk hazırlığını kullanır.
 
-Kurtarma akışı 30.12.2026'da Windows'ta, Docker olmadan, iki taze yerel PostgreSQL 17 kümesi ve sentetik veriyle denendi. Bloklar birebir çalıştırılmadı, Docker adımları henüz doğrulanmadı. Kapsam README'deki "Doğrulanmayanlar" bölümünde yazar.
+Kurtarma akışı 30.12.2026'da Windows'ta, Docker olmadan, iki taze yerel PostgreSQL 17 kümesi ve sentetik veriyle denendi. Yedek ve geri yükleme ayrıca geçici bir Linux sanal makinesinde Docker ile denendi. Bloklar birebir çalıştırılmadı. Kapsam README'deki "Doğrulanmayanlar" bölümünde yazar.
 
 ## 1. Yedek (canlı sunucu)
 
@@ -39,7 +39,7 @@ Klasörü şifreli bir kanalla taşıyın. Anahtarlar (`FERNET_KEY`, `HMAC_INDEX
 
 - Canlı sistemin çalışmadığı ayrı bir bilgisayar veya sanal makine kullanın. Compose proje adı, ağı ve birim adları sabittir, aynı makinede canlı sistemle çakışır.
 - İmajları hazırladıktan sonra makinenin **dışarı çıkışını kapatın**. Kopya, kurumların kendi posta hesaplarını ve cihaz anahtarlarını taşır.
-- Yeni bir PostgreSQL 17 kümesi kurun (UTF-8, kaynakla aynı dil ayarı). Roller küme geneline ait olduğu için canlı kümeyi kullanmayın. Yönetici rolü, 1. adımda yazan tablo sahibiyle **aynı adda** ve superuser olmalı.
+- Yeni bir PostgreSQL 17 kümesi kurun (UTF-8, kaynakla aynı dil ayarı, `postgresql17-contrib` paketiyle). Yedek `btree_gist` eklentisini ister, sunucuda yoksa `pg_restore` ilk adımda durur. Roller küme geneline ait olduğu için canlı kümeyi kullanmayın. Yönetici rolü, 1. adımda yazan tablo sahibiyle **aynı adda** ve superuser olmalı.
 - Yedeği alan sürümün `api` ve `web` imajlarını `docker save` ve `docker load` ile taşıyın.
 - README'deki kabuk hazırlığı ve yapılandırma dosyaları adımlarını bu makinede uygulayın. `$db` hedefi göstermeli ve veritabanı adı `dershane_tatbikat` olmalı. Aşağıdaki bloklar başka adda durur.
 - `runtime.env`: `SITE_ADDRESS='localhost'`, üç veri anahtarı yedekten, `SECRET_KEY` yeni üretilmiş haliyle kalır. Böylece canlı oturumlar kopyada geçmez. `MAIL_*` ve `compose.firebase.yaml` **eklemeyin**.

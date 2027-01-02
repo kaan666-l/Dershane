@@ -11,6 +11,19 @@ except ImportError:
     firebase_admin = None
 
 logger = logging.getLogger(__name__)
+PROJECT = Path(__file__).resolve().parents[3]
+
+
+def _credentials_file() -> Path | None:
+    """A relative name is looked up in the project and its backend folder, never in the working directory."""
+    configured = (os.getenv("FIREBASE_CREDENTIALS_PATH") or "").strip()
+    for folder in (PROJECT, PROJECT / "backend"):
+        path = folder / (configured or "firebase_credentials.json")  # An absolute name replaces the folder.
+        if path.is_file():
+            return path
+    if configured:
+        logger.warning("Firebase hizmet hesabı dosyası bulunamadı. Push bildirimleri kapalı.")
+    return None
 
 
 def _initialize():
@@ -21,12 +34,14 @@ def _initialize():
     except ValueError:
         pass
 
-    path = Path(os.getenv("FIREBASE_CREDENTIALS_PATH") or "firebase_credentials.json")
+    path = _credentials_file()
+    if path is None:
+        return None
     try:
-        if path.is_file():
-            return firebase_admin.initialize_app(credentials.Certificate(str(path)))
+        return firebase_admin.initialize_app(credentials.Certificate(str(path)))
     except Exception:
-        logger.warning("Firebase yapılandırması geçersiz. Push bildirimleri kapalı.")
+        # The original error can carry the path or a part of the key.
+        logger.warning("Firebase hizmet hesabı dosyası okunamadı veya geçersiz. Push bildirimleri kapalı.")
     return None
 
 

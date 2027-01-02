@@ -2,7 +2,7 @@
 
 Üç parça var: `web` (Caddy ve derlenmiş arayüz), `api` (Uvicorn) ve yalnız elle çalışan `migrate`. PostgreSQL 17 dışarıdan sağlanır. İnternete yalnız `web` açılır (80 ve 443).
 
-Konteyner adımları henüz gerçek bir sunucuda çalıştırılmadı. Sondaki "Doğrulanmayanlar" bölümüne bakın.
+Konteyner adımları geçici bir Linux sanal makinesinde denendi, gerçek bir sunucuda henüz çalıştırılmadı. Sondaki "Doğrulanmayanlar" bölümüne bakın.
 
 ## Gerekenler
 
@@ -10,6 +10,7 @@ Konteyner adımları henüz gerçek bir sunucuda çalıştırılmadı. Sondaki "
 - PowerShell 7.4 veya üstü (`pwsh`), Linux'ta da. Eski sürümler başarısız harici komutta durmaz.
 - Sunucuya yönlenmiş alan adı ve dışarıdan erişilen 80 ile 443. Caddy sertifikayı kendisi alır ve yeniler.
 - Sunucudan erişilen PostgreSQL 17. Komutların çalıştığı bilgisayarda `psql` ve `pg_dump` 17.
+- Veritabanı sunucusunda `btree_gist` eklentisi. Alpine ve RHEL türevlerinde ayrı pakettedir: `postgresql17-contrib`. Debian ve Ubuntu'nun PostgreSQL 17 paketi eklentiyi içerir. Eklentiyi ilk geçiş kendisi açar, veritabanının sahibi olan rol yeterlidir. Dosya sunucuda yoksa geçiş hiçbir tablo oluşturmadan durur ve paketin adını yazar.
 - Boş `172.30.14.0/28` ağı. Çakışırsa `compose.yaml` içindeki `x-caddy-ip`, `subnet`, `gateway` ve `ip_range` değerlerini birlikte değiştirin.
 
 ## Değişkenler
@@ -132,6 +133,8 @@ Yalnız boş veritabanı içindir, tablo bulursa durur. Dolu bir veritabanında 
     docker @admin config --quiet
     $tables = psql -X -tA @db -c "select count(*) from pg_tables where schemaname not in ('pg_catalog', 'information_schema')"
     if ($tables -ne '0') { throw 'Veritabanı boş değil.' }
+    $gist = psql -X -tA @db -c "select count(*) from pg_available_extensions where name = 'btree_gist'"
+    if ($gist -ne '1') { throw 'Veritabanı sunucusuna postgresql17-contrib paketini kurun.' }
     docker @run build
     docker @admin run --rm migrate python -m alembic upgrade fb98e4a2173c
 }
@@ -237,7 +240,7 @@ Kanıta tarih, ortam, sürüm ve gizlenmiş alıcı yazın. Parola, cihaz anahta
 
 ### Firebase dosyasını bağlama
 
-Varsayılan kurulum bu dosyayı bağlamaz ve push kapalıdır. Açmak için hizmet hesabı dosyasını depo dışındaki `$conf` klasörüne kopyalayın. Konteyner dosyayı salt okunur görür. Linux'ta konteyner hesabı (uid 10001) okuyabilsin diye dosya izni 644'tür, diğer kullanıcıları `$conf` klasörünün 700 izni engeller.
+Varsayılan kurulum bu dosyayı bağlamaz ve push kapalıdır. Dosya imaja girmez. `FIREBASE_CREDENTIALS_PATH` mutlak yol olabilir; göreli ad proje kökünde ve `backend` klasöründe aranır, komutun çalıştığı klasöre bakılmaz. Dosya bulunamaz veya okunamazsa uygulama çalışmayı sürdürür ve kayda yol yazmadan uyarı düşer. Açmak için hizmet hesabı dosyasını depo dışındaki `$conf` klasörüne kopyalayın. Konteyner dosyayı salt okunur görür. Linux'ta konteyner hesabı (uid 10001) okuyabilsin diye dosya izni 644'tür, diğer kullanıcıları `$conf` klasörünün 700 izni engeller.
 
 ```powershell
 & {
@@ -323,13 +326,19 @@ Denenenler: 89 sabit Python paketinin tümü `uv` ile manylinux_2_36 x86_64, Pyt
 - **CA doğrulaması:** 31.12.2026 tarihinde, ayrı geçici kümede, yerel CA ile uygulama rolü ve Alembic `ssl=verify-full` kullanarak bağlandı. Uygulama bağlantısı TLSv1.3 idi. Yanlış CA ve yanlış sunucu adı reddedildi.
 - **E-posta:** Yönetici deneme iletisi yalnız yerel TLS alıcısında görüldü. Bu, dış teslim kanıtı değildir.
 
-Docker daemon olmadığı için veya henüz sıra gelmediği için denenmeyenler:
+31.12.2026 – 02.01.2027 denetimi, geçici Alpine Linux sanal makinesinde Docker Engine 29.5.2, Compose 2.40.3, PostgreSQL 17.12 ve sentetik veriyle:
 
-- İmaj derlemesi, Docker ağı, birim izinleri ve kalıcılığı, konteynerde `migrate` akışı.
+- **Konteyner:** İki imaj derlendi, `migrate` çalıştı, `api` sağlıklı ve uid 10001, port dışarı kapalı. Caddy yerel HTTPS, `/health`, `/ready`, veritabanı kesintisi ve dönüşü geçti. PDF, `api` yeniden oluşturulunca korundu. Yedek, ayrı veritabanına ve ayrı birime geri yüklendi.
+- **Dış teslim:** Aynı Gmail hesabına iki ileti ulaştı. Android emülatörüne push, yerel uygulama sürecinden ulaştı. İkisi de bağımsız alıcı veya konteyner kanıtı değildir.
+
+02.01.2027: `btree_gist` bulunmayan bir PostgreSQL 17 kümesinde geçiş, tablo oluşturmadan açıklamalı hatayla durdu.
+
+Henüz denenmeyenler:
+
 - Bu dosyadaki ve `recovery.md` içindeki PowerShell bloklarının birebir çalışması, CA dosyasının konteynere bağlanması.
 - Gerçek alan adıyla sertifika alma ve yenileme, HTTP/3 ve gerçek istemci adresinin sayaçlara ulaşması.
-- `recovery.md` içindeki Docker adımları ve sürüm geri dönüşü.
-- Konteyner sağlık denetimi, Firebase dosyasının bağlanması, gerçek dış e-posta ve push (FCM) teslimi.
+- Önceki gerçek sürüme geri dönüş.
+- Firebase dosyasının konteynere bağlanması ve konteynerden gönderim, fiziksel telefonda push, bağımsız bir posta kutusunda SPF ve DKIM sonucu.
 
 Bilinen sınırlar:
 

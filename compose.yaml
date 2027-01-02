@@ -1,4 +1,5 @@
 # Kullanım: deploy/README.md. Her komutta --env-file verin, yoksa Compose bu klasördeki geliştirme .env dosyasını okur.
+# PostgreSQL burada yoktur, dışarıdan sağlanır. Sunucusunda btree_gist eklentisi (postgresql17-contrib) bulunmalı.
 name: dershane
 
 # API yalnız bu adresten gelen X-Forwarded-* başlıklarına güvenir.

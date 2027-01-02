@@ -3,9 +3,14 @@ Bildirim ve Multi-Tenant SMTP Testleri (`tests/test_notifications.py`)
 ===================================================================
 """
 
+import json
+
+import firebase_admin
 import pytest
 import uuid
 from unittest.mock import AsyncMock, MagicMock
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 from fastapi import BackgroundTasks
 
 from backend.app.services import push_service
@@ -94,6 +99,56 @@ async def test_firebase_unavailable_is_private(monkeypatch, tmp_path, caplog, ca
     output = caplog.text + capsys.readouterr().out
     for value in ("device-detail", "private-title", "private-detail", str(path)):
         assert value not in output
+
+
+@pytest.fixture
+def service_account(tmp_path, monkeypatch):
+    """A project folder with a well-formed account of a project that does not exist. Nothing is sent with it."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode()
+    account = dict(type="service_account", project_id="olmayan-proje", private_key=pem,
+                   client_email="test@olmayan-proje.invalid", token_uri="https://token.invalid/")
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.setattr(push_service, "PROJECT", tmp_path)
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    yield tmp_path, json.dumps(account)
+    for app in list(firebase_admin._apps.values()):
+        firebase_admin.delete_app(app)
+
+
+@pytest.mark.parametrize("place, configured", [
+    ("account.json", "account.json"), ("backend/account.json", "account.json"),
+    ("backend/account.json", "backend/account.json"), ("backend/firebase_credentials.json", None),
+    ("elsewhere/account.json", "{absolute}"),
+])
+def test_firebase_file_is_found_from_any_working_directory(service_account, monkeypatch, caplog, place, configured):
+    project, account = service_account
+    (project / place).write_text(account, encoding="utf-8")
+    if configured:
+        monkeypatch.setenv("FIREBASE_CREDENTIALS_PATH", configured.format(absolute=project / place))
+    else:
+        monkeypatch.delenv("FIREBASE_CREDENTIALS_PATH")
+    assert push_service._initialize().project_id == "olmayan-proje"
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("problem", ["missing", "working directory only", "unreadable"])
+def test_firebase_file_problem_is_reported_without_its_path(service_account, monkeypatch, caplog, problem):
+    project, account = service_account
+    monkeypatch.setenv("FIREBASE_CREDENTIALS_PATH", "account.json")
+    if problem == "working directory only":
+        (project / "elsewhere" / "account.json").write_text(account, encoding="utf-8")
+    if problem == "unreadable":
+        (project / "account.json").write_text(account, encoding="utf-8")
+
+        def denied(path):
+            raise PermissionError(13, "Permission denied", path)
+
+        monkeypatch.setattr(push_service.credentials, "Certificate", denied)
+    assert push_service._initialize() is None
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    assert "account" not in caplog.text and str(project) not in caplog.text
 
 
 @pytest.mark.asyncio
