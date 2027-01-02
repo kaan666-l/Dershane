@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import and_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from ..models import StudentParent, StudentProfile, User, UserRole
@@ -75,6 +76,7 @@ async def contacts(db, user, student_id):
     profile = await db.scalar(select(StudentProfile).where(
         StudentProfile.tenant_id == user.tenant_id, StudentProfile.user_id == student_id))
     return dict(
+        student_number=profile.student_number if profile else None,
         parents=[dict(id=parent.id, name=full_name(parent.first_name, parent.last_name), email=parent.email, phone=parent.phone,
                       is_active=parent.is_active, relation=link.relation, guardian=link.guardian, payer=link.payer,
                       verified_at=link.verified_at, verified_by=full_name(*names) if link.verified_by else None)
@@ -83,12 +85,26 @@ async def contacts(db, user, student_id):
         emergency_phone=profile.emergency_phone if profile else None)
 
 
-async def set_emergency(db, user, student_id, data):
+async def profile_of(db, user, student_id):
     await student_of(db, user, student_id)
     profile = await db.scalar(select(StudentProfile).where(
         StudentProfile.tenant_id == user.tenant_id, StudentProfile.user_id == student_id))
     if profile is None:
         profile = StudentProfile(tenant_id=user.tenant_id, user_id=student_id)
         db.add(profile)
+    return profile
+
+
+async def set_emergency(db, user, student_id, data):
+    profile = await profile_of(db, user, student_id)
     profile.emergency_name, profile.emergency_phone = data.name, data.phone
     await db.commit()
+
+
+async def set_number(db, user, student_id, number):
+    profile = await profile_of(db, user, student_id)
+    profile.student_number = number
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        raise HTTPException(409, "Bu numara başka bir öğrencide kayıtlı.") from exc

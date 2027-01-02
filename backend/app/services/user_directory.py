@@ -6,13 +6,14 @@ from ..models import StudentProfile, TeacherProfile, User, UserRole
 from . import second_step, staff_scope
 
 
-def user_entry(user, branch=None, class_branch=None, classroom_id=None):
+def user_entry(user, branch=None, class_branch=None, classroom_id=None, student_number=None):
     """Accept a User or a directory row. Both expose the same public columns."""
     grade = (class_branch or "").split("-")[0].strip()
     return dict(
         id=user.id, tenant_id=user.tenant_id, first_name=user.first_name, last_name=user.last_name,
         email=user.email, phone=user.phone, role=user.role, is_active=user.is_active, branch=branch,
         grade_level=int(grade) if grade.isdecimal() else None, class_branch=class_branch, classroom_id=classroom_id,
+        student_number=student_number,
         erased=user.erased_at is not None,
     )
 
@@ -28,7 +29,7 @@ async def enrich_user_response(user, db):
     if user.role == UserRole.OGRETMEN:
         columns, model = (TeacherProfile.branch,), TeacherProfile
     elif user.role == UserRole.OGRENCI:
-        columns, model = (StudentProfile.class_branch, StudentProfile.classroom_id), StudentProfile
+        columns, model = (StudentProfile.class_branch, StudentProfile.classroom_id, StudentProfile.student_number), StudentProfile
     else:
         return user_entry(user)
     profile = (await db.execute(select(*columns).where(
@@ -44,7 +45,7 @@ async def list_directory(db, actor, role=None):
     """
     query = select(
         User.id, User.tenant_id, User.first_name, User.last_name, User.email, User.phone, User.role, User.is_active, User.erased_at,
-        TeacherProfile.branch, StudentProfile.class_branch, StudentProfile.classroom_id,
+        TeacherProfile.branch, StudentProfile.class_branch, StudentProfile.classroom_id, StudentProfile.student_number,
         second_step.enabled().label("second_step"),
     ).select_from(User).outerjoin(TeacherProfile, profile_of(TeacherProfile, UserRole.OGRETMEN)).outerjoin(
         StudentProfile, profile_of(StudentProfile, UserRole.OGRENCI),
@@ -66,7 +67,7 @@ async def list_directory(db, actor, role=None):
             counted.c.students.label("scope_students"), everyone.label("scope_everyone"))
     # Joins do not keep the table's order, so ask for the creation order explicitly.
     rows = await db.execute(query.order_by(User.created_at, User.id))
-    return [dict(user_entry(row, row.branch, row.class_branch, row.classroom_id),
+    return [dict(user_entry(row, row.branch, row.class_branch, row.classroom_id, row.student_number),
                  second_step=row.second_step if manager else None,
                  scope=dict(everyone=row.scope_everyone, students=row.scope_students or 0)
                  if summarised and row.role in staff_scope.LIMITED else None) for row in rows]

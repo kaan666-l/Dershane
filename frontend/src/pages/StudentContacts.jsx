@@ -41,10 +41,10 @@ function Rights({ link, parents, manager, busy, onSubmit, onCancel }) {
 }
 
 // parents yalnız müdürde doludur, kişi listesini yalnız müdür görür.
-export default function StudentContacts({ student, parents, manager }) {
+export default function StudentContacts({ student, parents, manager, onNumber }) {
   const [data, setData] = useState(null);
   const [version, setVersion] = useState(0);
-  const [open, setOpen] = useState(null); // 'new', 'emergency', 'edit-…' veya 'end-…'
+  const [open, setOpen] = useState(null); // 'new', 'number', 'emergency', 'edit-…' veya 'end-…'
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -105,12 +105,34 @@ export default function StudentContacts({ student, parents, manager }) {
       name ? 'Acil durum kişisi kaydedildi.' : 'Acil durum kişisi silindi.');
   }
 
+  function saveNumber(event) {
+    event.preventDefault();
+    const number = new FormData(event.currentTarget).get('number').trim() || null;
+    return save(async () => {
+      await api.put(base + '/student-number', { number }, { timeout: 10000 });
+      onNumber();
+    }, number ? 'Öğrenci numarası kaydedildi.' : 'Öğrenci numarası silindi.');
+  }
+
   const linked = new Set(data?.parents.map(parent => parent.id));
   const free = parents.filter(parent => !linked.has(parent.id));
   return <div className="mt-6 space-y-6 border-t border-line pt-5 text-sm">
     {error && <p ref={problem} tabIndex={-1} role="alert" className="focus-ring font-medium text-danger">{error}</p>}
     {message && <p ref={result} tabIndex={-1} role="status" className="focus-ring font-medium">{message}</p>}
     {!data ? error ? <Button onClick={() => { setError(''); setVersion(value => value + 1); }}>Tekrar dene</Button> : <Skeleton className="h-28" /> : <>
+      <section className="space-y-3" aria-labelledby="student-number">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 id="student-number" className="font-semibold">Öğrenci numarası</h3>
+          {manager && !open && !student.erased && <Button aria-label="Öğrenci numarasını düzenle" onClick={() => show('number')}>{data.student_number ? 'Düzenle' : 'Ekle'}</Button>}
+        </div>
+        {open === 'number' ? <form onSubmit={saveNumber} noValidate className="space-y-4">
+          <Input label="Numara" name="number" maxLength={20} defaultValue={data.student_number || ''} help="Kaydı silmek için boş bırakın." disabled={busy} />
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button aria-disabled={busy} onClick={() => { if (!busy) show(null); }}>Vazgeç</Button>
+            <Button type="submit" variant="primary" aria-disabled={busy}>{busy ? 'Kaydediliyor…' : 'Kaydet'}</Button>
+          </div>
+        </form> : <p className="tabular-nums">{data.student_number || 'Numara verilmedi.'}</p>}
+      </section>
       <section className="space-y-3" aria-labelledby="student-parents">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 id="student-parents" className="font-semibold">Veliler</h3>

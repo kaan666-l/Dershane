@@ -221,6 +221,7 @@ class StudentProfile(TimestampMixin, TenantIsolatedMixin, Base):
     
     classroom_id: Mapped[Optional[uuid.UUID]] = mapped_column(PGUUID(as_uuid=True), nullable=True)
     class_branch: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    student_number: Mapped[Optional[str]] = mapped_column(String(20))  # Kurumun verdiği numara, kurum içinde tektir.
     target_university: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     target_department: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     # Hesabı ve hiçbir kayda erişimi olmayan, yalnız acil durumda aranacak kişi.
@@ -247,6 +248,7 @@ class StudentProfile(TimestampMixin, TenantIsolatedMixin, Base):
             name="fk_student_profiles_classroom_same_tenant",
         ),
         UniqueConstraint("tenant_id", "user_id", name="uq_student_profiles_tenant_user"),
+        UniqueConstraint("tenant_id", "student_number", name="uq_student_profiles_tenant_number"),
         Index("ix_student_profiles_tenant_class", "tenant_id", "class_branch"),
     )
 

@@ -518,13 +518,14 @@ async def test_coach_meeting_and_attendance(portal):
 
 @pytest.mark.parametrize("ext", ["csv", "xlsx"])
 async def test_student_file_roundtrip(portal, ext):
-    from backend.app.services.student_files import export_students, parse_students
+    from backend.app.services.student_files import export_students
+    from backend.app.services.student_import import parse_students
 
     api, login, ids, _ = portal
     url = "/users/students/"
     download = url + "export?extension=" + ext
     address = email_for(uuid4())
-    row = ["Deniz", "Örnek", address, "11-B"]
+    row = ["Deniz", "Örnek", address, "11-B", "0042"]
     good = export_students([row], ext).body
 
     async def send(content):
@@ -533,12 +534,13 @@ async def test_student_file_roundtrip(portal, ext):
     assert (await send(b"")).status_code in (400, 422)
     assert (await send(b"x" * 1048577)).status_code == 413
     assert (await send(export_students([row, row], ext).body)).status_code == 422
-    assert (await send(export_students([row, ["Ali", "Test", email_for(ids[2]), "12"]], ext).body)).status_code == 409
+    assert (await send(export_students([row, ["Ali", "Test", email_for(ids[2]), "12", ""]], ext).body)).status_code == 409
     assert (await send(good)).json() == {"created": 1}
     assert (await send(good)).status_code == 409
     result = await api.get(download)
     assert result.headers["cache-control"] == "no-store"
-    assert parse_students("out." + ext, result.content)[address] == ("Deniz", "Örnek", "11-B")
+    found, = (row for row in parse_students("out." + ext, result.content) if row["email"] == address)
+    assert [found[key] for key in ("first", "last", "grade", "number")] == ["Deniz", "Örnek", "11-B", "0042"]
     assert (await api.get(download + "&template=true")).status_code == 200
     await login(5)
     assert (await api.get(download)).status_code == 200

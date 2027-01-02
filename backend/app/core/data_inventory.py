@@ -9,7 +9,7 @@ STAFF = "Müdür ve öğrenciden sorumlu personel"
 INVENTORY = {
     "identity": dict(
         title="Kimlik ve iletişim", people="Öğrenci, veli ve personel",
-        data="Ad, soyad, e-posta, telefon, görev, sınıf veya branş. T.C. kimlik numarası yalnız girildiyse tutulur ve şifrelidir.",
+        data="Ad, soyad, e-posta, telefon, görev, sınıf veya branş, öğrenci numarası. T.C. kimlik numarası yalnız girildiyse tutulur ve şifrelidir.",
         purpose="Hesap açmak, kişiyi tanımak ve iletişim kurmak",
         readers=f"{STAFF}. Personelin bilgilerini yalnız müdür görür.",
         suggestion="contract", tables=("users", "student_profiles", "teacher_profiles")),

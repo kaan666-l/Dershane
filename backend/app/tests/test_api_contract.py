@@ -24,7 +24,7 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 157
+OPERATIONS = 159
 EMPTY = {
     ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
     ("post", "/auth/second-step/disable"), ("delete", "/users/{user_id}/second-step"),
@@ -34,7 +34,7 @@ EMPTY = {
     ("delete", "/holidays/{holiday_id}"), ("delete", "/holidays/teacher-leaves/{leave_id}"),
     ("delete", "/users/{user_id}"), ("patch", "/users/{user_id}/reactivate"),
     ("patch", "/users/{user_id}/parents/{parent_id}"), ("delete", "/users/{user_id}/parents/{parent_id}"),
-    ("put", "/users/{user_id}/emergency-contact"), ("delete", "/consents/{key}"), ("delete", "/data-requests/expired/{person_id}"),
+    ("put", "/users/{user_id}/emergency-contact"), ("put", "/users/{user_id}/student-number"), ("delete", "/consents/{key}"), ("delete", "/data-requests/expired/{person_id}"),
 }
 FILES = {
     "/users/students/export": {CSV, XLSX},
@@ -56,7 +56,7 @@ CREATED = {("post", path) for path in (
     "/data-requests/", "/data-requests/mine", "/users/{user_id}/login-code",
     FINANCE + "/contracts", GUIDANCE + "/exams", GUIDANCE + "/exams/bulk",
 )}
-UPLOADS = {("post", "/users/students/import"), ("put", "/tenants/me/logo"), ("post", "/my-exams/preview"),
+UPLOADS = {("post", "/users/students/import"), ("post", "/users/students/import/preview"), ("put", "/tenants/me/logo"), ("post", "/my-exams/preview"),
            ("post", "/availability/upload-document/{teacher_id}"), ("post", "/homeworks/with-attachment"),
            ("put", "/homeworks/{homework_id}/attachment"), ("put", "/homeworks/submissions/{submission_id}/file"),
            ("post", GUIDANCE + "/exams/preview"), ("post", GUIDANCE + "/exams/bulk/preview"), ("post", GUIDANCE + "/exams/bulk")}
@@ -439,6 +439,7 @@ async def test_refusals_use_documented_codes(portal):
     await refused(404, "PATCH", "/users/{user_id}/parents/{parent_id}", json={})
     await refused(404, "DELETE", "/users/{user_id}/parents/{parent_id}")
     await refused(404, "PUT", "/users/{user_id}/emergency-contact", json={})
+    await refused(404, "PUT", "/users/{user_id}/student-number", json={})
     await refused(400, "POST", "/users/link-parent", json=dict(student_id=ids[7], parent_id=ids[3]))
     await refused(404, "PATCH", "/users/{user_id}/role", json=dict(role="OGRETMEN"))
     await refused(409, "DELETE", "/users/{user_id}", ids[1])

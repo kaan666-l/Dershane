@@ -9,13 +9,12 @@ import csv
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from io import StringIO
-from secrets import token_urlsafe
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationError, model_validator
 from sqlalchemy import String, cast, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,8 +23,9 @@ from ..core.audit import AuditLog, NOTICE, notice_version, record
 from ..core.config import APP_TZ
 from ..schemas.institution import current_policy
 from ..schemas.staff_scope import ScopeInput, ScopeOut, ScopeSummary
+from ..schemas.student_import import NUMBER, ImportApproval, ImportPreview, ImportResult, StudentNumber
 from ..schemas.responses import CSV, Message, Timestamp, XLSX, download as file_docs, errors
-from ..services import deliveries, erasure, guardians, second_step, security_events, staff_scope
+from ..services import deliveries, erasure, guardians, second_step, security_events, staff_scope, student_import
 from ..services.account_grants import close_sessions, issue
 from ..services.institution import logo_key
 from ..services.notification_service import create_notification
@@ -35,7 +35,7 @@ from ..dependencies import CurrentUser, require_roles
 from ..models.classroom import Classroom
 from ..models import NotificationType, Tenant, User, UserRole, StudentParent, StudentProfile, TeacherProfile
 from ..security import get_password_hash
-from ..services.student_files import MAX_BYTES, export_students, parse_students
+from ..services.student_files import COLUMNS, LIST, MAX_BYTES, export_students
 from ..services.uploads import receive
 from ..services.user_directory import enrich_user_response, list_directory
 
@@ -59,6 +59,7 @@ class UserOut(BaseModel):
     branch: Optional[str] = None        # Öğretmen ise branşı
     grade_level: Optional[int] = None
     class_branch: Optional[str] = None
+    student_number: str | None = None
     erased: bool = False  # Verileri silindi. Adı yalnız yasal süresi dolmayan sözleşmesi için duruyor.
     classroom_id: Optional[uuid.UUID] = None
     second_step: bool | None = None     # Yalnız müdürün listesinde dolu gelir.
@@ -90,6 +91,7 @@ class UserCreate(BaseModel):
     branch: Optional[str] = None        # Öğretmen için branş (Örn: "Matematik")
     grade_level: Optional[int] = None
     class_branch: Optional[str] = Field(default=None, max_length=20)
+    student_number: str | None = Field(None, max_length=20, pattern=NUMBER)
     classroom_id: Optional[uuid.UUID] = None
 
 
@@ -131,6 +133,7 @@ class LinkedParent(BaseModel):
 
 
 class StudentContacts(BaseModel):
+    student_number: str | None
     parents: list[LinkedParent]
     emergency_name: str | None
     emergency_phone: str | None
@@ -158,10 +161,6 @@ class FCMTokenSaved(Message):
     fcm_token: str
 
 
-class ImportResult(BaseModel):
-    created: int
-
-
 @router.get("/", response_model=List[UserOut])
 async def list_users(
     role: Optional[UserRole] = None,
@@ -180,7 +179,7 @@ async def download_students(
     user: User = Depends(require_roles([UserRole.MUDUR])), db: AsyncSession = SESSION,
 ):
     rows = [] if template else (await db.execute(select(
-        User.first_name, User.last_name, User.email, StudentProfile.class_branch
+        User.first_name, User.last_name, User.email, StudentProfile.class_branch, StudentProfile.student_number
     ).outerjoin(StudentProfile, (User.id == StudentProfile.user_id) &
                 (User.tenant_id == StudentProfile.tenant_id) & StudentProfile.is_deleted.is_(False))
       .where(User.tenant_id == user.tenant_id, User.role == UserRole.OGRENCI,
@@ -189,32 +188,29 @@ async def download_students(
     if not template:
         record(db, user, "GET", "/users/students/export")
         note(db, user, "students_downloaded")
-    return await run_in_threadpool(export_students, rows, extension)
+    return await run_in_threadpool(export_students, rows, extension, tuple(COLUMNS.values()) if template else LIST)
+
+
+@router.post("/students/import/preview", response_model=ImportPreview, responses=errors(400, 413, 415, 422, 429, 503))
+async def preview_students(file: UploadFile, user: User = Depends(require_roles([UserRole.MUDUR])), db: AsyncSession = SESSION):
+    """Say what would happen to every row of the file. Nothing is stored."""
+    data, _ = await receive(db, user, file, MAX_BYTES)
+    return await student_import.preview(db, user, file.filename or "", data)
 
 
 @router.post("/students/import", response_model=ImportResult, status_code=201,
              responses=errors(400, 409, 413, 415, 422, 429, 503))
 async def upload_students(
-    file: UploadFile, user: User = Depends(require_roles([UserRole.MUDUR])),
+    file: UploadFile, payload: str | None = Form(None), user: User = Depends(require_roles([UserRole.MUDUR])),
     db: AsyncSession = SESSION,
 ):
-    data, _ = await receive(db, user, file, MAX_BYTES)
-    rows = await run_in_threadpool(parse_students, file.filename or "", data)
-    conflict = HTTPException(409, "E-posta kurumda zaten kayıtlı. Hiçbir öğrenci eklenmedi.")
-    if await db.scalar(select(User.id).where(User.tenant_id == user.tenant_id, User.email.in_(rows.keys()))):
-        raise conflict
-    for email, (first, last, grade) in rows.items():
-        student = User(tenant_id=user.tenant_id, first_name=first, last_name=last, email=email,
-                       role=UserRole.OGRENCI, password_hash=await run_in_threadpool(get_password_hash, token_urlsafe(32)))
-        student.student_profile = StudentProfile(tenant_id=user.tenant_id, class_branch=grade)
-        db.add(student)
+    """Without a payload every row has to be new, otherwise nothing is added."""
     try:
-        await db.commit()
-    except IntegrityError as exc:
-        if exc.orig.sqlstate == "23505":
-            raise conflict from exc
-        raise
-    return {"created": len(rows)}
+        approval = ImportApproval.model_validate_json(payload) if payload else None
+    except ValidationError:
+        raise HTTPException(422, "Eklenecek satırları kontrol edin.") from None
+    data, _ = await receive(db, user, file, MAX_BYTES)
+    return await student_import.save(db, user, file.filename or "", data, approval)
 
 
 @router.get("/me", response_model=MyProfile)
@@ -312,7 +308,7 @@ def audit_title(path):
         ("/exams/preview", "Deneme belgesi önizleme"),
         ("submissions", "Ödev teslimi"), ("/exams", "Deneme sınavı"), ("risks", "Başarı uyarısı"),
         ("privacy", "Aydınlatma metni"), ("/consents", "Açık rıza"), ("/data-requests", "Kişisel veri başvurusu"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"), ("/parents", "Veli bağlantısı"),
-        ("emergency-contact", "Acil durum kişisi"),
+        ("emergency-contact", "Acil durum kişisi"), ("student-number", "Öğrenci numarası"),
         ("/users/{user_id}", "Hesabı pasifleştirme"), ("users", "Kullanıcı"), ("attendance", "Yoklama"), ("study-sessions", "Etüt"),
         ("homeworks", "Ödev"), ("smtp-settings", "E-posta gönderimi"), ("test-email", "Test e-postası"),
         ("logo", "Kurum logosu"), ("tenants", "Kurum ayarları"), ("finance", "Finans"),
@@ -434,7 +430,7 @@ async def update_fcm_token(
     return {"message": "FCM Token başarıyla güncellendi.", "fcm_token": payload.fcm_token}
 
 
-@router.post("/", response_model=UserOut, status_code=status.HTTP_201_CREATED, responses=errors(400, 404))
+@router.post("/", response_model=UserOut, status_code=status.HTTP_201_CREATED, responses=errors(400, 404, 409))
 async def create_user(
     user_in: UserCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
@@ -444,9 +440,10 @@ async def create_user(
     Sadece MÜDÜR yetkisine sahip kullanıcılar yeni kullanıcı ekleyebilir.
     Öğretmenler için branş, öğrenciler için profil kaydını otomatik yapar.
     """
-    # 1) E-posta benzersizlik kontrolü
+    # 1) E-posta benzersizlik kontrolü. Giriş küçük harfle arar, büyük harfli kayıtla giriş yapılamaz.
+    email = user_in.email.lower()
     existing_user_query = await db.execute(
-        select(User).where(User.tenant_id == current_user.tenant_id, User.email == user_in.email)
+        select(User).where(User.tenant_id == current_user.tenant_id, User.email == email)
     )
     if existing_user_query.scalar_one_or_none():
         raise HTTPException(
@@ -460,13 +457,17 @@ async def create_user(
     )):
         raise HTTPException(404, "Derslik bulunamadı.")
 
+    if user_in.student_number and await db.scalar(select(StudentProfile.user_id).where(
+        StudentProfile.tenant_id == current_user.tenant_id, StudentProfile.student_number == user_in.student_number)):
+        raise HTTPException(409, "Bu öğrenci numarası başka bir öğrencide kayıtlı.")
+
     # 2) Şifreyi hash'le
     hashed_password = get_password_hash(user_in.password)
 
     # 3) Kullanıcıyı oluştur
     new_user = User(
         tenant_id=current_user.tenant_id,
-        email=user_in.email,
+        email=email,
         password_hash=hashed_password,
         first_name=user_in.first_name,
         last_name=user_in.last_name,
@@ -486,6 +487,7 @@ async def create_user(
             user_id=new_user.id,
             classroom_id=user_in.classroom_id,
             class_branch=(user_in.class_branch or "").strip() or (str(user_in.grade_level) if user_in.grade_level else None),
+            student_number=user_in.student_number,
         )
         db.add(student_profile)
 
@@ -760,3 +762,9 @@ async def end_parent(user_id: uuid.UUID, parent_id: uuid.UUID, user: User = Depe
 @router.put("/{user_id}/emergency-contact", status_code=204, responses=errors(404))
 async def emergency_contact(user_id: uuid.UUID, data: EmergencyContact, user: User = Depends(linkers), db: AsyncSession = SESSION):
     await guardians.set_emergency(db, user, user_id, data)
+
+
+@router.put("/{user_id}/student-number", status_code=204, responses=errors(404, 409))
+async def student_number(user_id: uuid.UUID, data: StudentNumber, user: User = Depends(require_roles([UserRole.MUDUR])),
+                         db: AsyncSession = SESSION):
+    await guardians.set_number(db, user, user_id, data.number)

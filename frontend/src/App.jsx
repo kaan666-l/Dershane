@@ -318,6 +318,7 @@ function Panel({ me, updateMe, toast, setToast }) {
     return () => controller.abort();
   }, [isMudur, activeTab]);
   const [newPhone, setNewPhone] = useState('');
+  const [newNumber, setNewNumber] = useState('');
 
   const [hwFile, setHwFile] = useState(null);
   const [hwSaving, setHwSaving] = useState(false);
@@ -373,6 +374,7 @@ function Panel({ me, updateMe, toast, setToast }) {
           lastName: s.last_name || '',
           name: `${s.first_name || ''} ${s.last_name || ''}`.trim() || 'Öğrenci',
           grade: s.class_branch || (s.grade_level ? `${s.grade_level}. Sınıf` : '—'),
+          number: s.student_number || '',
           email: s.email,
           phone: s.phone || '—',
           status: s.is_active !== false ? 'Aktif' : 'Pasif',
@@ -548,6 +550,7 @@ function Panel({ me, updateMe, toast, setToast }) {
       role: 'OGRENCI',
       phone: newPhone.trim() || null,
       class_branch: newClassBranch.trim(),
+      student_number: newNumber.trim() || null,
       classroom_id: new FormData(form).get('classroom_id') || null,
       grade_level: Number.isNaN(parsedGrade) ? null : parsedGrade,
     };
@@ -571,6 +574,7 @@ function Panel({ me, updateMe, toast, setToast }) {
             lastName: added.last_name || cleanLast,
             name: `${added.first_name || cleanFirst} ${added.last_name || cleanLast}`.trim(),
             grade: added.class_branch || '—',
+            number: added.student_number || '',
             phone: added.phone || newPhone || '—',
             status: added.is_active === false ? 'Pasif' : 'Aktif',
             targetUniversity: 'Belirtilmemiş',
@@ -585,13 +589,15 @@ function Panel({ me, updateMe, toast, setToast }) {
         setNewLastName('');
         setNewClassBranch('');
         setNewPhone('');
+        setNewNumber('');
         setNewStudentEmail('');
         setNewStudentPassword('');
         notify('Öğrenci kaydedildi.');
       } else {
         const { detail } = await response.json().catch(() => ({}));
-        const rejected = rejectedFields(detail, studentMessages);
+        const rejected = rejectedFields(detail, { ...studentMessages, student_number: 'Numarayı harf veya rakamla başlatın. Boşluk kullanmayın.' });
         if (response.status === 400 && typeof detail === 'string') rejected.email = plainReason(detail, 400, 'Bu e-posta adresi kullanılamadı. Adresi kontrol edin.');
+        else if (response.status === 409) rejected.student_number = plainReason(detail, 409, 'Bu öğrenci numarası kullanılamadı.');
         else if (response.status === 404) rejected.classroom_id = 'Bu derslik artık kayıtlı değil. Başka bir derslik seçin.';
         if (Object.keys(rejected).length) showErrors(form, setStudentErrors, rejected);
         else notify('Öğrenci eklenemedi. ' + plainReason(detail, response.status, 'Bilgileri kontrol edip tekrar deneyin.'), true);
@@ -1200,7 +1206,7 @@ function Panel({ me, updateMe, toast, setToast }) {
             <h1 className="text-title">Öğrenci Yönetimi</h1>
             {studentError && students.length > 0 && <p role="alert" className="text-sm font-medium text-danger">{studentError}</p>}
 
-            {isMudur && <PageBoundary section><StudentTransfer onImport={() => refreshStudents(v => v + 1)} /></PageBoundary>}
+            {isMudur && <PageBoundary section><StudentTransfer onImport={() => { refreshStudents(v => v + 1); refreshStaff(v => v + 1); }} /></PageBoundary>}
             {isMudur && <form
               onSubmit={handleAddStudent} noValidate aria-label="Öğrenci kayıt formu"
               onChange={e => setStudentErrors(prev => ({ ...prev, [e.target.name]: undefined }))}
@@ -1217,6 +1223,8 @@ function Panel({ me, updateMe, toast, setToast }) {
               </Input>
               <Input label="Sınıf / Şube" name="class_branch" required maxLength={20} placeholder="Örn. 12-A" error={studentErrors.class_branch}
                 value={newClassBranch} onChange={e => setNewClassBranch(e.target.value)} />
+              <Input label="Öğrenci numarası" name="student_number" maxLength={20} help="İsteğe bağlı. Kurumda bir kez kullanılır." error={studentErrors.student_number}
+                value={newNumber} onChange={e => setNewNumber(e.target.value)} />
               <Input label="Telefon" name="phone" type="tel" placeholder="0555 000 0000" help="İsteğe bağlı."
                 value={newPhone} onChange={e => setNewPhone(e.target.value)} />
               <Input label="E-posta" name="email" type="email" required maxLength={320} placeholder="ornek@example.com" error={studentErrors.email}
@@ -1232,8 +1240,8 @@ function Panel({ me, updateMe, toast, setToast }) {
               action={<Button onClick={() => refreshStudents(v => v + 1)}>Tekrar dene</Button>}>
               Bağlantınızı kontrol edip tekrar deneyin.
             </EmptyState> : <DataTable label="Öğrenci listesi" rows={students} loading={studentsLoading && !students.length}
-              searchLabel="Öğrenci ara" searchHelp="Ad, sınıf veya telefon yazın."
-              searchText={s => [s.name, s.grade, s.phone, s.phone.replace(/\D/g, '')].join(' ')}
+              searchLabel="Öğrenci ara" searchHelp="Ad, numara, sınıf veya telefon yazın."
+              searchText={s => [s.name, s.number, s.grade, s.phone, s.phone.replace(/\D/g, '')].join(' ')}
               emptyText={isMudur ? 'Yukarıdaki formla veya toplu aktarımla ilk öğrenciyi ekleyin.' : noStudents(isTeacher)}
               filters={[
                 { key: 'grade', label: 'Sınıf / Şube', value: s => s.grade === '—' ? 'Belirtilmemiş' : s.grade },
@@ -1241,6 +1249,7 @@ function Panel({ me, updateMe, toast, setToast }) {
               ]}
               columns={[
                 { key: 'name', label: 'Ad Soyad', value: s => s.name },
+                { key: 'number', label: 'No', className: 'tabular-nums', value: s => s.number || null },
                 { key: 'grade', label: 'Sınıf / Şube', className: 'tabular-nums', value: s => s.grade === '—' ? null : s.grade },
                 { key: 'target', label: 'Hedef Üniversite', value: s => s.targetUniversity === 'Belirtilmemiş' ? null : s.targetUniversity,
                   render: s => s.targetUniversity },
@@ -1426,7 +1435,7 @@ function Panel({ me, updateMe, toast, setToast }) {
               <dt className="text-ink-muted">{label}</dt><dd className="min-w-0 wrap-anywhere font-medium">{value}</dd>
             </div>)}
           </dl>
-          {(isMudur || me.role === 'REHBERLIKCI') && <PageBoundary section><StudentContacts student={selectedStudentForModal} manager={isMudur}
+          {(isMudur || me.role === 'REHBERLIKCI') && <PageBoundary section><StudentContacts student={selectedStudentForModal} manager={isMudur} onNumber={() => refreshStudents(v => v + 1)}
             parents={staffList.filter(st => st.roles.includes(roleNames.VELI) && st.active !== false)} /></PageBoundary>}
         </Modal>}
 

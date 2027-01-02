@@ -9,7 +9,7 @@ from backend.app.tests.test_calendar_portal import portal, reassign, scope
 
 pytestmark = pytest.mark.asyncio
 USERS = "/users/"
-EMPTY = dict(branch=None, grade_level=None, class_branch=None, classroom_id=None)
+EMPTY = dict(branch=None, grade_level=None, class_branch=None, classroom_id=None, student_number=None)
 
 
 async def write(conn, tenant, sql, params):
@@ -104,7 +104,7 @@ async def test_profiles_follow_role_and_deletion(portal):
     # Yalnız müdürün listesi bu bilgileri taşır. Yeni personelin sorumluluğu boştur.
     seen, duty = dict(second_step=False), dict(scope=dict(everyone=False, students=0))
     assert rows[pupil["id"]] == pupil | seen and rows[teacher["id"]] == teacher | seen | duty
-    assert profile(rows[ids[2]]) == dict(branch=None, grade_level=11, class_branch="11 - B", classroom_id=room)
+    assert profile(rows[ids[2]]) == dict(branch=None, grade_level=11, class_branch="11 - B", classroom_id=room, student_number=None)
     assert profile(rows[ids[6]]) == dict(EMPTY, class_branch="Mezun")
     for index in (0, 1, 3, 4, 7):
         assert profile(rows[ids[index]]) == EMPTY

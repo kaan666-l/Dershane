@@ -178,7 +178,7 @@ LABELS = {
     "smtp_port": "Bağlantı numarası", "sender": "Gönderen adı", "code": "Kod", "subdomain": "Kurum kodu",
     "tenant_name": "Kurum adı", "first_name": "Ad", "last_name": "Soyad", "name": "Ad", "phone": "Telefon",
     "tc_no": "T.C. kimlik numarası", "role": "Görev", "branch": "Branş", "grade_level": "Sınıf düzeyi",
-    "class_branch": "Şube", "classroom_id": "Derslik", "target_classroom_id": "Sınıf", "capacity": "Kapasite",
+    "class_branch": "Şube", "student_number": "Öğrenci numarası", "number": "Öğrenci numarası", "classroom_id": "Derslik", "target_classroom_id": "Sınıf", "capacity": "Kapasite",
     "student_id": "Öğrenci", "student_ids": "Öğrenciler", "parent_id": "Veli", "teacher_id": "Öğretmen",
     "subject": "Ders", "title": "Başlık", "description": "Açıklama", "notes": "Not", "note": "Not", "body": "Not",
     "reason": "Gerekçe", "tags": "Etiketler", "status": "Durum", "day": "Gün", "days": "Günler", "day_of_week": "Gün",

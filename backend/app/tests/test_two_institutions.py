@@ -225,6 +225,7 @@ BODIES = {
     ("post", "/users/link-parent"): [lambda o: dict(student_id=o["student_id"], parent_id=o["parent_id"], confirmed=True)],
     ("patch", "/users/{user_id}/parents/{parent_id}"): [lambda o: dict(relation="anne")],
     ("put", "/users/{user_id}/emergency-contact"): [lambda o: dict(name="Başka", phone="0555 000 00 01")],
+    ("put", "/users/{user_id}/student-number"): [lambda o: dict(number="1")],
     ("post", "/study-sessions/book"): [lambda o: dict(teacher_id=o["teacher_id"], classroom_id=o["classroom_id"], subject="Fen",
                                                       **interval("2030-06-03", "13:00", "14:00"))],
     ("post", "/study-sessions/assign"): [

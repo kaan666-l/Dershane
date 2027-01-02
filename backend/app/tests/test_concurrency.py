@@ -33,7 +33,7 @@ from backend.app.routers.users import UserRoleUpdate, update_user_role
 from backend.app.schemas.data_request import Conclusion, OwnRequest
 from backend.app.schemas.staff_scope import ScopeInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
-from backend.app.services import account_grants, data_requests, finance_reminders, second_step, staff_scope, study_assignment
+from backend.app.services import account_grants, data_requests, finance_reminders, second_step, staff_scope, student_import, study_assignment
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -407,3 +407,15 @@ async def test_a_request_is_sent_once_and_answered_once(world):
     waited, winner, loser = await world.race(answering(True, "Kullanımı durdurduk."), answering(False, "Kabul etmiyoruz."))
     assert waited and winner[0] == 200 and loser[0] == 409 and "daha önce" in loser[1]
     assert await world.rows("SELECT state, answer FROM data_requests") == [("answered", "Kullanımı durdurduk.")]
+
+
+async def test_two_managers_send_the_same_list(world):
+    """Both files were sound when they were read. The second one waits, then adds nobody."""
+    manager = person(world, "manager")
+
+    async def send(db):
+        await student_import.save(db, manager, "liste.csv", "Ad;Soyad;E-posta;Öğrenci No\nListe;Kişisi;liste@example.com;77".encode(), None)
+
+    waited, winner, loser = await world.race(send, send)
+    assert waited and winner[0] == 200 and loser[0] == 409 and "Hiçbir öğrenci eklenmedi" in loser[1]
+    assert await world.rows("SELECT count(*) FROM student_profiles WHERE student_number = '77'") == [(1,)]

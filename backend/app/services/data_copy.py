@@ -110,7 +110,7 @@ async def workbook(db, person):
              ("Telefon", person.phone), ("T.C. kimlik no", person.tc_no), ("Hesabın açıldığı tarih", person.created_at),
              ("Ayrıldığı tarih", person.left_at)]
     if profile:
-        known += [("Sınıf", profile.class_branch), ("Acil durum kişisi", profile.emergency_name), ("Acil durum telefonu", profile.emergency_phone)]
+        known += [("Sınıf", profile.class_branch), ("Öğrenci numarası", profile.student_number), ("Acil durum kişisi", profile.emergency_name), ("Acil durum telefonu", profile.emergency_phone)]
     add_sheet(book, "Kimlik", ("Bilgi", "Değer"), [row for row in known if row[1]])
     add_sheet(book, "Neden tutuluyor", ("Veri türü", "Tutulan bilgi", "Amaç", "Kim görür", "Hukuki dayanak", "Saklama süresi"), [
         (entry["title"], entry["data"], entry["purpose"], entry["readers"], BASES.get(rule.basis, "Kurum henüz belirlemedi"),

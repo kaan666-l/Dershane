@@ -1,14 +1,16 @@
-"""Bounded in-memory spreadsheet transfer. Never accept credentials or role fields."""
+"""Bounded in-memory spreadsheet reading and the student list download. No credentials and no role fields."""
 import csv
 from io import BytesIO, StringIO
 from zipfile import ZipFile
 
 from fastapi import HTTPException, Response
 from openpyxl import Workbook, load_workbook
-from pydantic import EmailStr, TypeAdapter, ValidationError
 
-HEADER = ("Ad", "Soyad", "E-posta", "Sınıf")
-EMAIL = TypeAdapter(EmailStr)
+COLUMNS = {
+    "first": "Ad", "last": "Soyad", "email": "E-posta", "grade": "Sınıf", "number": "Öğrenci No",
+    "parent_first": "Veli Adı", "parent_last": "Veli Soyadı", "parent_email": "Veli E-postası", "parent_phone": "Veli Telefonu",
+}
+LIST = tuple(COLUMNS.values())[:5]  # The downloaded list leaves the parents out. The empty example has every column.
 MAX_BYTES = 1024 * 1024
 
 
@@ -34,67 +36,25 @@ def sheet_rows(data, strict=True):
         book.close()
 
 
-def parse_students(filename, data):
-    if len(data) > MAX_BYTES:
-        raise HTTPException(413, "Dosya 1 MB sınırını aşıyor.")
-    try:
-        if filename.lower().endswith(".xlsx"):
-            rows = sheet_rows(data)
-        elif filename.lower().endswith(".csv"):
-            stream = StringIO(data.decode("utf-8-sig"), newline="")
-            delimiter = ";" if ";" in stream.readline() else ","
-            stream.seek(0)
-            rows = csv.reader(stream, delimiter=delimiter, strict=True)
-        else:
-            raise HTTPException(415, "Yalnız .xlsx ve UTF-8 .csv dosyaları yüklenebilir.")
-        if tuple(next(rows, ())) != HEADER:
-            raise HTTPException(422, "Başlıklar Ad, Soyad, E-posta, Sınıf sırasıyla olmalı.")
-        result = {}
-        for line, row in enumerate(rows, start=2):
-            if line > 101:
-                raise HTTPException(422, "Bir seferde en fazla 100 satır yükleyin.")
-            if not any(v is not None and str(v).strip() for v in row):
-                continue
-            cells = [str(v).strip() if v is not None else "" for v in row]
-            if len(cells) == 3:
-                cells.append("")
-            if len(cells) != 4 or not all(cells[:3]) or any(len(v) > size or not v.isprintable()
-                                      or v.startswith(("=", "+", "-", "@"))
-                                      for v, size in zip(cells, (100, 100, 320, 20))):
-                raise HTTPException(422, f"{line}. satırda eksik veya geçersiz değer var.")
-            try:
-                email = EMAIL.validate_python(cells[2]).lower()
-            except ValidationError:
-                raise HTTPException(422, f"{line}. satırda e-posta geçersiz.") from None
-            if email in result:
-                raise HTTPException(422, f"{line}. satırda tekrarlanan e-posta var.")
-            result[email] = (cells[0], cells[1], cells[3])
-        if not result:
-            raise HTTPException(422, "Dosyada öğrenci satırı bulunamadı.")
-        return result
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(400, "Dosya okunamadı. Şablonu ve biçimi kontrol edin.") from exc
-
-
 def safe(value):
     """A value that starts like a formula would run when the file is opened."""
     value = (value or "").strip()
     return "'" + value if value.startswith(("=", "+", "-", "@")) else value
 
 
-def export_students(rows, extension):
+def export_students(rows, extension, header=LIST):
     if extension == "csv":
         stream = StringIO(newline="")
         writer = csv.writer(stream, delimiter=";", quoting=csv.QUOTE_ALL)
-        writer.writerow(HEADER)
+        writer.writerow(header)
         writer.writerows([safe(v) for v in row] for row in rows)
         data = stream.getvalue().encode("utf-8-sig")
         mime = "text/csv"
     else:
         book = Workbook()
-        book.active.append(HEADER)
+        book.active.append(header)
+        for column in "ABCDEFGHI"[:len(header)]:
+            book.active.column_dimensions[column].number_format = "@"  # Keeps 0042 and 12-1 as they are typed.
         for row in rows:
             book.active.append([safe(v) for v in row])
         buffer = BytesIO()
