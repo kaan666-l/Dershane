@@ -200,7 +200,7 @@ Yeni imajlar site açıkken derlenir. Veritabanı ve yüklemeler aynı ana ait o
 
 Derleme veya yedek başarısızsa eski `api` yeniden başlar ve şemaya dokunulmaz. Hata "Yedek:" satırından sonra çıktıysa `api` bilerek kapalı kalır. Nedeni çözün veya aşağıdaki geri dönüşe bakın.
 
-Yedekler kişisel veri içerir. Şifreleyip sunucu dışında da saklayın.
+Yedekler kişisel veri içerir. Şifreleyip sunucu dışında da saklayın. Zamanlanmış, şifreli yedek ve geri yükleme provası [recovery.md](recovery.md) içindedir.
 
 ## Geri dönüş
 

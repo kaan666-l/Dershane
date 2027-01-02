@@ -1,12 +1,97 @@
+# Yedek ve kurtarma
+
+Otomatik yedek [backup.py](backup.py) ile alınır. Aşağıdaki numaralı adımlar yedeğin yeni bir ortama nasıl açılacağını anlatır.
+
+## Hedefler
+
+| | Öneri | Neye dayanır |
+|---|---|---|
+| En fazla veri kaybı | 12 saat | Günde üç yedek (03:15, 13:15, 19:15), en uzun ara 10 saat |
+| En fazla kesinti | 4 saat | Yeni sunucuyu hazırlama, yedeği açma, doğrulama ve alan adını yönlendirme |
+| Saklama | 35 gün | Silinen kişinin bilgisi yedeklerde en çok bu kadar kalır. En yeni üç yedek her durumda durur |
+
+Bu değerler **öneridir**. Kurumun sorumlusu kabul etmeden hedef sayılmaz. Günlük kayıp kabul edilmiyorsa yedek sıklığını artırın: site yedek sırasında durmaz.
+
+Ölçüm (02.01.2027, Windows, aynı bilgisayarda iki ayrı PostgreSQL 17 kümesi, sentetik veri): 2.060 kullanıcı, 9.552 satır ve 500 MB dosya 19,8 saniyede yedeklendi, ayrı kümeye 3,3 saniyede geri yüklenip denetlendi. Gerçek sunucudaki süre disk ve ağa bağlıdır, orada yeniden ölçülmeli.
+
+## Otomatik yedek
+
+Her yedek tek bir şifreli dosyadır: veritabanı dökümü, yüklenen dosyalar ve her tablonun satır sayısı ile içerik özeti. Sunucuda yalnız **açık anahtar** durur, sunucuyu ele geçiren kişi eski yedekleri okuyamaz. Yedek bitince diskten geri okunur, özeti tutmazsa yedek sayılmaz.
+
+Gerekenler: Python 3.12 veya üstü, `psql`, `pg_dump` ve `pg_restore` 17, `cryptography` paketi.
+
+```bash
+python3 -m venv /opt/dershane-yedek
+/opt/dershane-yedek/bin/pip install --only-binary=:all: cryptography==50.0.1
+install -m 0644 deploy/backup.py /opt/dershane-yedek/backup.py
+```
+
+1. Anahtar çiftini **sunucuda değil**, kurtarmayı yapacak kişinin bilgisayarında üretin: `python backup.py keys yedek-anahtari`. Sunucuya yalnız `dershane-yedek.pub` gider. `dershane-yedek.key` kaybolursa hiçbir yedek açılamaz, iki ayrı güvenli yerde saklayın.
+2. Uygulamanın `SECRET_KEY`, `FERNET_KEY`, `HMAC_INDEX_KEY` ve `ENCRYPTION_KEY` değerleri yedeğe **girmez**. `runtime.env` dosyasını da aynı biçimde, yedeklerden ayrı bir yerde saklayın. Bu anahtarlar olmadan T.C. kimlik numarası, telefon ve posta parolaları açılamaz.
+3. İki hedef klasör hazırlayın. İkincisi başka bir makinede veya başka bir diskte olmalı (bağlanmış ağ klasörü yeterlidir). Her birine bağlıyken boş bir `dershane-yedek-hedefi` dosyası koyun. Disk bağlı değilse bu dosya görünmez ve yedek yanlış yere yazılmadan hata verir.
+4. Veritabanı parolasını komuta yazmayın. `root` için `0600` izinli bir `.pgpass` kullanın. Rol satır güvenliğini aşabilmeli, yoksa yedek başlamaz.
+
+`/etc/systemd/system/dershane-yedek.service`:
+
+```ini
+[Unit]
+Description=Dershane yedegi
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PGHOST=VERITABANI_SUNUCUSU PGUSER=YONETICI PGDATABASE=VERITABANI PGPASSFILE=/root/.pgpass PGSSLMODE=verify-full
+ExecStart=/opt/dershane-yedek/bin/python /opt/dershane-yedek/backup.py take \
+    --files /var/lib/docker/volumes/dershane_private_uploads/_data \
+    --to /srv/dershane-yedek --to /mnt/ikinci-yer/dershane-yedek \
+    --public /etc/dershane/dershane-yedek.pub --keep-days 35
+```
+
+`/etc/systemd/system/dershane-yedek.timer`:
+
+```ini
+[Timer]
+OnCalendar=*-*-* 03,13,19:15:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl daemon-reload && systemctl enable --now dershane-yedek.timer
+systemctl start dershane-yedek.service && cat /srv/dershane-yedek/status.json
+```
+
+Son durum `status.json` dosyasındadır: son başarılı yedeğin saati, boyutu, süresi ve varsa hata. İçinde kişisel veri yoktur.
+
+## Otomatik geri yükleme provası
+
+Ayda bir ve her büyük güncellemeden sonra, anahtarın bulunduğu bilgisayarda, canlı sunucudan **ayrı** bir PostgreSQL 17 ile çalıştırın:
+
+```bash
+PGHOST=localhost PGUSER=YONETICI PGDATABASE=postgres python backup.py verify --from YEDEK_KLASORU --private dershane-yedek.key
+```
+
+Komut en yeni yedeği açar, geçici bir veritabanına yükler ve siler. Denetledikleri: bütün tabloların satır sayısı ve içerik özeti, sürüm, satır güvenliği, rol yetkileri, giriş işlevleri, kurum seçilmeden kayıt görünmemesi ve kaydı olan dosyaların eksiksizliği. Hepsi `GEÇTİ` olmalı. Canlı sunucuda çalıştırılırsa durur. Yöneticinin adı, canlıdaki tablo sahibiyle aynı olmalı.
+
+Gerçek kurtarmada yedeği boş bir klasöre açın, sonra 2. adımdan devam edin:
+
+```bash
+python backup.py open --from YEDEK_DOSYASI --private dershane-yedek.key --to BOS_KLASOR
+```
+
+`BOS_KLASOR` içinde `db.dump`, `manifest.json` ve `files/` oluşur. Bu yolda 4. adımdaki `SHA256SUMS` ve `counts.txt` karşılaştırmaları yapılmaz, çünkü aynı denetimi `verify` yapar. 6. adımda `private_uploads.tgz` yerine `files/` içeriği birime kopyalanır ve sahibi 10001:10001 yapılır. Klasör açık kişisel veri taşır, iş bitince silin.
+
 # Yedekten kurtarma tatbikatı
 
 Yedeği yalnız **taze ve yalıtılmış** bir ortama geri yükler. Çalışan veritabanının veya yükleme biriminin üzerine yazmaz. Komutlar [README.md](README.md) içindeki kabuk hazırlığını kullanır.
 
 Kurtarma akışı 30.12.2026'da Windows'ta, Docker olmadan, iki taze yerel PostgreSQL 17 kümesi ve sentetik veriyle denendi. Yedek ve geri yükleme ayrıca geçici bir Linux sanal makinesinde Docker ile denendi. Bloklar birebir çalıştırılmadı. Kapsam README'deki "Doğrulanmayanlar" bölümünde yazar.
 
-## 1. Yedek (canlı sunucu)
+## 1. Elle yedek (canlı sunucu)
 
-Veritabanı ve dosyalar aynı ana ait olsun diye `api` yedek süresince durur. `YONETICI` satır güvenliğini aşabilen rol olmalı.
+Otomatik yedek kuruluysa bu adım gerekmez. Veritabanı ve dosyalar aynı ana ait olsun diye `api` yedek süresince durur. `YONETICI` satır güvenliğini aşabilen rol olmalı.
 
 ```powershell
 & {
