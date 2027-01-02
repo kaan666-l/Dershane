@@ -18,6 +18,7 @@ from ..schemas.institution import Rules, preferences
 from ..schemas.study import StudySessionCreate
 from .notification_service import create_notification, dispatch_notification
 from .planning import full_name
+from .staff_scope import require_students
 from .study_assignment import active_users, book, students
 from .study_calendar import check_teacher, openings
 
@@ -108,6 +109,7 @@ async def pending_count(db, tenant):
 
 
 async def submit(db, actor, data):
+    await require_students(db, actor, [data.student_id])
     note = Note(tenant_id=actor.tenant_id, teacher_id=actor.id, student_id=data.student_id, tags=data.tags, body=data.body,
                 class_name=await class_of(db, actor.tenant_id, data.student_id))
     db.add(note)
@@ -122,6 +124,8 @@ async def resubmit(db, actor, note_id, data):
     note = await locked(db, actor.tenant_id, note_id, Note.teacher_id == actor.id)
     if note.status != REVISION:
         raise HTTPException(409, "Yalnız düzeltme istenen not yeniden gönderilebilir.")
+    if data.student_id != note.student_id:
+        await require_students(db, actor, [data.student_id])
     note.class_name = await class_of(db, actor.tenant_id, data.student_id)
     note.student_id, note.tags, note.body = data.student_id, data.tags, data.body
     note.status, note.reason, note.decided_by, note.decided_at = PENDING, None, None, None

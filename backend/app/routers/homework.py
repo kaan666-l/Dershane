@@ -12,7 +12,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Form, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db_session
@@ -22,6 +22,7 @@ from ..models.user import StudentParent, StudentProfile
 from .parent import linked_children, require_child
 from ..services.homework_files import commit_file, download
 from ..models.homework import Homework, HomeworkSubmission, HomeworkStatus
+from ..services.staff_scope import require_students, students_of
 from ..services.notification_service import dispatch_notification, notify
 from ..models.notification import NotificationType
 from ..schemas.responses import PDF, StatusMessage, Timestamp, download as file_docs, errors
@@ -89,6 +90,9 @@ class StudentDeliveryOut(DeliveryOut):
     student_name: str
 
 
+TEACHING = (UserRole.OGRETMEN, UserRole.OGRENCI_KOCU)
+
+
 # --- Endpoint'ler ---
 
 @router.post("/", response_model=HomeworkOut, status_code=status.HTTP_201_CREATED, responses=errors(400, 404))
@@ -111,6 +115,7 @@ async def _create(payload, current_user, db, file=None):
     )
     target_student_ids = set(payload.student_ids or [])
     if target_student_ids:
+        await require_students(db, current_user, target_student_ids)
         valid = await db.scalars(students.where(User.id.in_(target_student_ids)))
         if set(valid) != target_student_ids:
             raise HTTPException(404, "Aktif öğrenci bulunamadı.")
@@ -119,7 +124,9 @@ async def _create(payload, current_user, db, file=None):
             StudentProfile.tenant_id == current_user.tenant_id,
             StudentProfile.is_deleted.is_(False), StudentProfile.classroom_id == payload.classroom_id,
         )
-        target_student_ids.update(await db.scalars(members))
+        members = set(await db.scalars(members))
+        await require_students(db, current_user, members)
+        target_student_ids.update(members)
 
     if not target_student_ids:
         raise HTTPException(
@@ -235,7 +242,7 @@ async def update_homework_submission_status(
     return {"status": "success", "message": "Ödev durumu ve bildirim zinciri güncellendi.", "new_status": submission.status}
 
 
-@router.get("/student/{student_id}", response_model=List[StudentHomeworkStatusOut])
+@router.get("/student/{student_id}", response_model=List[StudentHomeworkStatusOut], responses=errors(404))
 async def get_student_homeworks(
     student_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.VELI, UserRole.MUDUR, UserRole.OGRETMEN,
@@ -246,6 +253,8 @@ async def get_student_homeworks(
         await require_child(db, current_user, student_id)
     if current_user.role == UserRole.OGRENCI and student_id != current_user.id:
         raise HTTPException(403, "Yalnızca kendi ödevlerinizi görebilirsiniz.")
+    if current_user.role in TEACHING:
+        await require_students(db, current_user, [student_id])
 
     stmt = (
         _assignments(current_user).add_columns(Homework)
@@ -275,9 +284,10 @@ async def get_all_homeworks(
     db: AsyncSession = Depends(get_db_session),
 ):
     """
-    Sistemdeki tüm ödevlerin listelendiği genel uç nokta.
+    Müdür bütün ödevleri, personel kendi verdiklerini ve kendi öğrencilerine verilenleri görür.
     """
-    stmt = select(Homework).where(Homework.tenant_id == current_user.tenant_id, Homework.is_deleted.is_(False))
+    stmt = _visible(select(Homework).where(
+        Homework.tenant_id == current_user.tenant_id, Homework.is_deleted.is_(False)), current_user)
     result = await db.execute(stmt.order_by(Homework.created_at.desc()))
     homeworks = result.scalars().all()
     
@@ -301,11 +311,24 @@ async def create_attached_homework(
     return await _create(homework, user, db, file)
 
 
+def _visible(stmt, user):
+    """Kendi verdiği ödev öğrenci sınıf değiştirse de öğretmende kalır."""
+    if user.role not in TEACHING:
+        return stmt
+    given = select(HomeworkSubmission.homework_id).where(
+        HomeworkSubmission.tenant_id == user.tenant_id, HomeworkSubmission.is_deleted.is_(False),
+        HomeworkSubmission.student_id.in_(students_of(user)))
+    return stmt.where(or_(Homework.teacher_id == user.id, Homework.id.in_(given)))
+
+
 def _assignments(user):
-    return select(HomeworkSubmission).join(Homework, Homework.id == HomeworkSubmission.homework_id).where(
+    stmt = select(HomeworkSubmission).join(Homework, Homework.id == HomeworkSubmission.homework_id).where(
         Homework.tenant_id == user.tenant_id, Homework.is_deleted.is_(False),
         HomeworkSubmission.tenant_id == user.tenant_id, HomeworkSubmission.is_deleted.is_(False),
     )
+    if user.role in TEACHING:
+        stmt = stmt.where(or_(Homework.teacher_id == user.id, HomeworkSubmission.student_id.in_(students_of(user))))
+    return stmt
 
 
 async def _homework(db, user, homework_id, *, edit=False):
@@ -322,7 +345,7 @@ async def _homework(db, user, homework_id, *, edit=False):
             HomeworkSubmission.tenant_id == user.tenant_id, HomeworkSubmission.is_deleted.is_(False),
             HomeworkSubmission.homework_id == Homework.id, HomeworkSubmission.student_id.in_(students),
         ).exists())
-    homework = await db.scalar(stmt)
+    homework = await db.scalar(_visible(stmt, user))
     if not homework:
         raise HTTPException(404, "Ödev bulunamadı.")
     return homework

@@ -10,7 +10,7 @@ from sqlalchemy import event, text
 from backend.app.main import app
 from backend.app.services.bulk_exams import bulk_template, lookalikes, match, parse_bulk
 from backend.app.tests.test_attendance_accounts import scope
-from backend.app.tests.test_calendar_portal import portal
+from backend.app.tests.test_calendar_portal import portal, reassign
 from backend.app.tests.test_exam_files import EXAMS, HEADER, csv_file, pdf_with_table, xlsx_file
 
 BULK = EXAMS + "/bulk"
@@ -161,7 +161,7 @@ def test_lookalikes_need_the_same_name_and_class():
 @pytest.mark.asyncio
 async def test_bulk_risk_reads_do_not_grow_with_students(portal):
     api, login, ids, conn = portal
-    assert (await api.patch(f"/users/{ids[4]}/role", json={"role": "OGRENCI_KOCU"})).status_code == 200
+    await reassign(api, ids[4], "OGRENCI_KOCU")
     group = [ids[2], ids[6], ids[7]]
 
     async def save(day, right, choices):
@@ -172,7 +172,7 @@ async def test_bulk_risk_reads_do_not_grow_with_students(portal):
         reads = []
 
         def record(connection, cursor, statement, *_):
-            if statement.lstrip().upper().startswith("SELECT"):
+            if statement.lstrip().upper().startswith(("SELECT", "WITH")):
                 reads.append(statement)
 
         event.listen(conn.sync_connection, "before_cursor_execute", record)

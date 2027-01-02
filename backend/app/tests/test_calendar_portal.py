@@ -36,6 +36,12 @@ async def portal(monkeypatch):
             yield api, login, ids, conn
 
 
+async def reassign(api, person, role, **duty):
+    """Change a role, then give the new duty. A role change drops the earlier one."""
+    assert (await api.patch(f"/users/{person}/role", json=dict(role=role))).status_code == 200
+    assert (await api.put(f"/users/{person}/scope", json=duty or dict(everyone=True))).status_code == 200
+
+
 def interval(day, start="09:00", end="10:00"):
     return dict(start_datetime=f"{day}T{start}:00+03:00", end_datetime=f"{day}T{end}:00+03:00")
 
@@ -380,7 +386,7 @@ async def test_guidance_role_access(portal):
     assert (await api.get(path)).json() == []
     for role in ("REHBERLIKCI", "OGRENCI_KOCU"):
         await login(1)
-        assert (await api.patch("/users/" + ids[4] + "/role", json={"role": role})).status_code == 200
+        await reassign(api, ids[4], role)
         await login(4)
         assert (await api.get(path)).json() == expected
 
@@ -459,7 +465,7 @@ async def test_weekly_lessons_and_linked_children(portal):
 
 async def test_guidance_read_only_student_list(portal):
     api, login, ids, _ = portal
-    assert (await api.patch(f"/users/{ids[4]}/role", json={"role": "REHBERLIKCI"})).status_code == 200
+    await reassign(api, ids[4], "REHBERLIKCI")
     await login(4)
     assert (await api.get("/users/me")).json()["tenant_name"] == "Fixture"
     assert {u["id"] for u in (await api.get("/users/")).json()} == {ids[2], ids[6], ids[7]}
@@ -471,7 +477,7 @@ async def test_guidance_read_only_student_list(portal):
 
 async def test_coach_meeting_and_attendance(portal):
     api, login, ids, conn = portal
-    assert (await api.patch(f"/users/{ids[4]}/role", json={"role": "OGRENCI_KOCU"})).status_code == 200
+    await reassign(api, ids[4], "OGRENCI_KOCU")
     window = dict(teacher_id=ids[4], day_of_week=0, start_time="09:00", end_time="12:00")
     assert (await api.post("/availability/", json=window)).status_code == 201
     await login(4)
@@ -662,7 +668,7 @@ async def test_public_institution_prefix_and_permissions(portal):
 
 async def test_booking_uses_real_slots_and_coach_approval(portal):
     api, login, ids, _ = portal
-    assert (await api.patch(f"/users/{ids[4]}/role", json={"role": "OGRENCI_KOCU"})).status_code == 200
+    await reassign(api, ids[4], "OGRENCI_KOCU")
     day = datetime.now(ISTANBUL).date() + timedelta(days=1)
     while day in official_days(day.year, "public"):
         day += timedelta(days=1)

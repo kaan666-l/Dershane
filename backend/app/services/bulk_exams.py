@@ -16,6 +16,7 @@ from .exam_files import (
     read_details, read_tables, read_topic, section_total, sheet_download, text_rows,
 )
 from .planning import full_name
+from .staff_scope import limit, students_of
 from .study_assignment import active_users, students
 
 MAX_BULK_ROWS = 5000
@@ -137,16 +138,30 @@ def match(entries, roster):
     return result
 
 
-async def read(db, tenant, filename, data):
+def hide(entries, indistinct, allowed):
+    """Names are matched against the whole institution, so a namesake elsewhere still makes a result ambiguous.
+
+    Only the actor's own students are named in the answer.
+    """
+    for entry in entries:
+        shown = [candidate for candidate in entry["candidates"] if candidate["id"] in allowed]
+        entry.update(candidates=shown, status=entry["status"] if shown else "missing")
+    return [student for student in indistinct if student in allowed]
+
+
+async def read(db, actor, filename, data):
     """Parse and match. The digest covers the file and the matches, so any change after the preview is noticed."""
+    tenant = actor.tenant_id
     entries, title, exam_date = await run_in_threadpool(parse_bulk, filename, data)
     roster = (await db.execute(students(tenant).order_by(User.first_name, User.last_name, User.id))).all()
-    entries = match(entries, roster)
+    entries, indistinct = match(entries, roster), lookalikes(roster)
+    if actor.role != UserRole.MUDUR:
+        indistinct = hide(entries, indistinct, set(await db.scalars(students_of(actor))))
     state = [[entry["status"], sorted(str(c["id"]) for c in entry["candidates"])] for entry in entries]
     digest = sha256(data + json.dumps(state).encode()).hexdigest()
     rules = Rules(**(await preferences(db, tenant)).get("rules", {}))
     return dict(title=title, exam_date=exam_date, divisor=rules.divisor, digest=digest, entries=entries,
-                indistinct=lookalikes(roster)), rules
+                indistinct=indistinct), rules
 
 
 def chosen(entries, choices, indistinct):
@@ -172,16 +187,17 @@ def chosen(entries, choices, indistinct):
     return result
 
 
-async def save(db, tenant, filename, data, form):
-    preview, rules = await read(db, tenant, filename, data)
+async def save(db, actor, filename, data, form):
+    tenant = actor.tenant_id
+    preview, rules = await read(db, actor, filename, data)
     if preview["digest"] != form.digest:
         raise HTTPException(409, "Dosya veya öğrenci listesi önizlemeden sonra değişti. Belgeyi yeniden okutun.")
     results = chosen(preview["entries"], form.choices, set(preview["indistinct"]))
     # Tek öğrenci kaydı da aynı satırı kilitler. Sabit sıra iki toplu kaydın birbirini kilitlemesini önler.
-    locked = (await db.execute(select(User.id, User.first_name, User.last_name).where(
-        *active_users(tenant, UserRole.OGRENCI), User.id.in_(results)).order_by(User.id).with_for_update())).all()
+    locked = (await db.execute(limit(select(User.id, User.first_name, User.last_name).where(
+        *active_users(tenant, UserRole.OGRENCI), User.id.in_(results)), actor, User.id).order_by(User.id).with_for_update())).all()
     if len(locked) != len(results):
-        raise HTTPException(409, "Seçilen öğrencilerden biri artık aktif değil. Belgeyi yeniden okutun.")
+        raise HTTPException(409, "Seçilen öğrencilerden biri artık listenizde değil. Belgeyi yeniden okutun.")
     stored = set(await db.scalars(select(PracticeExam.student_id).where(
         PracticeExam.tenant_id == tenant, PracticeExam.student_id.in_(results),
         PracticeExam.exam_date == form.exam_date, PracticeExam.title == form.title)))

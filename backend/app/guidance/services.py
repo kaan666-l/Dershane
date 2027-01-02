@@ -2,8 +2,9 @@ from collections import defaultdict
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from ..models import Tenant, User, UserRole
+from ..models import Tenant
 from ..services.notification_service import notify
+from ..services.staff_scope import advisers
 from ..schemas.institution import Rules
 from .models import PracticeExam, RiskLevel, StudentRiskLog
 
@@ -51,9 +52,7 @@ class GuidanceService:
         risks = [risk for risk in risks if risk[0].id not in logged]
         if not risks:
             return
-        recipients = (await db.scalars(select(User.id).where(
-            User.tenant_id == tenant_id, User.is_deleted.is_(False), User.is_active.is_(True),
-            User.role.in_([UserRole.REHBERLIKCI, UserRole.OGRENCI_KOCU])))).all()
+        recipients = await advisers(db, tenant_id, [latest.student_id for latest, *_ in risks])
         # The session keeps only weak references. Holding the tenant here lets every notify() below
         # find it, with its event preferences, in the identity map instead of reading it again.
         tenant = await db.get(Tenant, tenant_id)
@@ -64,5 +63,5 @@ class GuidanceService:
                 reason=f"{latest.title} · Net oranı önceki iki sınavın ortalamasına göre %{drop:.1f} düştü "
                        f"(%{previous:.1f} → %{latest.percent:.1f}).",
             ))
-            await notify(db, tenant.id, "risk",recipients, "Başarı düşüşü uyarısı",
+            await notify(db, tenant.id, "risk", recipients[latest.student_id], "Başarı düşüşü uyarısı",
                          f"{latest.title} için rehberlik ekranında yeni bir kayıt var.", reference=latest.id)

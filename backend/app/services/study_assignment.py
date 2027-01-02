@@ -12,6 +12,7 @@ from ..models.etut import StudySession as Session, StudySessionStudent as Member
 from ..models.user import StudentProfile
 from ..schemas.study import StudyAssignment, StudySessionCreate
 from .attendance import member_join, participant_id
+from .staff_scope import advisers, limit, require_students
 from .study_calendar import ISTANBUL, require_available, lesson_conflict
 
 from ..schemas.institution import Rules, preferences
@@ -41,7 +42,7 @@ async def options(db, actor):
         Classroom.tenant_id == tenant, Classroom.is_deleted.is_(False))
     return {
         "teachers": (await db.execute(teachers.order_by(User.first_name))).mappings().all(),
-        "students": (await db.execute(students(tenant).order_by(User.first_name, User.last_name))).mappings().all(),
+        "students": (await db.execute(limit(students(tenant), actor, User.id).order_by(User.first_name, User.last_name))).mappings().all(),
         "rooms": (await db.execute(rooms.order_by(Classroom.name))).mappings().all(),
     }
 
@@ -125,9 +126,15 @@ async def book(db, tenant, student_id, payload: StudySessionCreate):
         await db.flush()
     except IntegrityError as exc:
         raise HTTPException(400, "Bu zaman aralığı doldu. Lütfen farklı bir saat deneyin.") from exc
-    for coach in (await db.scalars(select(User.id).where(*active_users(tenant, UserRole.OGRENCI_KOCU)))).all():
+    coaches = (await advisers(db, tenant, [student_id], [UserRole.OGRENCI_KOCU]))[student_id]
+    for coach in coaches:
         await create_notification(db, tenant, coach, "Onay Bekleyen Yeni Etüt",
                                   "Yeni bir etüt talebi var. Etüt onayınızı bekliyor.", NotificationType.SESSION_BOOKED)
+    # Koçu olmayan öğrencinin talebini kimse onaylayamaz. Müdür öğrenciyi bir koça verince talep o koça görünür.
+    for manager in [] if coaches else (await db.scalars(select(User.id).where(*active_users(tenant, UserRole.MUDUR)))).all():
+        await create_notification(db, tenant, manager, "Etüt talebi koç bekliyor",
+                                  "Etüt isteyen bir öğrencinin sorumlu koçu yok. Öğretmenler sayfasında bir koçun "
+                                  "sorumluluğuna ekleyin, talep o koçun onayına düşer.", NotificationType.SESSION_BOOKED)
     return session
 
 
@@ -151,6 +158,7 @@ async def assign(db, actor, payload: StudyAssignment):
         ids = (await db.scalars(query.order_by(User.id).limit(501))).all()
     if not ids or len(ids) > 500:
         raise HTTPException(422, "Sınıfta 1–500 aktif öğrenci olmalı.")
+    await require_students(db, actor, ids)
     await validate_slot(db, tenant, payload, ids, coaching=coaching)
     session = Session(
         is_coaching=coaching,

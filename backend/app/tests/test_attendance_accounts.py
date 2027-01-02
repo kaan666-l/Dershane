@@ -57,6 +57,9 @@ async def account_fixture(monkeypatch):
             INSERT INTO public.student_parents(id, tenant_id, student_id, parent_id)
             VALUES (:id, :tenant, :student, :parent)
         """), dict(id=uuid4(), tenant=home, student=ids[2], parent=ids[3]))
+        # The teachers here are responsible for the whole institution. test_staff_scope.py covers narrower duties.
+        await conn.execute(text("INSERT INTO public.staff_scopes(tenant_id, staff_id, everyone) VALUES (:tenant, :staff, true)"),
+                           [dict(tenant=home, staff=ids[index]) for index in (0, 4)])
         await scope(conn, None)
         app.state.limiter.reset()
         try:

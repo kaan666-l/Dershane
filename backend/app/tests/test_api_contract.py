@@ -15,7 +15,7 @@ from backend.app.main import app
 from backend.app.routers import auth
 from backend.app.schemas.responses import CSV, PDF, XLSX, InvalidRequest, Problem, Timestamp
 from backend.app.services.study_calendar import ISTANBUL
-from backend.app.tests.test_calendar_portal import interval, pdf_file, pdf_store, portal
+from backend.app.tests.test_calendar_portal import interval, pdf_file, pdf_store, portal, reassign
 from backend.app.tests.test_manager_calendar import add_room, assign, open_day
 
 FINANCE = "/api/v1/finance"
@@ -23,7 +23,7 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 131
+OPERATIONS = 133
 EMPTY = {
     ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
     ("post", "/auth/second-step/disable"), ("delete", "/users/{user_id}/second-step"),
@@ -246,7 +246,7 @@ async def test_calendar_bodies_are_unchanged(portal, same):
     assert (await api.post("/study-sessions/book", json=booking)).status_code == 201
 
     await login(1)
-    assert (await api.patch(f"/users/{ids[4]}/role", json={"role": "OGRENCI_KOCU"})).status_code == 200
+    await reassign(api, ids[4], "OGRENCI_KOCU")
     overview = await same(api, "GET", "/dashboard/")
     assert overview["updated_at"].endswith("+03:00") and len(overview["trend"]) == 7
     assert overview["pending"]["latest"][0]["created_at"].endswith("+00:00")
@@ -443,7 +443,7 @@ async def test_refusals_use_documented_codes(portal):
     await refused(404, "PUT", "/teacher-notes/{note_id}/text", json=dict(note, version=1))
     await refused(404, "POST", "/teacher-notes/{note_id}/approve", json=dict(version=1))
     await refused(404, "POST", "/teacher-notes/{note_id}/return", json=dict(version=1, reason="Eksik"))
-    assert (await api.patch(f"/users/{ids[4]}/role", json={"role": "OGRENCI_KOCU"})).status_code == 200
+    await reassign(api, ids[4], "OGRENCI_KOCU")
 
     await login(0)
     await refused(404, "POST", "/teacher-notes/", json=dict(note, student_id=ids[1]))

@@ -17,6 +17,7 @@ import { today } from './services/calendarLayout';
 import { linksFor } from './services/navigation';
 import { plainReason, reasonOf } from './services/schoolLanguage';
 import { readToken } from './services/session';
+import { limitedRoles } from './services/staffScope';
 
 // Sayfalar ilk açıldıklarında indirilir. Giriş ekranı ve menü ilk yüklemede hazırdır.
 const AttendanceHistory = lazy(() => import('./pages/AttendanceHistory'));
@@ -34,12 +35,15 @@ const Profile = lazy(() => import('./pages/Workspace').then(page => ({ default: 
 const Risks = lazy(() => import('./pages/Workspace').then(page => ({ default: page.Risks })));
 const StudentHomeworks = lazy(() => import('./pages/Homework').then(page => ({ default: page.StudentHomeworks })));
 const RequiredSecondStep = lazy(() => import('./pages/SecondStep').then(page => ({ default: page.RequiredSecondStep })));
+const StaffScope = lazy(() => import('./pages/StaffScope'));
 const StudentTransfer = lazy(() => import('./pages/StudentTransfer'));
 const StudyAssignment = lazy(() => import('./pages/StudyAssignment'));
 const StudyAttendance = lazy(() => import('./pages/StudyAttendance'));
 const StudyCalendar = lazy(() => import('./pages/StudyCalendar'));
 const TeacherNotes = lazy(() => import('./pages/TeacherNotes'));
 const Weekly = lazy(() => import('./pages/Weekly'));
+
+const noStudents = teacher => 'Size atanmış öğrenci yok. Müdürünüz ' + (teacher ? 'sizi ders programına ekleyebilir veya ' : '') + 'Öğretmenler sayfasından öğrenci verebilir.';
 
 const roleNames = {
   MUDUR: 'müdür', OGRETMEN: 'öğretmen', OGRENCI: 'öğrenci', VELI: 'veli',
@@ -338,6 +342,8 @@ function Panel({ me, updateMe, toast, setToast }) {
   const [newStaffBranch, setNewStaffBranch] = useState('');
   const [staffErrors, setStaffErrors] = useState({});
   const [staffSaving, setStaffSaving] = useState(false);
+  const [staffVersion, refreshStaff] = useState(0);
+  const [scopeFor, setScopeFor] = useState(null);
 
   useEffect(() => {
     localStorage.setItem('theme', darkMode ? 'dark' : 'light');
@@ -375,6 +381,7 @@ function Panel({ me, updateMe, toast, setToast }) {
   useEffect(() => {
     if (!isMudur) return;
     let failed = false;
+    let stale = false;
 
     const rolesToFetch = [
       { queryRole: 'OGRETMEN', label: 'öğretmen' },
@@ -399,6 +406,7 @@ function Panel({ me, updateMe, toast, setToast }) {
       )
     )
       .then((results) => {
+        if (stale) return;
         const mergedMap = new Map();
 
         results.flat().forEach((u) => {
@@ -429,6 +437,7 @@ function Panel({ me, updateMe, toast, setToast }) {
               roles: Array.from(new Set(incomingRoles)),
               branch: u.branch || '',
               secondStep: u.second_step,
+              scope: u.scope,
             });
           }
         });
@@ -443,7 +452,8 @@ function Panel({ me, updateMe, toast, setToast }) {
         setStaffError('Personel listesi alınamadı. Sayfayı yenileyin.');
       })
       .finally(() => setStaffLoading(false));
-  }, [isMudur]);
+    return () => { stale = true; };
+  }, [isMudur, staffVersion]);
 
   useEffect(() => {
     if (!isMudur && !isTeacher) return;
@@ -695,8 +705,9 @@ function Panel({ me, updateMe, toast, setToast }) {
         }
         const nextRoles = [roleNames[updatedUser.role]];
         setStaffList((prev) =>
-          prev.map((st) => (st.id === staffId ? { ...st, roles: nextRoles } : st))
+          prev.map((st) => (st.id === staffId ? { ...st, roles: nextRoles, scope: null } : st))
         );
+        refreshStaff(v => v + 1);
       } else {
         const { detail } = await response.json().catch(() => ({}));
         return 'Rol güncellenemedi. ' + plainReason(detail, response.status, 'Listeyi yenileyip tekrar deneyin.');
@@ -747,24 +758,24 @@ function Panel({ me, updateMe, toast, setToast }) {
         const mappedRole = roleMap[created.role] || roleMap[newStaffRole] || 'öğretmen';
         const fullName = `${created.first_name || cleanFirst} ${created.last_name || cleanLast}`.trim();
 
-        setStaffList((prev) => [
-          {
-            id: created.id,
-            name: created.branch ? `${fullName} (${created.branch})` : fullName,
-            email: created.email || newStaffEmail.trim(),
-            active: created.is_active,
-            roles: [mappedRole],
-            branch: created.branch || '',
-          },
-          ...prev,
-        ]);
+        const added = {
+          id: created.id,
+          name: created.branch ? `${fullName} (${created.branch})` : fullName,
+          email: created.email || newStaffEmail.trim(),
+          active: created.is_active,
+          roles: [mappedRole],
+          branch: created.branch || '',
+          scope: limitedRoles.includes(mappedRole) ? { everyone: false, students: 0 } : null,
+        };
+        setStaffList((prev) => [added, ...prev]);
 
         setNewStaffFirstName('');
         setNewStaffLastName('');
         setNewStaffEmail('');
         setNewStaffPassword('');
         setNewStaffBranch('');
-        notify('Personel kaydedildi.');
+        notify('Personel kaydedildi.' + (added.scope ? ' Sorumlu olduğu öğrencileri seçin.' : ''));
+        if (added.scope) setScopeFor(added);
       } else {
         const { detail } = await response.json().catch(() => ({}));
         const rejected = rejectedFields(detail, staffMessages);
@@ -813,7 +824,12 @@ function Panel({ me, updateMe, toast, setToast }) {
 
   // Aramadan veya günlük durumdan gelen seçim, sayfa açıldıktan sonra uygulanır.
   const go = (tab, then) => {
-    const open = () => { openTab(tab); then?.(); };
+    const open = () => {
+      openTab(tab);
+      // Ders programı değişince personelin gördüğü öğrenci sayısı da değişir.
+      if (tab === 'staff') refreshStaff(v => v + 1);
+      then?.();
+    };
     if (unsaved.current && tab !== activeTab) askToLeave('Bu sayfadan çıkarsanız değişiklikler silinir.', open);
     else open();
   };
@@ -1116,6 +1132,7 @@ function Panel({ me, updateMe, toast, setToast }) {
               </button>)}
             </div>
             {(studentError || hwError || scheduleError) && <p role="alert">{studentError || hwError || scheduleError}</p>}
+            {!studentsLoading && !studentError && !students.length && <p role="status" className="rounded-control border border-line bg-surface p-4 text-sm">{noStudents(isTeacher)}</p>}
             {!isTeacher && <PageBoundary section><Risks students={students} /></PageBoundary>}
             {flowReady && <section className="space-y-3">
               <h2 className="font-bold text-lg">Bugünün akışı</h2>
@@ -1181,7 +1198,7 @@ function Panel({ me, updateMe, toast, setToast }) {
             </EmptyState> : <DataTable label="Öğrenci listesi" rows={students} loading={studentsLoading && !students.length}
               searchLabel="Öğrenci ara" searchHelp="Ad, sınıf veya telefon yazın."
               searchText={s => [s.name, s.grade, s.phone, s.phone.replace(/\D/g, '')].join(' ')}
-              emptyText={isMudur ? 'Yukarıdaki formla veya toplu aktarımla ilk öğrenciyi ekleyin.' : 'Kurum öğrenci eklediğinde burada listelenir.'}
+              emptyText={isMudur ? 'Yukarıdaki formla veya toplu aktarımla ilk öğrenciyi ekleyin.' : noStudents(isTeacher)}
               filters={[
                 { key: 'grade', label: 'Sınıf / Şube', value: s => s.grade === '—' ? 'Belirtilmemiş' : s.grade },
                 { key: 'status', label: 'Durum', value: s => s.status, options: ['Aktif', 'Pasif'] },
@@ -1337,16 +1354,22 @@ function Panel({ me, updateMe, toast, setToast }) {
                 { key: 'email', label: 'E-posta', value: st => st.email === '-' ? null : st.email },
                 { key: 'roles', label: 'Rol', className: 'whitespace-nowrap', value: st => st.roles.join(', '),
                   render: st => <span className="flex flex-wrap gap-1 max-md:justify-end">{st.roles.map(r => <Badge key={r}>{r}</Badge>)}</span> },
+                { key: 'scope', label: 'Sorumlu olduğu öğrenci', className: 'whitespace-nowrap tabular-nums', value: st => st.scope?.students ?? null,
+                  render: st => !st.scope ? '—' : st.scope.everyone ? <Badge tone="warn">Bütün kurum</Badge>
+                    : st.scope.students ? st.scope.students + ' öğrenci' : <Badge tone="warn">Atanmadı</Badge> },
                 ...(staffList.some(st => st.secondStep && st.id !== me.id) ? [{ key: 'secondStep', label: 'İki adımlı doğrulama', className: 'whitespace-nowrap',
                   value: st => st.secondStep ? 'Açık' : 'Kapalı',
                   render: st => st.secondStep && st.id !== me.id
                     ? <Button aria-label={'İki adımlı doğrulamayı sıfırla · ' + st.name} onClick={() => askSecondStepReset(st)}>Sıfırla</Button>
                     : st.secondStep ? 'Açık' : 'Kapalı' }] : []),
                 { key: 'actions', label: 'İşlemler', className: 'whitespace-nowrap',
-                  render: st => <Button aria-label={'Rolleri Düzenle · ' + st.name} onClick={() => {
-                    const current = Object.keys(roleNames).find(role => st.roles.includes(roleNames[role]));
-                    setSelectedStaffForRoles({ id: st.id, name: st.name, current, role: current });
-                  }}>Rolleri Düzenle</Button> },
+                  render: st => <span className="inline-flex flex-wrap justify-end gap-2">
+                    {st.scope && <Button aria-label={'Öğrencileri seç · ' + st.name} onClick={() => setScopeFor(st)}>Öğrencileri seç</Button>}
+                    <Button aria-label={'Rolleri Düzenle · ' + st.name} onClick={() => {
+                      const current = Object.keys(roleNames).find(role => st.roles.includes(roleNames[role]));
+                      setSelectedStaffForRoles({ ...st, current, role: current });
+                    }}>Rolleri Düzenle</Button>
+                  </span> },
               ]} />}
           </div>
         )}
@@ -1365,8 +1388,19 @@ function Panel({ me, updateMe, toast, setToast }) {
           </dl>
         </Modal>}
 
+        {scopeFor && <PageBoundary section><StaffScope person={scopeFor} onClose={() => setScopeFor(null)} onSaved={() => {
+          setScopeFor(null);
+          refreshStaff(v => v + 1);
+          notify('Sorumluluk kaydedildi.');
+        }} /></PageBoundary>}
+
         {selectedStaffForRoles && <ConfirmDialog title={selectedStaffForRoles.name + ' - Rolü Düzenle'} confirmLabel="Rolü kaydet"
-          onConfirm={() => changeRole(selectedStaffForRoles)} onDone={() => notify('Rol güncellendi.')}
+          onConfirm={() => changeRole(selectedStaffForRoles)} onDone={() => {
+            const role = roleNames[selectedStaffForRoles.role];
+            const limited = limitedRoles.includes(role);
+            notify('Rol güncellendi.' + (limited ? ' Sorumlu olduğu öğrencileri seçin.' : ''));
+            if (limited) setScopeFor({ ...selectedStaffForRoles, roles: [role] });
+          }}
           onClose={() => setSelectedStaffForRoles(null)}>
           <div role="radiogroup" aria-label="Rol" className="space-y-2">
             {Object.entries(roleNames).map(([role, name]) => <label key={role}

@@ -10,16 +10,14 @@ from ..schemas.institution import Rules
 from .notification_service import notify
 from ..models.classroom import Classroom
 from ..models.user import StudentProfile
-from ..models.etut import StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member
+from ..models.etut import (
+    StudySession as Session, StudySessionStatus as State, StudySessionStudent as Member, member_join, participant_id,
+)
 from ..schemas.attendance import AttendanceItem, AttendanceRow
+from .staff_scope import advisers
 from .study_calendar import ISTANBUL, conflicts, require_available, slot
 
 LEGACY = {State.COMPLETED: "present", State.ABSENT: "absent"}
-
-
-member_join = and_(Session.tenant_id == Member.tenant_id, Session.id == Member.session_id,
-                   Session.student_id.is_(None))
-participant_id = func.coalesce(Session.student_id, Member.student_id)
 
 
 def roster_query(actor: User):
@@ -160,8 +158,9 @@ async def notify_absences(db, tenant_id, absences):
                 Session.student_id.is_not(None) & ((Session.attendance_status == "absent") |
                 (Session.attendance_status.is_(None) & (Session.status == State.ABSENT))))))
         if count - len(sessions) < threshold <= count:
-            staff = await db.scalars(select(User.id).where(
+            managers = await db.scalars(select(User.id).where(
                 User.tenant_id == tenant_id, User.is_active.is_(True), User.is_deleted.is_(False),
-                User.role.in_([UserRole.MUDUR, UserRole.REHBERLIKCI, UserRole.OGRENCI_KOCU])))
+                User.role == UserRole.MUDUR))
+            staff = {*managers, *(await advisers(db, tenant_id, [student]))[student]}
             await notify(db, tenant_id, "absence", staff, "Devamsızlık sınırına ulaşıldı",
                          f"{name} için {count} yok kaydı var.", reference=student)

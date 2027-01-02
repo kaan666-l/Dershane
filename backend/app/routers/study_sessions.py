@@ -30,6 +30,7 @@ from ..schemas.study import (
 )
 
 from ..services import attendance, planning, study_assignment
+from ..services.staff_scope import limit, require_students
 from ..services.study_calendar import require_available
 from ..schemas.attendance import AttendanceInput, AttendanceItem, AttendanceRow
 from ..services.notification_service import create_notification
@@ -68,7 +69,7 @@ async def pending_requests(
     actor: User = Depends(require_roles([UserRole.OGRENCI_KOCU])),
     db: AsyncSession = Depends(get_db_session),
 ):
-    query = study_assignment.pending_query(actor.tenant_id).order_by(StudySession.start_datetime)
+    query = limit(study_assignment.pending_query(actor.tenant_id), actor, StudySession.student_id).order_by(StudySession.start_datetime)
     return (await db.execute(query)).mappings().all()
 
 
@@ -122,6 +123,8 @@ async def approve_study_session(
     
     if study_session is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Etüt seansı bulunamadı.")
+    if study_session.student_id:
+        await require_students(db, current_user, [study_session.student_id])
 
     if study_session.status != StudySessionStatus.PENDING:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Bu etüt şu an onaylanamaz. Mevcut durum: {study_session.status}")

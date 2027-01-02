@@ -17,7 +17,7 @@ from backend.app.schemas.teacher_note import NoteVersion
 from backend.app.services import finance_reminders, notification_service, teacher_notes
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
-from backend.app.tests.test_calendar_portal import portal
+from backend.app.tests.test_calendar_portal import portal, reassign
 
 pytestmark = pytest.mark.asyncio
 BASE = "/teacher-notes"
@@ -204,7 +204,7 @@ async def test_roles_tenants_and_recipients(portal, pushes):
     await refused(teacher_calls + parent_calls)
     for role in ("REHBERLIKCI", "OGRENCI_KOCU"):
         await switch(1)
-        assert (await api.patch(f"/users/{ids[4]}/role", json={"role": role})).status_code == 200
+        await reassign(api, ids[4], role)
         await switch(4)
         await refused(manager_calls + teacher_calls + parent_calls)
     await switch(5)
@@ -236,7 +236,7 @@ async def test_roles_tenants_and_recipients(portal, pushes):
 async def test_study_request_uses_the_booking_flow(portal, pushes):
     api, login, ids, _ = portal
     switch = as_user(login)
-    assert (await api.patch(f"/users/{ids[4]}/role", json={"role": "OGRENCI_KOCU"})).status_code == 200
+    await reassign(api, ids[4], "OGRENCI_KOCU")
     day = datetime.now(ISTANBUL).date() + timedelta(days=1)
     while day in official_days(day.year, "public"):
         day += timedelta(days=1)

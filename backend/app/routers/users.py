@@ -24,8 +24,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.audit import AuditLog, NOTICE, NOTICE_VERSION, record
 from ..core.config import APP_TZ
 from ..schemas.institution import current_policy
+from ..schemas.staff_scope import ScopeInput, ScopeOut, ScopeSummary
 from ..schemas.responses import CSV, Message, Timestamp, XLSX, download as file_docs, errors
-from ..services import second_step
+from ..services import second_step, staff_scope
 from ..services.account_grants import close_sessions
 from ..services.institution import logo_key
 from ..database import get_db_session
@@ -58,6 +59,7 @@ class UserOut(BaseModel):
     class_branch: Optional[str] = None
     classroom_id: Optional[uuid.UUID] = None
     second_step: bool | None = None     # Yalnız müdürün listesinde dolu gelir.
+    scope: ScopeSummary | None = None   # Yalnız müdürün listesinde, öğretmen, rehberlik ve koç için dolu gelir.
 
 
 class MyProfile(UserOut):
@@ -118,7 +120,7 @@ async def list_users(
     db: AsyncSession = Depends(get_db_session),
 ):
     """
-    Kurumdaki aktif kullanıcıları listeler. İsteğe bağlı rol (role) ile filtreleme yapılabilir.
+    Müdür kurumdaki kullanıcıları, diğer personel yalnız sorumlu olduğu öğrencileri listeler.
     """
     return await list_directory(db, current_user, role)
 
@@ -246,7 +248,7 @@ AUDIT_ROLES = {"OGRENCI": "Öğrenci", "VELI": "Veli", "MUDUR": "Müdür",
 def audit_title(path):
     for key, title in (
         ("/auth/login", "Hesaba giriş"), ("/auth/sessions", "Cihaz oturumunu kapatma"),
-        ("second-step", "İki adımlı doğrulama"), ("reset-password", "Şifre yenileme"),
+        ("second-step", "İki adımlı doğrulama"), ("/scope", "Personel sorumluluğu"), ("reset-password", "Şifre yenileme"),
         ("students/export", "Öğrenci listesini indirme"), ("students/import", "Öğrenci listesi yükleme"),
         ("reactivate", "Hesabı yeniden açma"), ("manual-pay", "Taksit tahsilatı"),
         ("teacher-notes", "Öğretmen notu"), ("my-exams", "Kişisel deneme"), ("/exams/bulk", "Toplu deneme belgesi"),
@@ -445,6 +447,25 @@ async def reset_second_step(
     await close_sessions(db, person)
 
 
+@router.get("/{user_id}/scope", response_model=ScopeOut, responses=errors(404, 409))
+async def get_scope(
+    user_id: uuid.UUID,
+    current_user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Personelin sorumlu olduğu sınıf ve öğrenciler."""
+    return await staff_scope.read(db, current_user.tenant_id, user_id)
+
+
+@router.put("/{user_id}/scope", response_model=ScopeOut, responses=errors(404, 409))
+async def save_scope(
+    user_id: uuid.UUID, data: ScopeInput,
+    current_user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    return await staff_scope.replace(db, current_user.tenant_id, user_id, data)
+
+
 async def set_student_active(db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, active: bool):
     student = await db.scalar(select(User).where(
         User.id == user_id, User.tenant_id == tenant_id, User.is_deleted.is_(False),
@@ -476,7 +497,7 @@ async def update_user_role(
             User.id == user_id,
             User.tenant_id == current_user.tenant_id,
             User.is_deleted == False,
-        )
+        ).with_for_update()
     )
     target_user = result.scalar_one_or_none()
     if not target_user:
@@ -485,6 +506,9 @@ async def update_user_role(
             detail="Kullanıcı bulunamadı.",
         )
 
+    if target_user.role != payload.role:
+        # Eski görevin sorumluluğu yeni role taşınmaz. Müdür yeniden belirler.
+        await staff_scope.clear(db, current_user.tenant_id, user_id)
     target_user.role = payload.role
     db.add(target_user)
 
@@ -519,6 +543,7 @@ async def link_parent_to_student(
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.REHBERLIKCI])),
     db: AsyncSession = Depends(get_db_session),
 ):
+    await staff_scope.require_students(db, current_user, [request.student_id])
     student = await db.scalar(select(User).where(
         User.id == request.student_id, User.tenant_id == current_user.tenant_id,
         User.is_active.is_(True), User.is_deleted.is_(False),

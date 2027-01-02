@@ -23,11 +23,14 @@ from backend.app.finance.router import manual_pay_installment
 from backend.app.finance.schemas import ManualPaymentRequest
 from backend.app.models import Tenant, User, UserRole
 from backend.app.models.classroom import Classroom
+from backend.app.models.staff_scope import StaffScope
 from backend.app.models.user import StudentProfile
 from backend.app.routers.class_schedules import LessonInput, add_lesson
 from backend.app.routers.study_sessions import book_study_session
+from backend.app.routers.users import UserRoleUpdate, update_user_role
+from backend.app.schemas.staff_scope import ScopeInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
-from backend.app.services import account_grants, second_step, study_assignment
+from backend.app.services import account_grants, second_step, staff_scope, study_assignment
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -38,7 +41,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("notifications", "account_grants", "second_factors", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("notifications", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -133,6 +136,7 @@ async def world():
         await db.flush()
         db.add_all(StudentProfile(user_id=keys[name], tenant_id=tenant, classroom_id=keys["home"])
                    for name in ("pupil", "classmate"))
+        db.add_all(StaffScope(tenant_id=tenant, staff_id=keys[name], everyone=True) for name in ("teacher", "teacher2", "coach"))
         db.add(Contract(id=keys["contract"], tenant_id=tenant, student_id=keys["pupil"], total_amount=1,
                         installment_count=1))
         await db.flush()
@@ -332,3 +336,27 @@ async def test_booking_does_not_wait_for_a_busy_coach(world):
         (keys["coach"], keys["pupil"], True, "CONFIRMED"), (keys["teacher"], keys["outsider"], False, "PENDING")}
     assert await world.rows(f"SELECT title FROM notifications WHERE user_id = '{keys['coach']}'") == [
         ("Onay Bekleyen Yeni Etüt",)]
+
+
+def duty(world, **targets):
+    async def work(db):
+        await staff_scope.replace(db, world.keys["t"], world.keys["teacher"], ScopeInput(**targets))
+    return work
+
+
+async def test_two_managers_saving_a_duty_never_mix(world):
+    """The second save waits and replaces the first as a whole."""
+    waited, *outcomes = await world.race(
+        duty(world, student_ids={world.keys["pupil"]}, class_branches={"12-A"}), duty(world, student_ids={world.keys["classmate"]}))
+    assert waited and outcomes == [(200, ""), (200, "")]
+    assert await world.rows(f"SELECT student_id, class_branch, everyone FROM staff_scopes WHERE staff_id = '{world.keys['teacher']}'") == [
+        (world.keys["classmate"], None, False)]
+
+
+async def test_a_duty_is_never_saved_for_a_role_that_just_changed(world):
+    async def demote(db):
+        await update_user_role(world.keys["teacher"], UserRoleUpdate(role=UserRole.VELI), person(world, "manager"), db)
+
+    waited, winner, loser = await world.race(demote, duty(world, everyone=True))
+    assert waited and winner[0] == 200 and loser[0] == 409
+    assert await world.rows(f"SELECT 1 FROM staff_scopes WHERE staff_id = '{world.keys['teacher']}'") == []

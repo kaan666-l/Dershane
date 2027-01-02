@@ -25,7 +25,7 @@ async def exercise_attendance():
     test_engine = create_async_engine(engine.url, poolclass=NullPool)
     async with test_engine.connect() as conn:
         for table in ("users", "classrooms", "student_profiles", "study_sessions", "study_session_students",
-                      "teacher_leaves", "tenant_holidays", "teacher_availabilities"):
+                      "teacher_leaves", "tenant_holidays", "teacher_availabilities", "staff_scopes", "class_schedules"):
             await conn.execute(text(
                 f"CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)"
             ))
@@ -67,6 +67,8 @@ async def exercise_attendance():
             (id, tenant_id, first_name, last_name, email, password_hash, role, is_active)
             VALUES (:teacher, :tenant, 'Test', 'Öğretmen', 'teacher@example.invalid', '-', 'OGRETMEN', true)
         """), dict(teacher=actor.id, tenant=actor.tenant_id))
+        await conn.execute(text("INSERT INTO pg_temp.staff_scopes (tenant_id, staff_id, everyone) VALUES (:tenant, :teacher, true)"),
+                           dict(teacher=actor.id, tenant=actor.tenant_id))
         room_id = uuid4()
         await conn.execute(text("""
             INSERT INTO pg_temp.classrooms (id, tenant_id, name, capacity, grade_level)

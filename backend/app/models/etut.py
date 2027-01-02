@@ -24,6 +24,8 @@ from sqlalchemy import (
     String,
     Text,
     Time,
+    and_,
+    func,
     text,
 )
 from sqlalchemy import Enum as SAEnum
@@ -205,3 +207,9 @@ class StudySessionStudent(TenantIsolatedMixin, Base):
         CheckConstraint("attendance_status IN ('present','late','absent','excused')"),
         Index("ix_study_member_student", "tenant_id", "student_id"),
     )
+
+
+# Birebir etütte öğrenci satırın kendisinde, grupta üye tablosundadır.
+member_join = and_(StudySession.tenant_id == StudySessionStudent.tenant_id, StudySession.id == StudySessionStudent.session_id,
+                   StudySession.student_id.is_(None))
+participant_id = func.coalesce(StudySession.student_id, StudySessionStudent.student_id)

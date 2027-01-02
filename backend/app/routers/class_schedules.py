@@ -16,6 +16,7 @@ from ..models.user import StudentProfile
 from ..schemas.responses import errors
 from ..services import planning
 from ..services.attendance import member_join, participant_id
+from ..services.staff_scope import require_class
 from .parent import require_child
 
 router = APIRouter(prefix="/class-schedules", tags=["Class schedules"], responses=errors(401, 403))
@@ -106,6 +107,8 @@ async def today_lessons(actor: User = Depends(require_roles([UserRole.OGRETMEN])
 async def add_lesson(data: LessonInput, actor: User = Depends(staff), db: AsyncSession = Depends(get_db_session)):
     if actor.role == UserRole.OGRETMEN and data.teacher_id != actor.id:
         raise HTTPException(403, "Yalnızca kendi dersinizi ekleyebilirsiniz.")
+    if actor.role == UserRole.OGRETMEN:
+        await require_class(db, actor, data.classroom_id)
     if data.start_time >= data.end_time:
         raise HTTPException(422, "Ders bitişi başlangıçtan sonra olmalı.")
     tenant = actor.tenant_id

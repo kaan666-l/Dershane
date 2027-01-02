@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import event, text
 
 from backend.app.main import app
-from backend.app.tests.test_calendar_portal import portal, scope
+from backend.app.tests.test_calendar_portal import portal, reassign, scope
 
 pytestmark = pytest.mark.asyncio
 USERS = "/users/"
@@ -35,7 +35,7 @@ async def measured(api, conn, url):
     statements = []
 
     def record(connection, cursor, statement, *_):
-        if statement.lstrip().upper().startswith("SELECT"):
+        if statement.lstrip().upper().startswith(("SELECT", "WITH")):
             statements.append(statement)
 
     event.listen(conn.sync_connection, "before_cursor_execute", record)
@@ -84,7 +84,7 @@ async def test_profiles_follow_role_and_deletion(portal):
                     phone="05550000000", role=role, **fields)
         response = await api.post(USERS, json=body)
         assert response.status_code == 201
-        expected = dict(EMPTY, id=response.json()["id"], tenant_id=tenant, classroom_name=None, email_verified=None, second_step=None,
+        expected = dict(EMPTY, id=response.json()["id"], tenant_id=tenant, classroom_name=None, email_verified=None, second_step=None, scope=None,
                         is_active=True, **{key: body[key] for key in ("email", "first_name", "last_name", "phone", "role")})
         return response.json(), expected
 
@@ -101,8 +101,9 @@ async def test_profiles_follow_role_and_deletion(portal):
     await write(conn, tenant, "INSERT INTO teacher_profiles (user_id, tenant_id, branch, is_deleted) VALUES (:u, :t, 'Kimya', true)",
                 dict(u=ids[4], t=tenant))
     rows = await listed(api)
-    seen = dict(second_step=False)  # Yalnız müdürün listesi bu bilgiyi taşır.
-    assert rows[pupil["id"]] == pupil | seen and rows[teacher["id"]] == teacher | seen
+    # Yalnız müdürün listesi bu bilgileri taşır. Yeni personelin sorumluluğu boştur.
+    seen, duty = dict(second_step=False), dict(scope=dict(everyone=False, students=0))
+    assert rows[pupil["id"]] == pupil | seen and rows[teacher["id"]] == teacher | seen | duty
     assert profile(rows[ids[2]]) == dict(branch=None, grade_level=11, class_branch="11 - B", classroom_id=room)
     assert profile(rows[ids[6]]) == dict(EMPTY, class_branch="Mezun")
     for index in (0, 1, 3, 4, 7):
@@ -112,7 +113,7 @@ async def test_profiles_follow_role_and_deletion(portal):
     assert changed.status_code == 200 and changed.json() == dict(teacher, role="OGRENCI_KOCU", branch=None)
     await write(conn, tenant, "UPDATE student_profiles SET is_deleted=true WHERE user_id=:u", dict(u=pupil["id"]))
     rows = await listed(api)
-    assert rows[teacher["id"]] == changed.json() | seen
+    assert rows[teacher["id"]] == changed.json() | seen | duty
     assert rows[pupil["id"]] == dict(pupil, **EMPTY) | seen
 
     # Kendi profili aynı alanları verir, ek olarak derslik adını taşır.
@@ -139,14 +140,16 @@ async def test_visibility_by_role_status_and_tenant(portal):
         app.state.limiter.reset()
         await login(index)
 
+    # Kurum dışındaki kişiler ve öğrenci olmayanlar öğretmenin listesinde yer almaz.
+    pupils = {ids[2], ids[6]}
     await switch(0)
-    assert await listed(api) == {key: row | dict(second_step=None) for key, row in rows.items()}
+    assert await listed(api) == {key: rows[key] | dict(second_step=None) for key in pupils}
     for role in ("OGRENCI_KOCU", "REHBERLIKCI"):
         await switch(1)
-        assert (await api.patch(f"/users/{ids[4]}/role", json=dict(role=role))).status_code == 200
+        await reassign(api, ids[4], role)
         await switch(4)
         if role == "OGRENCI_KOCU":
-            assert (await listed(api)).keys() == rows.keys()
+            assert (await listed(api)).keys() == pupils
     # Rehberlikçi yalnız aktif öğrencileri görür.
     for url in (USERS, USERS + "?role=OGRENCI"):
         assert (await listed(api, url)).keys() == {ids[2]}

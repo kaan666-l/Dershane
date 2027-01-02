@@ -16,6 +16,7 @@ from .models import PracticeExam
 from .schemas import BulkPreview, BulkResult, BulkSave, ExamInput, ExamPreview, ExamResult, Resolution
 from .services import NEWEST_FIRST, GuidanceService
 from ..services import bulk_exams
+from ..services.staff_scope import limit, require_students
 from ..services.exam_files import MAX_PDF, exam_template, parse_exam, same_person
 from ..schemas.institution import Rules, preferences
 from ..schemas.responses import CSV, XLSX, download as file_docs, errors
@@ -34,13 +35,13 @@ async def list_risky_students(
     current_user = Depends(require_roles(guidance)),
     resolved: bool = False,
 ):
-    """Kurumdaki risk altındaki (not düşüşü veya devamsızlık sorunu olan) öğrencileri listeler."""
+    """Risk altındaki (not düşüşü veya devamsızlık sorunu olan) öğrencileri listeler. Personel yalnız kendi öğrencilerini görür."""
     result = await db.execute(
-        select(StudentRiskLog).where(
+        limit(select(StudentRiskLog).where(
             StudentRiskLog.tenant_id == current_user.tenant_id,
             StudentRiskLog.is_deleted.is_(False),
             StudentRiskLog.is_resolved.is_(resolved)
-        )
+        ), current_user, StudentRiskLog.student_id)
     )
     return result.scalars().all()
 
@@ -48,9 +49,9 @@ async def list_risky_students(
 @router.patch("/risks/{risk_id}/resolve", response_model=RiskLogResponse, responses=errors(404, 409))
 async def resolve_risk(risk_id: UUID, data: Resolution, user: User = Depends(require_roles(guidance)),
                        db: AsyncSession = Depends(get_db_session)):
-    risk = await db.scalar(select(StudentRiskLog).where(
+    risk = await db.scalar(limit(select(StudentRiskLog).where(
         StudentRiskLog.id == risk_id, StudentRiskLog.tenant_id == user.tenant_id,
-        StudentRiskLog.is_deleted.is_(False)).with_for_update())
+        StudentRiskLog.is_deleted.is_(False)), user, StudentRiskLog.student_id).with_for_update())
     if not risk:
         raise HTTPException(404, "Risk kaydı bulunamadı.")
     if risk.is_resolved:
@@ -78,6 +79,7 @@ async def download_template(extension: Literal["csv", "xlsx"], _: User = Depends
 async def preview_exam(file: UploadFile, student_id: UUID = Form(...),
                        user: User = Depends(require_roles(exam_staff)), db: AsyncSession = Depends(get_db_session)):
     """Read a result file for review. Nothing is stored until the reviewed result is posted."""
+    await require_students(db, user, [student_id])
     student = (await db.execute(select(User.first_name, User.last_name).where(
         User.id == student_id, User.tenant_id == user.tenant_id, User.role == UserRole.OGRENCI,
         User.is_active.is_(True), User.is_deleted.is_(False)))).one_or_none()
@@ -100,7 +102,7 @@ async def download_bulk_template(extension: Literal["csv", "xlsx"], _: User = De
 async def preview_bulk(file: UploadFile, user: User = Depends(require_roles(exam_staff)),
                        db: AsyncSession = Depends(get_db_session)):
     """Read one exam of many students and propose matches. Nothing is stored."""
-    preview, _ = await bulk_exams.read(db, user.tenant_id, file.filename or "", await file.read(MAX_PDF + 1))
+    preview, _ = await bulk_exams.read(db, user, file.filename or "", await file.read(MAX_PDF + 1))
     return preview
 
 
@@ -111,21 +113,24 @@ async def save_bulk(file: UploadFile, payload: str = Form(...), user: User = Dep
         form = BulkSave.model_validate_json(payload)
     except ValidationError:
         raise HTTPException(422, "Deneme adını, tarihini ve öğrenci seçimlerini kontrol edin.") from None
-    return await bulk_exams.save(db, user.tenant_id, file.filename or "", await file.read(MAX_PDF + 1), form)
+    return await bulk_exams.save(db, user, file.filename or "", await file.read(MAX_PDF + 1), form)
 
 
-@router.get("/exams/{student_id}", response_model=list[ExamResult])
+@router.get("/exams/{student_id}", response_model=list[ExamResult], responses=errors(404))
 async def results(student_id: UUID, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
     if user.role == UserRole.VELI:
         await require_child(db, user, student_id)
     elif user.role not in exam_staff and not (user.role == UserRole.OGRENCI and user.id == student_id):
         raise HTTPException(403, "Bu öğrencinin sınavlarını göremezsiniz.")
+    elif user.role in exam_staff:
+        await require_students(db, user, [student_id])
     return (await db.scalars(exam_list(user.tenant_id, student_id))).all()
 
 
 @router.post("/exams", response_model=ExamResult, status_code=201, responses=errors(404, 409))
 async def save_exam(data: ExamInput, user: User = Depends(require_roles(exam_staff)),
                     db: AsyncSession = Depends(get_db_session)):
+    await require_students(db, user, [data.student_id])
     student = await db.scalar(select(User.id).where(
         User.id == data.student_id, User.tenant_id == user.tenant_id, User.role == UserRole.OGRENCI,
         User.is_active.is_(True), User.is_deleted.is_(False)

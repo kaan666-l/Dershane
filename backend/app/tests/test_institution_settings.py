@@ -11,7 +11,7 @@ from sqlalchemy import text
 
 from backend.app.services import homework_files, notification_service
 from backend.app.services.study_calendar import ISTANBUL, official_days
-from backend.app.tests.test_calendar_portal import interval, pdf_file, portal, scope
+from backend.app.tests.test_calendar_portal import interval, pdf_file, portal, reassign, scope
 
 pytestmark = pytest.mark.asyncio
 SETTINGS = "/tenants/me/settings"
@@ -45,7 +45,7 @@ async def test_settings_authorization_and_scope(portal):
     for index, role in [(0, None), (2, None), (3, None), (4, "REHBERLIKCI"), (4, "OGRENCI_KOCU")]:
         if role:
             await login(1)
-            assert (await api.patch(f"/users/{ids[4]}/role", json={"role": role})).status_code == 200
+            await reassign(api, ids[4], role)
         await login(index)
         me = (await api.get("/users/me")).json()
         assert me["term"] == "2026-2027" and "finance" not in me
@@ -294,7 +294,7 @@ async def test_cancellation_cutoff_and_muted_bookings(portal):
 @pytest.mark.parametrize("high,critical,level", [(21, 25, None), (10, 23, "HIGH"), (10, 19, "CRITICAL")])
 async def test_exam_thresholds_and_historical_divisors(portal, high, critical, level):
     api, login, ids, _ = portal
-    assert (await api.patch(f"/users/{ids[4]}/role", json={"role": "REHBERLIKCI"})).status_code == 200
+    await reassign(api, ids[4], "REHBERLIKCI")
     assert (await api.patch(MAIL, json=dict(events=dict(risk=level != "HIGH")))).status_code == 200
     for day, divisor, correct, wrong, net in [(1, 4, 11, 4, 10), (2, 3, 11, 3, 10), (3, 3, 9, 3, 8)]:
         rules = dict(divisor=divisor, high=high, critical=critical)
