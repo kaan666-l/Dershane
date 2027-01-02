@@ -22,6 +22,8 @@ import { limitedRoles } from './services/staffScope';
 // Sayfalar ilk açıldıklarında indirilir. Giriş ekranı ve menü ilk yüklemede hazırdır.
 const AttendanceHistory = lazy(() => import('./pages/AttendanceHistory'));
 const Booking = lazy(() => import('./pages/Booking'));
+const EnrolmentFiles = lazy(() => import('./pages/EnrolmentFiles'));
+const EnrolmentWaiting = lazy(() => import('./pages/EnrolmentWaiting'));
 const Exams = lazy(() => import('./pages/Exams'));
 const Finance = lazy(() => import('./pages/Finance'));
 const HomeworkList = lazy(() => import('./pages/Homework').then(page => ({ default: page.HomeworkList })));
@@ -234,6 +236,7 @@ function Panel({ me, updateMe, toast, setToast }) {
   const [students, setStudents] = useState([]);
   const [studentsLoading, setStudentsLoading] = useState(true);
   const [studentVersion, refreshStudents] = useState(0);
+  const [enrolmentVersion, refreshEnrolments] = useState(0);
   const [homeworks, setHomeworks] = useState([]);
   const [portalData, setPortalData] = useState(null);
   // Taksitleri yalnız ödeme sorumlusu, öğrencinin diğer bilgilerini yalnız yetkili veli açar.
@@ -1208,6 +1211,8 @@ function Panel({ me, updateMe, toast, setToast }) {
             {studentError && students.length > 0 && <p role="alert" className="text-sm font-medium text-danger">{studentError}</p>}
 
             {isMudur && <PageBoundary section><StudentTransfer onImport={() => { refreshStudents(v => v + 1); refreshStaff(v => v + 1); }} /></PageBoundary>}
+            {isMudur && <PageBoundary section><EnrolmentWaiting students={students} version={enrolmentVersion}
+              onOpen={setSelectedStudentForModal} /></PageBoundary>}
             {isMudur && <form
               onSubmit={handleAddStudent} noValidate aria-label="Öğrenci kayıt formu"
               onChange={e => setStudentErrors(prev => ({ ...prev, [e.target.name]: undefined }))}
@@ -1438,6 +1443,7 @@ function Panel({ me, updateMe, toast, setToast }) {
           </dl>
           {(isMudur || me.role === 'REHBERLIKCI') && <PageBoundary section><StudentContacts student={selectedStudentForModal} manager={isMudur} onNumber={() => refreshStudents(v => v + 1)}
             parents={staffList.filter(st => st.roles.includes(roleNames.VELI) && st.active !== false)} /></PageBoundary>}
+          {isMudur && <PageBoundary section><EnrolmentFiles student={selectedStudentForModal} onChange={() => refreshEnrolments(v => v + 1)} /></PageBoundary>}
         </Modal>}
 
         {loginCode && <PageBoundary section><LoginCode person={loginCode} onClose={() => setLoginCode(null)} /></PageBoundary>}

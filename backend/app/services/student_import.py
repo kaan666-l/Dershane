@@ -19,6 +19,7 @@ from ..models import Classroom, StudentParent, StudentProfile, User, UserRole
 from ..schemas.student_import import NUMBER
 from ..security import get_password_hash
 from .bulk_exams import name_key
+from .enrolment import joined
 from .exam_files import fail, fold, text_rows
 from .planning import full_name
 from .security_events import note
@@ -222,7 +223,7 @@ async def save(db, user, filename, data, approval):
         return person
 
     try:
-        links, parents = [], {}
+        links, parents, students = [], {}, []
         rooms = {fold(name): room for room, name in await db.execute(select(Classroom.id, Classroom.name).where(
             Classroom.tenant_id == user.tenant_id, Classroom.is_deleted.is_(False)))}
         for row in added:
@@ -230,6 +231,7 @@ async def save(db, user, filename, data, approval):
             student.student_profile = StudentProfile(tenant_id=user.tenant_id, class_branch=row["grade"] or None,
                                                      student_number=row["number"] or None,
                                                      classroom_id=rooms.get(fold(row["grade"])))
+            students.append(student.id)
             if approval and approval.parents and (email := row["parent_email"]):
                 if email not in parents:
                     parents[email] = row["parent_id"] or account(
@@ -241,6 +243,7 @@ async def save(db, user, filename, data, approval):
                                  verified_at=datetime.now(timezone.utc), verified_by=user.id))
             note(db, user, "parent_linked", parent, related=student, detail="guardian,payer" if approval.payers else "guardian")
         await add_numbers(db, user, numbered)
+        await joined(db, user, *students)
         await db.commit()
     except IntegrityError as exc:
         if exc.orig.sqlstate == "23505":

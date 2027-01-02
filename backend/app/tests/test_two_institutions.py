@@ -85,6 +85,9 @@ class House:
         do, own, people = self.do, self.own, self.people
         student, teacher = people["OGRENCI"], people["OGRETMEN"]
         own.update(student_id=student, user_id=student, teacher_id=teacher, parent_id=people["VELI"], sibling=people["KARDES"])
+        steps = [dict(title="Sisteme işlendi", official=True)]
+        await do("MUDUR", "PATCH", "/tenants/me/settings", json=dict(enrolment=dict(join=steps, leave=steps)))
+        own["file_id"] = (await do("MUDUR", "POST", f"/enrolments/students/{student}", json=dict(kind="join", on_date=TODAY)))[0]["id"]
         own["classroom_id"] = (await do("MUDUR", "POST", "/classrooms/", json=dict(name="12-A", capacity=20, grade_level=12)))["id"]
         await do("MUDUR", "POST", "/users/", json=dict(
             email="sinifli@example.com", password=self.password, first_name="Deniz", last_name="Sınıflı", role="OGRENCI",
@@ -190,7 +193,7 @@ async def street(monkeypatch, pdf_store):
 
 
 # The value of a parameter when it is not an id.
-PLAIN = dict(day=DAY, start=DAY, days=7, extension="csv", q="ikiz", start_datetime=f"{DAY}T11:00:00+03:00",
+PLAIN = dict(day=DAY, start=DAY, days=7, extension="csv", q="ikiz", number="0", start_datetime=f"{DAY}T11:00:00+03:00",
              end_datetime=f"{DAY}T12:00:00+03:00", expected_start=f"{DAY}T09:00:00+03:00")
 # {user_id} is a student in most operations. These are about staff.
 STAFF = {"/users/{user_id}/scope", "/users/{user_id}/role", "/users/{user_id}/second-step", "/users/{user_id}/sessions"}
@@ -207,7 +210,7 @@ def address(path, operation, own):
         name = item["name"]
         identity = '"uuid"' in json.dumps(item["schema"])
         if item["in"] == "path":
-            filled = filled.replace("{" + name + "}", own[names.get(name, name)])
+            filled = filled.replace("{" + name + "}", PLAIN[name] if name in PLAIN else own[names.get(name, name)])
         elif identity or item.get("required"):
             query[name] = own[names.get(name, name)] if identity else PLAIN[name]
     return filled, query
@@ -260,6 +263,9 @@ BODIES = {
     ("post", "/data-requests/mine"): [lambda o: dict(person_id=o["person_id"], kind="object", detail="İtiraz ediyorum")],
     ("put", "/data-requests/{key}/identity"): [lambda o: dict(how="document")],
     ("put", "/data-requests/{key}/conclusion"): [lambda o: dict(accepted=False, answer="Kabul edilmedi.")],
+    ("post", "/enrolments/students/{student_id}"): [lambda o: dict(kind="leave", on_date=TODAY)],
+    ("put", "/enrolments/{file_id}/date"): [lambda o: dict(on_date=TODAY)],
+    ("put", "/enrolments/{file_id}/steps/{number}"): [lambda o: dict(state="done")],
     ("post", "/teacher-notes/"): [lambda o: dict(NOTE, student_id=o["student_id"])],
     ("put", "/teacher-notes/{note_id}"): [lambda o: dict(NOTE, student_id=o["student_id"])],
     ("put", "/teacher-notes/{note_id}/text"): [lambda o: dict(NOTE, version=1)],

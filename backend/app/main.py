@@ -4,7 +4,7 @@ from base64 import b64encode
 from contextlib import asynccontextmanager, suppress
 from hashlib import sha256
 
-from backend.app.routers import auth, availability, class_schedules, classrooms, consents, dashboard, data_requests, holidays, homework, notifications, parent, study_sessions, teacher_notes, tenant
+from backend.app.routers import auth, availability, class_schedules, classrooms, consents, dashboard, data_requests, enrolments, holidays, homework, notifications, parent, study_sessions, teacher_notes, tenant
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -142,7 +142,7 @@ app.include_router(portal_router)
 for router in (
     auth.router, users.router, study_sessions.router, availability.router, holidays.router, notifications.router,
     classrooms.router, class_schedules.router, dashboard.router, parent.router, homework.router, tenant.router,
-    personal_exams_router, teacher_notes.router, consents.router, data_requests.router,
+    personal_exams_router, teacher_notes.router, consents.router, data_requests.router, enrolments.router,
 ):
     app.include_router(router, prefix=VERSION)
     app.include_router(router, deprecated=True)

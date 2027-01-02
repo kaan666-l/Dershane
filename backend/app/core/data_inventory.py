@@ -41,10 +41,11 @@ INVENTORY = {
         suggestion="contract", tables=("teacher_availabilities", "teacher_leaves", "staff_scopes")),
     "money": dict(
         title="Sözleşme ve taksitler", people="Öğrenci ve ödeme sorumlusu veli",
-        data="Sözleşme tutarı, taksitler, ödeme tarihi ve yöntemi, belge numarası, hatırlatmalar. Kart bilgisi alınmaz.",
+        data="Sözleşme tutarı, taksitler, ödeme tarihi ve yöntemi, belge numarası, hatırlatmalar, kayıt ve ayrılma dosyasında "
+             "yapılan işlemler. Kart bilgisi alınmaz.",
         purpose="Ücreti izlemek ve tahsil etmek",
-        readers="Müdür, öğrencinin kendisi ve ödeme sorumlusu veli",
-        suggestion="law", tables=("contracts", "installments", "installment_reminders")),
+        readers="Müdür, öğrencinin kendisi ve ödeme sorumlusu veli. Kayıt ve ayrılma dosyasını yalnız müdür görür.",
+        suggestion="law", tables=("contracts", "installments", "installment_reminders", "enrolment_files")),
     "messages": dict(
         title="Bildirimler ve e-postalar", people="Bütün kullanıcılar",
         data="Bildirim başlığı ve metni, okunma durumu, bildirimi açan cihazın adresi, gönderilen iletinin başlığı ve sonucu",

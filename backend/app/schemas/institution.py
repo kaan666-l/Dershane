@@ -122,6 +122,32 @@ class DataRecord(SettingsInput):
     note: str = Field("", max_length=1000)
 
 
+class Step(SettingsInput):
+    title: str = Field(min_length=3, max_length=200)
+    source: str = Field("", max_length=200)
+    official: bool = False  # Kurumda yapılmakla bitmez, resmî sisteme de girilir.
+
+
+class Enrolment(SettingsInput):
+    """What the institution does when a student joins or leaves. It depends on the kind of institution in its licence."""
+    kind: Literal["course", "various", "driving", "rehabilitation", "social", "school"] | None = None
+    join: list[Step] = Field(default_factory=list, max_length=30)
+    leave: list[Step] = Field(default_factory=list, max_length=30)
+    reviewed_by: str = Field("", max_length=100)
+    reviewed_on: date | None = None
+
+    @model_validator(mode="after")
+    def reviewed(self):
+        if bool(self.reviewed_by) != bool(self.reviewed_on):
+            raise ValueError("İnceleyen kişinin adını ve inceleme gününü birlikte yazın.")
+        if self.reviewed_on and self.reviewed_on > datetime.now(APP_TZ).date():
+            raise ValueError("İnceleme günü bugünden sonra olamaz.")
+        return self
+
+    def same_lists(self, other):
+        return (self.kind, self.join, self.leave) == (other.kind, other.join, other.leave)
+
+
 class SettingsChange(SettingsInput):
     identity: Identity | None = None
     rules: Rules | None = None
@@ -130,6 +156,7 @@ class SettingsChange(SettingsInput):
     finance: Finance | None = None
     security: Security | None = None
     data: DataRecord | None = None
+    enrolment: Enrolment | None = None
 
 
 async def preferences(db, tenant_id):

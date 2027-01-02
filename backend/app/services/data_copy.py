@@ -64,6 +64,11 @@ SHEETS = {
         i.status::text AS "Durum", i.paid_at AS "Ödendiği gün", i.payment_method::text AS "Yöntem", i.payment_provider_ref AS "Belge no"
         FROM contracts c JOIN installments i ON i.tenant_id = c.tenant_id AND i.contract_id = c.id
         WHERE c.tenant_id = :t AND c.student_id = :p ORDER BY c.created_at, 2""",
+    "Kayıt ve ayrılma dosyası": """SELECT CASE f.kind WHEN 'join' THEN 'Kayıt' ELSE 'Ayrılma' END AS "Dosya", f.on_date AS "Tarih",
+        s->>'title' AS "İşlem", CASE s->>'state' WHEN 'done' THEN 'Yapıldı' WHEN 'skipped' THEN 'Gerekmiyor' ELSE 'Bekliyor' END AS "Durumu",
+        (s->>'at')::timestamptz AS "İşaretlendiği tarih"
+        FROM enrolment_files f CROSS JOIN LATERAL jsonb_array_elements(f.steps) WITH ORDINALITY list(s, line)
+        WHERE f.tenant_id = :t AND f.student_id = :p ORDER BY f.created_at, line""",
     "Bildirimler": """SELECT created_at AS "Tarih", title AS "Başlık", message AS "Metin", is_read AS "Okundu" FROM notifications
         WHERE tenant_id = :t AND user_id = :p ORDER BY 1""",
     "Başvurular": """SELECT received_on AS "Geldiği gün", kind AS "Talep", detail AS "Açıklama", state AS "Sonuç", answer AS "Yanıt", closed_at AS "Yanıt tarihi"

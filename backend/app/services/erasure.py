@@ -44,7 +44,7 @@ PARTS = {
     "money": (
         ("student_parents", "(student_id = {p} OR parent_id = {p}) AND " + PAYING),
         ("installment_reminders", "user_id = {p} OR installment_id IN (SELECT id FROM installments WHERE " + OF_CONTRACTS + ")"),
-        ("installments", OF_CONTRACTS), ("contracts", "student_id = {p}")),
+        ("installments", OF_CONTRACTS), ("contracts", "student_id = {p}"), ("enrolment_files", "student_id = {p}")),
     "family": (("student_parents", "(student_id = {p} OR parent_id = {p}) AND NOT (" + PAYING + ")"),),
     "messages": (
         ("notifications", "user_id = {p} OR student_id = {p} OR reference_id = {p}"), ("device_tokens", "user_id = {p}"),

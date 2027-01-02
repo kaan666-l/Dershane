@@ -24,7 +24,7 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 162
+OPERATIONS = 168
 EMPTY = {
     ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
     ("post", "/auth/second-step/disable"), ("delete", "/users/{user_id}/second-step"),
@@ -35,6 +35,7 @@ EMPTY = {
     ("delete", "/users/{user_id}"), ("patch", "/users/{user_id}/reactivate"),
     ("patch", "/users/{user_id}/parents/{parent_id}"), ("delete", "/users/{user_id}/parents/{parent_id}"),
     ("put", "/users/{user_id}/emergency-contact"), ("put", "/users/{user_id}/student-number"), ("delete", "/consents/{key}"), ("delete", "/data-requests/expired/{person_id}"),
+    ("delete", "/enrolments/{file_id}"),
 }
 FILES = {
     "/users/students/export": {CSV, XLSX},
@@ -53,7 +54,7 @@ CREATED = {("post", path) for path in (
     "/study-sessions/assign", "/availability/", "/availability/upload-document/{teacher_id}", "/holidays/",
     "/holidays/teacher-leaves", "/notifications/device-token", "/class-schedules/", "/classrooms/", "/homeworks/",
     "/homeworks/with-attachment", "/my-exams/", "/teacher-notes/", "/teacher-notes/{note_id}/study-request", "/consents/",
-    "/data-requests/", "/data-requests/mine", "/users/{user_id}/login-code",
+    "/data-requests/", "/data-requests/mine", "/enrolments/students/{student_id}", "/users/{user_id}/login-code",
     FINANCE + "/contracts", GUIDANCE + "/exams", GUIDANCE + "/exams/bulk",
 )}
 UPLOADS = {("post", "/users/students/import"), ("post", "/users/students/import/preview"), ("put", "/tenants/me/logo"), ("post", "/my-exams/preview"),

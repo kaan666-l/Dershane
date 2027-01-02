@@ -34,7 +34,7 @@ from backend.app.schemas.attendance import LessonItem
 from backend.app.schemas.data_request import Conclusion, OwnRequest
 from backend.app.schemas.staff_scope import ScopeInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
-from backend.app.services import account_grants, data_requests, finance_reminders, lesson_attendance, second_step, staff_scope, student_import, study_assignment
+from backend.app.services import account_grants, data_requests, enrolment, finance_reminders, lesson_attendance, second_step, staff_scope, student_import, study_assignment
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -45,7 +45,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("notifications", "attendance_corrections", "lesson_marks", "data_requests", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -439,3 +439,31 @@ async def test_two_people_mark_the_same_hour(world):
     assert waited and winner[0] == second[0] == 200
     assert await world.rows("SELECT old_status, new_status FROM attendance_corrections ORDER BY created_at") == [
         ("absent", "late"), ("late", "present")]
+
+
+async def test_two_managers_work_on_one_file(world):
+    """It is opened once, and steps that are marked at the same moment are both kept."""
+    manager, pupil = person(world, "manager"), world.keys["pupil"]
+    today = datetime.now(ISTANBUL).date()
+
+    async def write_lists(db):
+        tenant = await db.get(Tenant, manager.tenant_id)
+        tenant.preferences = dict(enrolment=dict(leave=[dict(title="Birinci"), dict(title="İkinci")]))
+
+    async def start(db):
+        await enrolment.start(db, manager, pupil, "leave", today)
+
+    await world.once(write_lists)
+    waited, winner, loser = await world.race(start, start)
+    assert waited and winner[0] == 200 and loser[0] == 409 and "zaten var" in loser[1]
+    (file,), = await world.rows("SELECT id FROM enrolment_files")
+
+    def marking(number):
+        async def work(db):
+            await enrolment.mark(db, manager, file, number, "done")
+        return work
+
+    waited, winner, loser = await world.race(marking(0), marking(1))
+    assert waited and winner[0] == loser[0] == 200
+    assert await world.rows("""SELECT steps->0->>'state', steps->1->>'state', finished_at IS NOT NULL
+        FROM enrolment_files""") == [("done", "done", True)]

@@ -166,6 +166,9 @@ RULES = {text: text for text in (
     "Neyin düzeltilmesini veya neye itiraz edildiğini yazın.",
     "Başvurunun geldiği gün bugün veya son bir yıl içinde olmalı.",
     "Başvurunun neden kabul edilmediğini yazın.",
+    "İnceleyen kişinin adını ve inceleme gününü birlikte yazın.",
+    "İnceleme günü bugünden sonra olamaz.",
+    "Kayıt veya ayrılma günü bugünden en çok bir yıl uzak olabilir.",
 )} | {
     "Tarih/saat alanı timezone bilgisi içermelidir (ör. '2026-09-10T09:00:00+03:00').": "Tarih ve saati eksiksiz girin.",
     "Yoklama durumu sadece COMPLETED (Katıldı) veya ABSENT (Devamsız) olabilir.":
@@ -188,6 +191,7 @@ LABELS = {
     "blank": "Boş", "file": "Dosya", "address": "Adres", "term": "Dönem", "total_amount": "Toplam tutar",
     "installment_count": "Taksit sayısı", "first_due_date": "İlk taksit tarihi", "payment_method": "Ödeme yöntemi",
     "provider_ref": "Belge numarası", "iban": "IBAN", "tax_number": "Vergi numarası",
+    "source": "Dayanak", "on_date": "Gün", "reviewed_by": "İnceleyen", "reviewed_on": "İnceleme günü",
     "billing_address": "Fatura adresi", "reminder_days": "Hatırlatma günü",
 }
 

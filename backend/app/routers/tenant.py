@@ -21,7 +21,7 @@ from ..core.data_inventory import INVENTORY
 from ..database import SESSION
 from ..dependencies import CurrentUser, require_roles
 from ..models import DeviceToken, Tenant, User, UserRole
-from ..schemas.institution import DataRecord, Events, Finance, Hours, Identity, Policy, Rules, Security, SettingsChange
+from ..schemas.institution import DataRecord, Enrolment, Events, Finance, Hours, Identity, Policy, Rules, Security, SettingsChange
 from ..schemas.responses import Message, Timestamp, download as file_docs, errors
 from ..services import deliveries, second_step
 from ..services.institution import LOGO_LIMIT, change_logo, logo_dir, logo_key, usage
@@ -46,6 +46,7 @@ class SettingsOut(BaseModel):
     finance: Finance
     security: Security
     data: DataRecord
+    enrolment: Enrolment
 
 
 class UsageOut(BaseModel):
@@ -112,6 +113,7 @@ def settings_view(tenant):
         "finance": Finance(**prefs.get("finance", {})),
         "security": Security(**prefs.get("security", {})),
         "data": DataRecord(**prefs.get("data", {})),
+        "enrolment": Enrolment(**prefs.get("enrolment", {})),
     }
 
 
@@ -149,6 +151,10 @@ async def save_settings(data: SettingsChange, user: User = Depends(manager), db:
         prefs["policies"] = [*previous, policy]
     if data.security and data.security.second_step != Security(**prefs.get("security", {})).second_step:
         note(db, user, "rule_on" if data.security.second_step else "rule_off")
+    if new := data.enrolment:
+        old = Enrolment(**prefs.get("enrolment", {}))
+        if new.reviewed_on and not new.same_lists(old) and (new.reviewed_by, new.reviewed_on) == (old.reviewed_by, old.reviewed_on):
+            sections["enrolment"] |= dict(reviewed_by="", reviewed_on=None)  # Nobody has read the new list yet.
     tenant.preferences = {**prefs, **sections}
     if not push_open(tenant):  # A closed channel keeps no addresses.
         await db.execute(delete(DeviceToken).where(DeviceToken.tenant_id == tenant.id))

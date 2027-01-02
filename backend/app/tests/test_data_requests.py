@@ -304,6 +304,10 @@ async def test_the_copy_holds_what_is_kept(portal):
     await scope(conn, None)
     await rules(api, manager, money=LAW)
     await lesson_marks(api, conn, tenant, ids, manager)
+    steps = dict(join=[dict(title="Sözleşme imzalandı")])
+    assert (await api.patch("/tenants/me/settings", headers=manager, json=dict(enrolment=steps))).status_code == 200
+    today = datetime.now(APP_TZ).date().isoformat()
+    assert (await api.post(f"/enrolments/students/{ids[2]}", headers=manager, json=dict(kind="join", on_date=today))).status_code == 201
     key = await ask(api, await bearer(api, login, 2), ids[2], "access")
     answer = await api.get(f"{REQUESTS}{key}/copy", headers=manager)
     assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
@@ -311,13 +315,14 @@ async def test_the_copy_holds_what_is_kept(portal):
     sheets = {sheet.title: [[cell.value for cell in row] for row in sheet] for sheet in book}
     assert set(sheets) == {"Kimlik", "Neden tutuluyor", "Veli bağları", "Etüt ve yoklama", "Ders yoklaması", "Yoklama düzeltmeleri", "Ödevler",
                            "Denemeler", "Öğretmen notları",
-                           "Taksitler", "Bildirimler", "Başvurular", "İşlemler"}
+                           "Taksitler", "Kayıt ve ayrılma dosyası", "Bildirimler", "Başvurular", "İşlemler"}
     assert ["Ad soyad", "Account 2 Test"] in sheets["Kimlik"]
     assert any(row[0] == "Sözleşme ve taksitler" and row[4:] == ["Kanun gereği", "Ayrıldıktan sonra 10 yıl"] for row in sheets["Neden tutuluyor"])
     assert sheets["Ödevler"][1][0] == "'=1+1" and sheets["Ödevler"][1][2] == "Eksik"
     assert sheets["Denemeler"][1][3:] == ["Fizik", 5, 1, 0] and "Yok" in sheets["Etüt ve yoklama"][1]
     assert sheets["Ders yoklaması"][1][2:] == ["Geometri", "İzinli", "Aranacak"]
     assert sheets["Yoklama düzeltmeleri"][1][2:] == ["Geometri", "Yok", "İzinli", "Rapor getirdi"]
+    assert [sheets["Kayıt ve ayrılma dosyası"][1][i] for i in (0, 2, 3)] == ["Kayıt", "Sözleşme imzalandı", "Bekliyor"]
     words = {value for rows in sheets.values() for row in rows for value in row if isinstance(value, str)}
     assert not words & {"PENDING", "UNPAID", "MISSING", "absent", "approved", "POST"}
     assert "Kişinin veri kopyası indirildi" in (await api.get("/users/security-events", headers=manager)).text

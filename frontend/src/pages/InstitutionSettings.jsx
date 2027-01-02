@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Building2, Mail, SlidersHorizontal, CalendarDays, ShieldCheck, Landmark, Check, Upload, LockKeyhole, ClipboardList } from 'lucide-react';
+import { Building2, Mail, SlidersHorizontal, CalendarDays, ShieldCheck, Landmark, Check, Upload, LockKeyhole, ClipboardList, ClipboardCheck } from 'lucide-react';
 import ConfirmDialog from '../components/ConfirmDialog';
 import api from '../services/api';
 import CalendarSettings from './CalendarSettings';
@@ -7,6 +7,7 @@ import Consents from './Consents';
 import DataRequests from './DataRequests';
 import Deliveries from './Deliveries';
 import DataInventory from './DataInventory';
+import EnrolmentRules, { EnrolmentSample } from './EnrolmentRules';
 import InstitutionLogo from './InstitutionLogo';
 import AuditHistory from './AuditHistory';
 import SecurityEvents from './SecurityEvents';
@@ -17,6 +18,7 @@ const tabs = [
   ['email', 'E-posta', 'E-posta ve Bildirimler', Mail],
   ['rules', 'Eğitim kuralları', 'Etüt, Yoklama ve Sınav Kuralları', SlidersHorizontal],
   ['hours', 'Çalışma saatleri', 'Takvim ve Çalışma Saatleri', CalendarDays],
+  ['enrolment', 'Kayıt ve ayrılma', 'Kayıt ve Ayrılma İşlemleri', ClipboardCheck],
   ['privacy', 'Gizlilik', 'Gizlilik (KVKK) ve İşlem Geçmişi', ShieldCheck],
   ['data', 'Veri envanteri', 'Veri Envanteri ve KVKK Değerlendirmesi', ClipboardList],
   ['security', 'Giriş güvenliği', 'Giriş Güvenliği', LockKeyhole],
@@ -408,6 +410,7 @@ export default function InstitutionSettings({ dark, me, staff, dirtyRef, updateM
             {field('retention', 'Veri saklama süresi notu', 'Profilde bilgi olarak gösterilir. Otomatik silme başlatmaz.', { rows: 2, maxLength: 500 })}
           </div>
         </>}
+        {tab === 'enrolment' && <EnrolmentRules d={d} change={change} />}
         {tab === 'data' && <DataInventory d={d} change={change} />}
         {tab === 'finance' && <div className={grid}>
           {field('title', 'Resmî unvan', 'Boşsa sözleşmelerde kurum adı kullanılır.', { maxLength: 200 })}
@@ -430,6 +433,8 @@ export default function InstitutionSettings({ dark, me, staff, dirtyRef, updateM
       </div>
     </form>
     {tab === 'hours' && <div className={card}><CalendarSettings teachers={teachers} dark={dark} /></div>}
+    {tab === 'enrolment' && (data.enrolment.join.length > 0 || data.enrolment.leave.length > 0) && <div className={card}>
+      <EnrolmentSample rules={data.enrolment} institution={data.finance.title || data.identity.name} /></div>}
     {tab === 'privacy' && <><div className={card}><DataRequests onErased={onErased} /></div>
       <div className={card}><Consents /></div>
       <div className={card}><AuditHistory key={data.privacy.label} /></div></>}

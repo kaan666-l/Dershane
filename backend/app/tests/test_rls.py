@@ -21,6 +21,7 @@ ROWS = {
     "audit_logs": """(id,tenant_id,user_id,action,path) VALUES (:id,:t,:u,'POST','/test')""",
     "security_events": "(tenant_id,kind,actor_id) VALUES (:t,'test',:u)",
     "deliveries": "(id,tenant_id,user_id,channel,title) VALUES (:id,:t,:u,'mail',:name)",
+    "enrolment_files": "(id,tenant_id,student_id,kind,on_date,steps,created_by) VALUES (:id,:t,:u,'join',current_date,'[{}]',:u)",
     "data_requests": "(id,tenant_id,person_id,kind,received_on) VALUES (:id,:t,:u,'access',current_date)",
     "account_grants": """(tenant_id, user_id, digest, purpose, expires_at, version)
         VALUES (:t, :u, decode('ff','hex'), 'reset', now(), 0)""",
