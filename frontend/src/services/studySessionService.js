@@ -18,6 +18,12 @@ export async function saveAttendance(kind, rows) {
   return withEvent(data, key);
 }
 
+// Uygulamaya ulaşılamadığında elle doldurulacak boş listeler.
+export async function getBlankRolls(day, days, signal) {
+  const { data } = await api.get('/class-schedules/attendance/sheets', { params: { day, days }, signal });
+  return data;
+}
+
 export async function getMissingRolls(signal) {
   const { data } = await api.get('/study-sessions/attendance/missing', { signal });
   return data;

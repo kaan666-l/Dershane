@@ -2,7 +2,7 @@
 from datetime import date, datetime, time, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import Time, and_, extract, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,7 +13,7 @@ from ..models import User, UserRole
 from ..models.classroom import Classroom
 from ..models.etut import ClassSchedule as Lesson, StudySession, StudySessionStatus, StudySessionStudent
 from ..models.user import StudentProfile
-from ..schemas.attendance import LessonItem, LessonRow
+from ..schemas.attendance import LessonItem, LessonRow, RollSheet
 from ..schemas.responses import errors
 from ..services import lesson_attendance, planning
 from ..services.attendance import member_join, participant_id
@@ -108,6 +108,12 @@ async def today_lessons(actor: User = Depends(require_roles([UserRole.OGRETMEN])
 async def lesson_rolls(day: date, actor: User = Depends(staff), db: AsyncSession = SESSION):
     """Students of every lesson on one day. Teachers see their own lessons."""
     return await lesson_attendance.load(db, actor, day)
+
+
+@router.get("/attendance/sheets", response_model=list[RollSheet])
+async def blank_rolls(day: date, days: int = Query(7, ge=1, le=7), actor: User = Depends(staff), db: AsyncSession = SESSION):
+    """A list without marks for every class and day, for use on paper. Holidays and leaves are left out."""
+    return await lesson_attendance.sheets(db, actor, day, days)
 
 
 @router.put("/attendance", response_model=list[LessonRow], responses=errors(400, 404, 422))

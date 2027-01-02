@@ -56,12 +56,29 @@ async def classes_of(db, tenant, rooms):
     """Active students of each class."""
     people = defaultdict(list)
     for room, *person in await db.execute(
-        select(Classroom.id, User.id, User.first_name, User.last_name, StudentProfile.class_branch, User.created_at)
+        select(Classroom.id, User.id, User.first_name, User.last_name, StudentProfile.class_branch, User.created_at,
+               StudentProfile.student_number)
         .select_from(StudentProfile).join(User, and_(User.id == StudentProfile.user_id, *active_users(tenant, UserRole.OGRENCI)))
         .join(Classroom, in_class(tenant)).where(
             StudentProfile.tenant_id == tenant, StudentProfile.is_deleted.is_(False), Classroom.id.in_(rooms))):
-        people[room].append(Hour(**dict(zip(("id", "first", "last", "branch", "created"), person))))
+        people[room].append(Hour(**dict(zip(("id", "first", "last", "branch", "created", "number"), person))))
     return people
+
+
+async def sheets(db, actor, first, days):
+    """Lists to print before they are needed. They are filled in by hand while the application cannot be reached."""
+    pages, hours = defaultdict(list), await hours_of(db, actor, first, days)
+    people = await classes_of(db, actor.tenant_id, {hour.room_id for hour in hours.values()})
+    for hour in hours.values():
+        if not hour.blocked:
+            pages[hour.day, hour.room, hour.room_id].append(hour)
+    return [dict(
+        day=day, classroom=room,
+        hours=[dict(start_datetime=hour.start, end_datetime=hour.end, subject=hour.subject, teacher=hour.teacher)
+               for hour in sorted(found, key=lambda hour: (hour.start, str(hour.lesson_id)))],
+        students=[dict(name=full_name(person.first, person.last), number=person.number)
+                  for person in sorted(people[room_id], key=lambda person: (person.last, person.first, str(person.id)))],
+    ) for (day, room, room_id), found in sorted(pages.items(), key=lambda page: (page[0][0], page[0][1], str(page[0][2]))) if people[room_id]]
 
 
 async def roll(db, actor, day):

@@ -9,7 +9,8 @@ import { plainText } from '../services/schoolLanguage';
 export function Profile({ me, role, students, dark, updateMe }) {
   const fields = [['Ad soyad', me.first_name + ' ' + me.last_name], ['E-posta', me.email],
     ['Rol', role], ['Kurum', me.tenant_name], ['Eğitim dönemi', me.term],
-    ['Kurum telefonu', me.office_phone], ['Kurum adresi', me.address], ['Destek e-postası', me.contact], ['Hesap durumu', me.is_active ? 'Aktif' : 'Pasif'],
+    ['Kurum telefonu', me.office_phone], ['Kurum adresi', me.address], ['Destek e-postası', me.contact],
+    ['Destek sorumlusu', [me.support, me.support_phone].filter(Boolean).join(' · ')], ['Hesap durumu', me.is_active ? 'Aktif' : 'Pasif'],
     ['Branş', me.branch], ['Sınıf', me.class_branch || me.classroom_name || me.grade_level], ['Telefon', me.phone]];
   return <section className={'space-y-5 rounded-2xl border p-5 md:p-7 ' + (dark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200')}>
     <h1 className="text-2xl font-bold">Profilim</h1>

@@ -290,8 +290,8 @@ export default function InstitutionSettings({ dark, me, staff, dirtyRef, updateM
       if (saved) {
         setData(saved);
         setDraft(saved[tab]);
-        const { name, term, address, contact, phone } = saved.identity;
-        updateMe(me => me?.tenant_id !== saved.tenant ? me : ({ ...me, tenant_name: name, term, address, contact, office_phone: phone,
+        const { name, term, address, contact, phone, support, support_phone } = saved.identity;
+        updateMe(me => me?.tenant_id !== saved.tenant ? me : ({ ...me, tenant_name: name, term, address, contact, office_phone: phone, support, support_phone,
           tenant_logo: saved.logo, study_minutes: saved.rules.minutes, exam_divisor: saved.rules.divisor }));
       }
       setBusy(false);
@@ -342,6 +342,8 @@ export default function InstitutionSettings({ dark, me, staff, dirtyRef, updateM
             {field('term', 'Aktif eğitim dönemi', 'Üst barda ve profilde görünür. Örnek 2026-2027.', { placeholder: '2026-2027', maxLength: 9 })}
             {field('phone', 'Telefon', 'Velilerin arayabileceği numarayı yazın.', { type: 'tel', maxLength: 30 })}
             {field('contact', 'Destek e-postası', 'Velilerin sorularını ileteceği adres.', { type: 'email' })}
+            {field('support', 'Destek sorumlusu', 'Uygulama açılmadığında personelin arayacağı kişi. Öğrenci ve veli görmez.', { maxLength: 100, required: Boolean(d.support_phone) })}
+            {field('support_phone', 'Destek sorumlusunun telefonu', 'Kesinti için basılan yoklama listelerinin altında yazar.', { type: 'tel', maxLength: 30, required: Boolean(d.support) })}
             {field('address', 'Kurum adresi', 'Profilde görünecek açık adresi yazın.', { rows: 2, maxLength: 500 })}
           </div>
           <Toggle title="Giriş Ekranında Kurum Adımız Çıksın" help="Kapalıysa kurumunuz aramada görünmez. Kısa adla giriş yapılabilir."

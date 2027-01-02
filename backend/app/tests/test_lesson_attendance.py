@@ -19,6 +19,7 @@ LESSONS = "/class-schedules/attendance"
 STUDIES = "/study-sessions/attendance"
 MISSING = "/study-sessions/attendance/missing"
 REPORT = "/study-sessions/reports/attendance"
+SHEETS = LESSONS + "/sheets"
 MONDAY, LATER = "2024-06-03", "2024-06-10"
 WEDNESDAY_NOON = datetime(2024, 6, 5, 12, tzinfo=ISTANBUL)
 
@@ -367,3 +368,45 @@ async def test_the_reason_rule_is_shared():
     """Both kinds of attendance go through the same function, so neither can forget the reason."""
     assert attendance.correct is attendance_changes.correct is lesson_attendance.correct
     assert attendance.announce is attendance_changes.announce is lesson_attendance.announce
+
+
+async def test_blank_lists_are_ready_for_an_outage(school):
+    """Every class and day that has lessons, with the students of today. Closed hours and the lessons of others are left out."""
+    api, enter, ids, conn, tenant, room, _ = school
+    await add_lesson(api, ids[4], room, "Kimya", 0, "08:00", "08:40")
+    await add_lesson(api, ids[4], room, "Kimya", 2, "08:00", "08:40")
+    await write(conn, tenant, "UPDATE users SET last_name = 'Çelik' WHERE id = :u", u=ids[2])
+    assert (await api.put(f"/users/{ids[6]}/student-number", json=dict(number="42"))).status_code == 204
+    found = (await api.get(SHEETS, params=dict(day=MONDAY))).json()
+    assert [(sheet["day"], sheet["classroom"], [hour["subject"] for hour in sheet["hours"]]) for sheet in found] == [
+        (MONDAY, "11-B", ["Kimya", "Fizik"]), ("2024-06-05", "11-B", ["Kimya"])]
+    assert sorted((student["name"], student["number"]) for student in found[0]["students"]) == [("Account 2 Çelik", None), ("Account 6 Test", "42")]
+    assert ids[2] not in str(found)
+    assert [sheet["day"] for sheet in (await api.get(SHEETS, params=dict(day=MONDAY, days=1))).json()] == [MONDAY]
+    assert (await api.get(SHEETS, params=dict(day=MONDAY, days=31))).status_code == 422
+
+    assert (await api.post("/holidays/teacher-leaves", json=dict(teacher_id=ids[4], **interval(MONDAY, "08:00", "09:00")))).status_code == 201
+    await enter(1)
+    assert [hour["subject"] for hour in (await api.get(SHEETS, params=dict(day=MONDAY))).json()[0]["hours"]] == ["Fizik"]
+    await enter(0)
+    own = (await api.get(SHEETS, params=dict(day=MONDAY))).json()
+    assert [(sheet["day"], [hour["subject"] for hour in sheet["hours"]]) for sheet in own] == [(MONDAY, ["Fizik"])]
+    await enter(5)
+    assert (await api.get(SHEETS, params=dict(day=MONDAY))).json() == []
+    for index in (2, 3):
+        await enter(index)
+        assert (await api.get(SHEETS, params=dict(day=MONDAY))).status_code == 403
+
+
+async def test_staff_know_whom_to_call(portal):
+    api, login, ids, _ = portal
+    identity = dict(name="Kurum", search_visible=True)
+    alone = await api.patch("/tenants/me/settings", json=dict(identity=dict(identity, support="Ayşe Demir")))
+    assert alone.status_code == 422 and "birlikte" in str(alone.json())
+    saved = await api.patch("/tenants/me/settings", json=dict(identity=dict(identity, support="Ayşe Demir", support_phone="0555 000 00 00")))
+    assert saved.status_code == 200, saved.text
+    for index, shown in ((0, "Ayşe Demir"), (1, "Ayşe Demir"), (2, ""), (3, "")):
+        app.state.limiter.reset()
+        await login(index)
+        me = (await api.get("/users/me")).json()
+        assert (me["support"], bool(me["support_phone"])) == (shown, bool(shown)), index

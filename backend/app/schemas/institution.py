@@ -19,6 +19,8 @@ class Identity(SettingsInput):
     address: str = Field("", max_length=500)
     contact: EmailStr | None = None
     term: str = Field("", pattern=r"^(?:20\d\d-20\d\d)?$")
+    support: str = Field("", max_length=100)  # Uygulama açılmadığında personelin arayacağı kişi.
+    support_phone: str = Field("", max_length=30, pattern=r"^[0-9+() .-]*$")
 
     @field_validator("term")
     @classmethod
@@ -26,6 +28,12 @@ class Identity(SettingsInput):
         if value and int(value[5:]) != int(value[:4]) + 1:
             raise ValueError("Dönem birbirini izleyen iki yıl olmalı.")
         return value
+
+    @model_validator(mode="after")
+    def reachable(self):
+        if bool(self.support) != bool(self.support_phone):
+            raise ValueError("Destek sorumlusunun adını ve telefonunu birlikte yazın.")
+        return self
 
 
 class Events(SettingsInput):

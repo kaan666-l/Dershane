@@ -57,6 +57,26 @@ class LessonRow(RollRow):
     teacher: str
 
 
+class SheetHour(BaseModel):
+    start_datetime: datetime
+    end_datetime: datetime
+    subject: str
+    teacher: str
+
+
+class SheetStudent(BaseModel):
+    name: str
+    number: str | None
+
+
+class RollSheet(BaseModel):
+    """One class on one day, without marks."""
+    day: date
+    classroom: str
+    hours: list[SheetHour]
+    students: list[SheetStudent]
+
+
 class MissingRoll(BaseModel):
     kind: Literal["lesson", "study"]
     id: UUID

@@ -74,6 +74,8 @@ class MyProfile(UserOut):
     contact: str | None = None
     office_phone: str = ""
     address: str = ""
+    support: str = ""                   # Uygulama açılmadığında aranacak kişi. Yalnız personel görür.
+    support_phone: str = ""
     study_minutes: int | None = None
     exam_divisor: int | None = None
     notice_unread: bool = False         # Yürürlükteki aydınlatma metnini henüz okumadı.
@@ -237,7 +239,8 @@ async def read_current_user(
         if current_user.role != UserRole.VELI:
             enriched["study_minutes"] = rules.get("minutes", 45)
         if current_user.role not in (UserRole.VELI, UserRole.OGRENCI):
-            enriched["exam_divisor"] = rules.get("divisor", 4)
+            enriched.update(exam_divisor=rules.get("divisor", 4), support=identity.get("support", ""),
+                            support_phone=identity.get("support_phone", ""))
         enriched["notice_unread"] = not (await privacy(current_user, db))["accepted"]
     return enriched
 

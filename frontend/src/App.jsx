@@ -1151,7 +1151,7 @@ function Panel({ me, updateMe, toast, setToast }) {
         {activeTab === 'settings' && isMudur && <InstitutionSettings me={me} dirtyRef={unsaved} updateMe={updateMe} dark={darkMode} staff={staffList}
           onErased={() => { refreshStudents(v => v + 1); refreshStaff(v => v + 1); }} />}
         {activeTab === 'studyAttendance' && attendanceUser && (
-          <StudyAttendance dirtyRef={unsaved} userId={attendanceUser} coach={isCoach} teacher={isTeacher} />
+          <StudyAttendance me={me} dirtyRef={unsaved} userId={attendanceUser} coach={isCoach} teacher={isTeacher} />
         )}
         {activeTab === 'exams' && <Exams dirtyRef={unsaved} students={students} />}
         {activeTab === 'notes' && (isTeacher || isMudur) && <TeacherNotes role={me.role} dirtyRef={unsaved}

@@ -31,7 +31,7 @@ def storage(monkeypatch, tmp_path):
 async def test_settings_authorization_and_scope(portal):
     api, login, ids, _ = portal
     values = dict(identity=dict(name="Kurum A", term="2026-2027", search_visible=True,
-                               contact="contact@example.org", phone="1234", address="Adres"),
+                               contact="contact@example.org", phone="1234", address="Adres", support="Destek", support_phone="5678"),
                   rules=dict(minutes=60), hours=dict(days=[2], start="08:00", end="20:00"),
                   finance=dict(title="Okul", tax_number="1234567890"))
     assert (await api.patch(SETTINGS, json=values)).status_code == 200

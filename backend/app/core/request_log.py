@@ -152,6 +152,7 @@ RULES = {text: text for text in (
     "Her konu en az bir soru içermeli.",
     "Yerel saati HH:MM olarak girin.",
     "Dönem birbirini izleyen iki yıl olmalı.",
+    "Destek sorumlusunun adını ve telefonunu birlikte yazın.",
     "Kritik oran yüksek uyarı oranından küçük olamaz.",
     "Çalışma günlerini ve saatlerini kontrol edin.",
     "Geçerli bir saat girin.",
@@ -191,7 +192,7 @@ LABELS = {
     "blank": "Boş", "file": "Dosya", "address": "Adres", "term": "Dönem", "total_amount": "Toplam tutar",
     "installment_count": "Taksit sayısı", "first_due_date": "İlk taksit tarihi", "payment_method": "Ödeme yöntemi",
     "provider_ref": "Belge numarası", "iban": "IBAN", "tax_number": "Vergi numarası",
-    "source": "Dayanak", "on_date": "Gün", "reviewed_by": "İnceleyen", "reviewed_on": "İnceleme günü",
+    "support": "Destek sorumlusu", "support_phone": "Destek telefonu", "source": "Dayanak", "on_date": "Gün", "reviewed_by": "İnceleyen", "reviewed_on": "İnceleme günü",
     "billing_address": "Fatura adresi", "reminder_days": "Hatırlatma günü",
 }
 

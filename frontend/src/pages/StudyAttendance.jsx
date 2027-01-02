@@ -9,6 +9,7 @@ import Segments from '../components/Segments';
 import { needsReason } from '../services/attendanceReport';
 import { reasonOf } from '../services/schoolLanguage';
 import { getAttendance, getMissingRolls, saveAttendance } from '../services/studySessionService';
+import PaperRolls from './PaperRolls';
 
 const marks = [
   ['present', 'Var', Check, 'bg-emerald-700'],
@@ -54,7 +55,7 @@ function Missing({ state, coach, teacher, onOpen, onRetry }) {
   </section>;
 }
 
-export default function StudyAttendance({ userId, teacher, coach, dirtyRef }) {
+export default function StudyAttendance({ me, userId, teacher, coach, dirtyRef }) {
   const keys = { day: `attendanceDay:${userId}`, event: `attendanceSession:${userId}`, kind: `attendanceKind:${userId}` };
   const [kind, setKind] = useState(() => coach ? 'study' : sessionStorage.getItem(keys.kind) || 'lesson');
   const [day, setDay] = useState(() => sessionStorage.getItem(keys.day) || today());
@@ -75,6 +76,7 @@ export default function StudyAttendance({ userId, teacher, coach, dirtyRef }) {
   const [next, setNext] = useState(null);
   const form = useRef(null);
   const word = words[coach ? 'meeting' : kind];
+  const paper = kind === 'paper';
 
   useEffect(() => { sessionStorage.setItem(keys.event, event); }, [keys.event, event]);
   useEffect(() => {
@@ -87,6 +89,10 @@ export default function StudyAttendance({ userId, teacher, coach, dirtyRef }) {
     setMessage('');
     setReason('');
     setReasonError('');
+    if (kind === 'paper') {
+      setLoading(false);
+      return;
+    }
     getAttendance(kind, day, controller.signal)
       .then(data => {
         if (controller.signal.aborted) return;
@@ -195,20 +201,20 @@ export default function StudyAttendance({ userId, teacher, coach, dirtyRef }) {
         onClose={() => setNext(null)} onDone={() => load(next)}>
         {`Kaydedilmemiş ${pending.length} yoklama değişikliği silinsin mi? Vazgeçerseniz değişiklikler korunur.`}
       </ConfirmDialog>}
-      <header className="flex flex-wrap items-center justify-between gap-4">
+      <header className={'flex flex-wrap items-center justify-between gap-4 ' + (paper ? 'print:hidden' : '')}>
         <div>
           <h1 className="text-title">{coach ? 'Görüşme Yoklaması' : 'Yoklama'}</h1>
           <p className="mt-1 text-sm text-ink-muted">
             {coach ? 'Yalnızca kendi görüşmeleriniz' : teacher ? 'Yalnızca kendi ders ve etütleriniz' : 'Kurumunuzdaki bütün dersler ve etütler'} · {day.split('-').reverse().join('.')}
           </p>
-          <p className="mt-1 text-sm tabular-nums text-ink-muted">{visible.length} öğrenci kaydı · {visible.filter(r => !r.status).length} işaretlenmedi</p>
+          {!paper && <p className="mt-1 text-sm tabular-nums text-ink-muted">{visible.length} öğrenci kaydı · {visible.filter(r => !r.status).length} işaretlenmedi</p>}
         </div>
-        <Button variant="primary" icon={Save} onClick={submit} disabled={busy || !dirty || missingMark}>{saving ? 'Kaydediliyor…' : `Kaydet (${pending.length})`}</Button>
+        {!paper && <Button variant="primary" icon={Save} onClick={submit} disabled={busy || !dirty || missingMark}>{saving ? 'Kaydediliyor…' : `Kaydet (${pending.length})`}</Button>}
       </header>
-      <Missing state={missing} coach={coach} teacher={teacher} onOpen={reload} onRetry={() => setSaves(n => n + 1)} />
-      {!coach && <Segments label="Yoklama türü" value={kind} disabled={busy} options={[['lesson', 'Dersler'], ['study', 'Etüt ve görüşmeler']]}
+      {!paper && <Missing state={missing} coach={coach} teacher={teacher} onOpen={reload} onRetry={() => setSaves(n => n + 1)} />}
+      {!coach && <Segments label="Yoklama türü" value={kind} disabled={busy} options={[['lesson', 'Dersler'], ['study', 'Etüt ve görüşmeler'], ['paper', 'Kesinti için boş liste']]}
         onChange={value => reload({ kind: value, day })} />}
-      <fieldset disabled={busy} className="min-w-0 space-y-4">
+      {paper ? <PaperRolls day={day} me={me} manager={!teacher} /> : <fieldset disabled={busy} className="min-w-0 space-y-4">
         <div className="grid items-start gap-3 rounded-panel border border-line bg-surface p-4 sm:grid-cols-2 xl:grid-cols-4 print:hidden">
           <Input label="Tarih" type="date" value={day} onChange={e => reload({ kind, day: e.target.value })} />
           <Input label="Sınıf / derslik" value={roomName} onChange={e => { setRoom(e.target.value); setEvent(''); }}>
@@ -269,7 +275,7 @@ export default function StudyAttendance({ userId, teacher, coach, dirtyRef }) {
               onChange={e => change(new Set([rowKey(row)]), { note: e.target.value })} />
           </li>
         ))}</ul>}
-      </fieldset>
+      </fieldset>}
     </section>
   );
 }
