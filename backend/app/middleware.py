@@ -26,6 +26,8 @@ EXCLUDED_PATHS = {
     "/openapi.json", 
     "/auth/register",
     "/",
+    "/health",
+    "/ready",
     "/api/v1/finance/webhook/payment-callback",
 }
 
@@ -76,7 +78,7 @@ class TenantResolutionMiddleware(BaseHTTPMiddleware):
             return JSONResponse(
                 status_code=403,
                 content={
-                    "detail": "Geçerli, aktif veya yetkili bir dershane context'i (Tenant) bulunamadı."
+                    "detail": "Kurum bilgisi bulunamadı. Lütfen yeniden giriş yapın."
                 },
             )
 
