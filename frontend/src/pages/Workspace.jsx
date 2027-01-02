@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import api from '../services/api';
 import AccountCode from './AccountCode';
-import { MyConsents, Notice } from './Privacy';
+import { MyConsents, MyRequests, Notice } from './Privacy';
 import SecondStep from './SecondStep';
 import Sessions from './Sessions';
 import { plainText } from '../services/schoolLanguage';
@@ -22,6 +22,7 @@ export function Profile({ me, role, students, dark, updateMe }) {
     <Sessions />
     <Notice onRead={() => updateMe(account => ({ ...account, notice_unread: false }))} />
     {['OGRENCI', 'VELI'].includes(me.role) && <MyConsents student={me.role === 'OGRENCI'} />}
+    <MyRequests />
     {me.email_verified ? <p className="text-sm">E-posta doğrulandı.</p> : <AccountCode />}
     {students?.length > 0 && <div className="border-t border-slate-500/20 pt-4 space-y-2">
       <h2 className="font-bold">Bağlı öğrenciler</h2>

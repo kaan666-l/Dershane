@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import csv
 import uuid
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from io import StringIO
 from secrets import token_urlsafe
 from typing import List, Literal, Optional
@@ -25,7 +25,7 @@ from ..core.config import APP_TZ
 from ..schemas.institution import current_policy
 from ..schemas.staff_scope import ScopeInput, ScopeOut, ScopeSummary
 from ..schemas.responses import CSV, Message, Timestamp, XLSX, download as file_docs, errors
-from ..services import guardians, second_step, security_events, staff_scope
+from ..services import erasure, guardians, second_step, security_events, staff_scope
 from ..services.account_grants import close_sessions
 from ..services.institution import logo_key
 from ..services.security_events import note
@@ -58,6 +58,7 @@ class UserOut(BaseModel):
     branch: Optional[str] = None        # Öğretmen ise branşı
     grade_level: Optional[int] = None
     class_branch: Optional[str] = None
+    erased: bool = False  # Verileri silindi. Adı yalnız yasal süresi dolmayan sözleşmesi için duruyor.
     classroom_id: Optional[uuid.UUID] = None
     second_step: bool | None = None     # Yalnız müdürün listesinde dolu gelir.
     scope: ScopeSummary | None = None   # Yalnız müdürün listesinde, öğretmen, rehberlik ve koç için dolu gelir.
@@ -309,7 +310,7 @@ def audit_title(path):
         ("/cancel", "Etüt iptali"), ("/approve", "Etüt onayı"), ("/assign", "Etüt atama"), ("/move", "Etüt saati değişikliği"),
         ("/exams/preview", "Deneme belgesi önizleme"),
         ("submissions", "Ödev teslimi"), ("/exams", "Deneme sınavı"), ("risks", "Başarı uyarısı"),
-        ("privacy", "Aydınlatma metni"), ("/consents", "Açık rıza"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"), ("/parents", "Veli bağlantısı"),
+        ("privacy", "Aydınlatma metni"), ("/consents", "Açık rıza"), ("/data-requests", "Kişisel veri başvurusu"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"), ("/parents", "Veli bağlantısı"),
         ("emergency-contact", "Acil durum kişisi"),
         ("/users/{user_id}", "Hesabı pasifleştirme"), ("users", "Kullanıcı"), ("attendance", "Yoklama"), ("study-sessions", "Etüt"),
         ("homeworks", "Ödev"), ("smtp-settings", "E-posta gönderimi"), ("test-email", "Test e-postası"),
@@ -403,6 +404,8 @@ async def security_history(
             return audit_title(event.detail)
         if event.kind.startswith("parent_"):
             return event.detail and "Görür: " + ", ".join(PARENT_RIGHTS[right] for right in event.detail.split(","))
+        if event.kind == erasure.EVENT:
+            return erasure.describe(event.detail.split(","))
         return event.detail and " → ".join(AUDIT_ROLES[role] for role in event.detail.split(">"))
 
     return [SecurityEventOut(
@@ -588,8 +591,11 @@ async def set_student_active(db: AsyncSession, manager: User, user_id: uuid.UUID
         raise HTTPException(404, "Öğrenci bulunamadı.")
     if student.role != UserRole.OGRENCI:
         raise HTTPException(409, "Yalnızca öğrenci hesaplarının durumu değiştirilebilir.")
+    if student.erased_at:
+        raise HTTPException(409, "Bu kişinin verileri silindi. Yeniden kayıt için yeni hesap açın.")
     if student.is_active != active:
         student.is_active = active
+        student.left_at = None if active else datetime.now(timezone.utc)
         student.session_version += 1
         if not active:
             await close_sessions(db, student)

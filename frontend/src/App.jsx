@@ -373,6 +373,7 @@ function Panel({ me, updateMe, toast, setToast }) {
           grade: s.class_branch || (s.grade_level ? `${s.grade_level}. Sınıf` : '—'),
           phone: s.phone || '—',
           status: s.is_active !== false ? 'Aktif' : 'Pasif',
+          erased: s.erased, // Adı yalnız süresi dolmayan sözleşmesi için duruyor, hesap yeniden açılamaz.
           targetUniversity: s.target_university || 'Belirtilmemiş',
           targetDepartment: s.target_department || 'Belirtilmemiş',
           exams: `Hedef: ${s.target_university || 'Seçilmedi'} / ${s.target_department || 'Seçilmedi'}`,
@@ -437,7 +438,7 @@ function Panel({ me, updateMe, toast, setToast }) {
             mergedMap.set(userId, {
               id: u.id || u.user_id,
               name: fullName,
-              email: u.email || '-',
+              email: u.erased ? 'Verileri silindi' : u.email || '-',
               active: u.is_active,
               roles: Array.from(new Set(incomingRoles)),
               branch: u.branch || '',
@@ -1115,7 +1116,8 @@ function Panel({ me, updateMe, toast, setToast }) {
         {activeTab === 'profile' && <Profile me={me} role={roleNames[me.role]} dark={darkMode} updateMe={updateMe} />}
         {activeTab === 'weekly' && (isTeacher || isMudur) && <Weekly me={me} dark={darkMode} />}
         {activeTab === 'notifications' && canReadNotifications && <Notifications dark={darkMode} />}
-        {activeTab === 'settings' && isMudur && <InstitutionSettings me={me} dirtyRef={unsaved} updateMe={updateMe} dark={darkMode} staff={staffList} />}
+        {activeTab === 'settings' && isMudur && <InstitutionSettings me={me} dirtyRef={unsaved} updateMe={updateMe} dark={darkMode} staff={staffList}
+          onErased={() => { refreshStudents(v => v + 1); refreshStaff(v => v + 1); }} />}
         {activeTab === 'studyAttendance' && attendanceUser && (
           <StudyAttendance dirtyRef={unsaved} userId={attendanceUser} dark={darkMode} coach={isCoach} teacher={isTeacher} />
         )}
@@ -1221,10 +1223,10 @@ function Panel({ me, updateMe, toast, setToast }) {
                 { key: 'target', label: 'Hedef Üniversite', value: s => s.targetUniversity === 'Belirtilmemiş' ? null : s.targetUniversity,
                   render: s => s.targetUniversity },
                 { key: 'status', label: 'Durum', className: 'whitespace-nowrap', value: s => s.status,
-                  render: s => <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${s.status === 'Aktif' ? 'bg-emerald-500/10 text-emerald-700 in-[.scheme-dark]:text-emerald-300' : 'bg-slate-500/10'}`}>{s.status}</span> },
+                  render: s => <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${s.status === 'Aktif' ? 'bg-emerald-500/10 text-emerald-700 in-[.scheme-dark]:text-emerald-300' : 'bg-slate-500/10'}`}>{s.erased ? 'Verileri silindi' : s.status}</span> },
                 { key: 'actions', label: 'İşlemler', className: 'whitespace-nowrap', render: s => <>
                   <Button variant="quiet" icon={Eye} aria-label={s.name + ' bilgileri'} onClick={() => setSelectedStudentForModal(s)} />
-                  {isMudur && <Button aria-label={(s.status === 'Aktif' ? 'Pasifleştir · ' : 'Etkinleştir · ') + s.name}
+                  {isMudur && !s.erased && <Button aria-label={(s.status === 'Aktif' ? 'Pasifleştir · ' : 'Etkinleştir · ') + s.name}
                     onClick={() => toggleStudentAccess(s)}>{s.status === 'Aktif' ? 'Pasifleştir' : 'Etkinleştir'}</Button>}
                 </> },
               ]} />}

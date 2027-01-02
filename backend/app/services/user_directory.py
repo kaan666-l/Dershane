@@ -13,6 +13,7 @@ def user_entry(user, branch=None, class_branch=None, classroom_id=None):
         id=user.id, tenant_id=user.tenant_id, first_name=user.first_name, last_name=user.last_name,
         email=user.email, phone=user.phone, role=user.role, is_active=user.is_active, branch=branch,
         grade_level=int(grade) if grade.isdecimal() else None, class_branch=class_branch, classroom_id=classroom_id,
+        erased=user.erased_at is not None,
     )
 
 
@@ -42,7 +43,7 @@ async def list_directory(db, actor, role=None):
     Managers list everyone. Other staff list only the students they are responsible for.
     """
     query = select(
-        User.id, User.tenant_id, User.first_name, User.last_name, User.email, User.phone, User.role, User.is_active,
+        User.id, User.tenant_id, User.first_name, User.last_name, User.email, User.phone, User.role, User.is_active, User.erased_at,
         TeacherProfile.branch, StudentProfile.class_branch, StudentProfile.classroom_id,
         second_step.enabled().label("second_step"),
     ).select_from(User).outerjoin(TeacherProfile, profile_of(TeacherProfile, UserRole.OGRETMEN)).outerjoin(

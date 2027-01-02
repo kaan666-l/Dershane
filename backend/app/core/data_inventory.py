@@ -44,7 +44,7 @@ INVENTORY = {
         data="Sözleşme tutarı, taksitler, ödeme tarihi ve yöntemi, belge numarası, hatırlatmalar. Kart bilgisi alınmaz.",
         purpose="Ücreti izlemek ve tahsil etmek",
         readers="Müdür, öğrencinin kendisi ve ödeme sorumlusu veli",
-        suggestion="contract", tables=("contracts", "installments", "installment_reminders")),
+        suggestion="law", tables=("contracts", "installments", "installment_reminders")),
     "messages": dict(
         title="Bildirimler ve e-postalar", people="Bütün kullanıcılar",
         data="Bildirim başlığı ve metni, okunma durumu, bildirimi açan cihazın adresi",
@@ -54,10 +54,10 @@ INVENTORY = {
     "security": dict(
         title="Giriş ve işlem kayıtları", people="Bütün kullanıcılar",
         data="Açık oturumlar ve cihaz türü, iki adımlı doğrulama, kimin hangi işlemi yaptığı, reddedilen girişler, "
-             "aydınlatma ve açık rıza kayıtları",
+             "aydınlatma ve açık rıza kayıtları, kişisel veri başvuruları",
         purpose="Hesapları korumak, yapılan işlemi sonradan gösterebilmek",
         readers="Müdür. Herkes kendi açık oturumlarını görür.",
-        suggestion="interest", tables=("account_grants", "second_factors", "audit_logs", "security_events")),
+        suggestion="interest", tables=("account_grants", "second_factors", "audit_logs", "security_events", "data_requests")),
 }
 NOT_PERSONAL = {
     "tenants": "Kurumun kendi bilgileri", "classrooms": "Derslikler", "tenant_holidays": "Tatil günleri",

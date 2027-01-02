@@ -65,6 +65,31 @@ systemctl start dershane-yedek.service && cat /srv/dershane-yedek/status.json
 
 Son durum `status.json` dosyasındadır: son başarılı yedeğin saati, boyutu, süresi ve varsa hata. İçinde kişisel veri yoktur.
 
+### Silinenler listesi
+
+Verileri silinen kişi, silmeden önce alınan yedekte hâlâ durur. O yedek geri yüklenirse kişi geri gelmesin diye her silme, yedek klasörlerindeki `silinenler.jsonl` dosyasına da yazılır. Dosyada yalnız anlamsız kimlik numaraları, tarih ve silinen veri türleri bulunur, ad veya adres bulunmaz. Dosya hiçbir zaman kısalmaz, eski yedeklerle birlikte silmeyin.
+
+`take` her yedekte listeyi günceller. İki yedek arasındaki silmeler de kaybolmasın diye listeyi ayrıca beş dakikada bir güncelleyin. `/etc/systemd/system/dershane-silinenler.service`, yedek servisiyle aynıdır, yalnız son satırı değişir:
+
+```ini
+ExecStart=/opt/dershane-yedek/bin/python /opt/dershane-yedek/backup.py erased --to /srv/dershane-yedek --to /mnt/ikinci-yer/dershane-yedek
+```
+
+`/etc/systemd/system/dershane-silinenler.timer`:
+
+```ini
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl daemon-reload && systemctl enable --now dershane-silinenler.timer
+```
+
 ## Otomatik geri yükleme provası
 
 Ayda bir ve her büyük güncellemeden sonra, anahtarın bulunduğu bilgisayarda, canlı sunucudan **ayrı** bir PostgreSQL 17 ile çalıştırın:
@@ -268,15 +293,20 @@ DELETE FROM device_tokens;
     docker run --rm --pull never --network none --user 0 -v $volume -v "${backup}:/from:ro" $image tar --numeric-owner -xpzf /from/private_uploads.tgz -C /to
     docker run --rm --pull never --network none --user 0 -v $volume -v "${backup}:/from:ro" $image tar --numeric-owner -dzf /from/private_uploads.tgz -C /to
     docker @admin run --rm migrate python -m alembic current --check-heads
+    $erased = 'YEDEK_KLASORU/silinenler.jsonl'  # Yedeğin içinde değil, yanındadır. En yeni kopyayı kullanın.
+    if (Test-Path $erased) { Get-Content $erased | docker @run run --rm -T --no-deps api python -m backend.app.reapply_erasures }
+    elseif ((Read-Host 'Silinenler listesi yok. Bu kurulumda hiç veri silinmediyse EVET yazın') -cne 'EVET') { throw 'Listeyi bulun.' }
     docker @run up -d --no-build --pull never
 }
 ```
 
 İkinci `tar` açılan dosyaları arşivle karşılaştırır, fark varsa durur.
 
+`reapply_erasures`, yedekten sonra silinmiş kişileri kopyadan yeniden siler ve yalnız sayı yazar. **Site bundan önce açılmaz.** İkinci kez çalıştırmak bir şey değiştirmez. Yedek bu komutu tanımayan eski bir sürümdense önce sürümü güncelleyin, sonra listeyi uygulayın.
+
 ## 7. Doğrulama
 
-1. `curl.exe -k -sSi https://localhost/health` ve `/ready` 200 vermeli.
+1. `curl.exe -k -sSi https://localhost/health` ve `/ready` 200 vermeli. Silinenler listesi varsa `reapply_erasures` çıktısındaki sayı, listedeki satır sayısıyla aynı olmalı.
 2. Hedef PostgreSQL'i durdurun: `/health` 200, `/ready` 503. Yeniden başlatın: `/ready` 200.
 3. `dershane_app` ile bağlanıp `SELECT current_user, count(*) FROM users` çalıştırın. Kurum seçilmediği için sayı 0 olmalı.
 4. Kendi hesabınızla girin. Öğrenci, taksit ve yoklama kayıtlarını kaynakla karşılaştırın. Bir ödev PDF'ini indirin, kurum logosunun göründüğünü denetleyin.

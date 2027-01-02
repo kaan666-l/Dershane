@@ -2,6 +2,7 @@
 
     python backup.py keys   FOLDER                                      once, on the computer that will keep the private key
     python backup.py take   --files UPLOADS --to FOLDER [--to SECOND] --public KEY.pub [--keep-days 35]
+    python backup.py erased --to FOLDER [--to SECOND]                   keeps the list of erased people up to date
     python backup.py verify --from FOLDER_OR_FILE --private KEY.key     restores into a new temporary database and compares
     python backup.py open   --from FILE --private KEY.key --to EMPTY_FOLDER
 
@@ -38,6 +39,12 @@ ALWAYS_KEPT = 3
 # The operator puts an empty file with this name into each target once. Without it a disk or network folder that is not
 # mounted would look like an empty folder, and every copy would silently land on the server's own disk.
 TARGET = "dershane-yedek-hedefi"
+# Whose data was erased, when, and which parts. Ids only. An older backup still holds these people, so the list stays
+# outside the backups and is applied after a restore, see backend/app/reapply_erasures.py.
+ERASED_LIST = "silinenler.jsonl"
+ERASED = """
+SELECT json_build_object('id', id, 'tenant', tenant_id, 'person', subject_id, 'actor', actor_id, 'parts', detail, 'at', created_at)
+FROM public.security_events WHERE kind = 'data_erased' ORDER BY created_at, id;"""
 SETTINGS = "SET timezone='UTC'; SET datestyle='ISO, YMD'; SET intervalstyle='postgres'; SET extra_float_digits=1; SET bytea_output='hex';"
 # One line per table: the number of rows and the sum of a digest of every row. Request counters are not backed up.
 SUMMARY = """
@@ -280,11 +287,54 @@ def clear(folders):
             path.unlink()
 
 
+def remember_erasures(db, folders):
+    """Only adds lines. A database that was restored a moment ago knows fewer erasures than the list does."""
+    db.ask("SELECT pg_advisory_lock(hashtextextended('dershane erasures', 0));")
+    try:
+        if db.ask("SELECT to_regclass('public.security_events') IS NULL;") == "t":
+            return  # An installation that has not been upgraded yet.
+        erased = {json.loads(line)["id"]: line for line in db.ask(ERASED).splitlines()}
+        for folder in folders:
+            path = folder / ERASED_LIST
+            lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+            known = {json.loads(line)["id"] for line in lines}
+            if new := [line for key, line in erased.items() if key not in known]:
+                partial = path.with_suffix(".partial")
+                with partial.open("w", encoding="utf-8", newline="\n") as output:
+                    output.write("\n".join([*lines, *new]) + "\n")
+                    output.flush()
+                    os.fsync(output.fileno())
+                partial.replace(path)
+    finally:
+        db.ask("SELECT pg_advisory_unlock(hashtextextended('dershane erasures', 0));")
+
+
+def need_whole_view(db):
+    if db.ask("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user;") != "t":
+        raise Failed("Yedek rolü bütün kurumları göremiyor. Satır güvenliğini aşabilen yönetici rolü gerekir.")
+
+
+def need_targets(folders):
+    if not (folders[0] / TARGET).is_file():
+        raise Failed(f"Yedek klasöründe {TARGET} dosyası yok. Disk bağlı değil veya klasör hazırlanmamış.")
+    if not all((folder / TARGET).is_file() for folder in folders):
+        raise Failed(f"İkinci konumda {TARGET} dosyası yok. Disk bağlı değil veya klasör hazırlanmamış.")
+
+
+def erased(options):
+    os.umask(0o077)
+    need_targets(options.to)
+    with session() as db:
+        need_whole_view(db)
+        remember_erasures(db, options.to)
+    print("Silinenler listesi güncel.")
+
+
 def write_backup(options, folders, name):
     first, receiver = folders[0], serialization.load_pem_public_key(options.public.read_bytes())
     with session() as db:
-        if db.ask("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user;") != "t":
-            raise Failed("Yedek rolü bütün kurumları göremiyor. Satır güvenliğini aşabilen yönetici rolü gerekir.")
+        need_whole_view(db)
+        remember_erasures(db, folders)
         if db.ask("SELECT pg_try_advisory_lock(hashtextextended('dershane backup', 0));") != "t":
             raise Failed("Başka bir yedek şu anda sürüyor.")
         try:
@@ -316,8 +366,7 @@ def take(options):
     try:
         if not options.files.is_dir():
             raise Failed("Yükleme klasörü bulunamadı.")
-        if not all((folder / TARGET).is_file() for folder in folders):
-            raise Failed(f"İkinci konumda {TARGET} dosyası yok. Disk bağlı değil veya klasör hazırlanmamış.")
+        need_targets(folders)
         manifest = write_backup(options, folders, name)
         removed = sum(prune(folder, options.keep_days, now) for folder in folders)
     except Exception as exc:
@@ -443,6 +492,9 @@ def main():
     command.add_argument("--public", type=Path, required=True)
     command.add_argument("--keep-days", type=int, default=35)
     command.set_defaults(work=take)
+    command = commands.add_parser("erased")
+    command.add_argument("--to", type=Path, required=True, action="append")
+    command.set_defaults(work=erased)
     for name, work in (("verify", verify), ("open", open_backup)):
         command = commands.add_parser(name)
         command.add_argument("--from", dest="source", type=Path, required=True)

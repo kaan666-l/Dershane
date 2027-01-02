@@ -78,11 +78,13 @@ def parse_students(filename, data):
         raise HTTPException(400, "Dosya okunamadı. Şablonu ve biçimi kontrol edin.") from exc
 
 
-def export_students(rows, extension):
-    def safe(value):
-        value = (value or "").strip()
-        return "'" + value if value.startswith(("=", "+", "-", "@")) else value
+def safe(value):
+    """A value that starts like a formula would run when the file is opened."""
+    value = (value or "").strip()
+    return "'" + value if value.startswith(("=", "+", "-", "@")) else value
 
+
+def export_students(rows, extension):
     if extension == "csv":
         stream = StringIO(newline="")
         writer = csv.writer(stream, delimiter=";", quoting=csv.QUOTE_ALL)

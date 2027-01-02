@@ -163,6 +163,9 @@ RULES = {text: text for text in (
     "Bir etiket iki kez seçilemez.",
     "En az bir yetki seçin. Hiçbirini görmeyecekse bağı kaldırın.",
     "Acil durum kişisinin adını ve telefonunu birlikte yazın.",
+    "Neyin düzeltilmesini veya neye itiraz edildiğini yazın.",
+    "Başvurunun geldiği gün bugün veya son bir yıl içinde olmalı.",
+    "Başvurunun neden kabul edilmediğini yazın.",
 )} | {
     "Tarih/saat alanı timezone bilgisi içermelidir (ör. '2026-09-10T09:00:00+03:00').": "Tarih ve saati eksiksiz girin.",
     "Yoklama durumu sadece COMPLETED (Katıldı) veya ABSENT (Devamsız) olabilir.":

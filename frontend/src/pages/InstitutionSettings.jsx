@@ -4,6 +4,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import api from '../services/api';
 import CalendarSettings from './CalendarSettings';
 import Consents from './Consents';
+import DataRequests from './DataRequests';
 import DataInventory from './DataInventory';
 import InstitutionLogo from './InstitutionLogo';
 import AuditHistory from './AuditHistory';
@@ -166,7 +167,7 @@ function rejectedField(err) {
 
 const failure = err => reasonOf(err, 'İşlem tamamlanamadı. Alanları kontrol edip yeniden deneyin.');
 
-export default function InstitutionSettings({ dark, me, staff, dirtyRef, updateMe }) {
+export default function InstitutionSettings({ dark, me, staff, dirtyRef, updateMe, onErased }) {
   const [tab, setTab] = useState('identity');
   const [data, setData] = useState(null);
   const [d, setDraft] = useState(null);
@@ -427,7 +428,8 @@ export default function InstitutionSettings({ dark, me, staff, dirtyRef, updateM
       </div>
     </form>
     {tab === 'hours' && <div className={card}><CalendarSettings teachers={teachers} dark={dark} /></div>}
-    {tab === 'privacy' && <><div className={card}><Consents /></div>
+    {tab === 'privacy' && <><div className={card}><DataRequests onErased={onErased} /></div>
+      <div className={card}><Consents /></div>
       <div className={card}><AuditHistory key={data.privacy.label} /></div></>}
     {tab === 'security' && <div className={card}><SecurityEvents me={me} /></div>}
     {tab === 'finance' && <div className={card}><Usage /></div>}

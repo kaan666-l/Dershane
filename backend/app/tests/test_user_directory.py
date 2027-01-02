@@ -84,7 +84,7 @@ async def test_profiles_follow_role_and_deletion(portal):
                     phone="05550000000", role=role, **fields)
         response = await api.post(USERS, json=body)
         assert response.status_code == 201
-        expected = dict(EMPTY, id=response.json()["id"], tenant_id=tenant, classroom_name=None, email_verified=None, second_step=None, scope=None,
+        expected = dict(EMPTY, id=response.json()["id"], tenant_id=tenant, classroom_name=None, email_verified=None, second_step=None, scope=None, erased=False,
                         is_active=True, **{key: body[key] for key in ("email", "first_name", "last_name", "phone", "role")})
         return response.json(), expected
 

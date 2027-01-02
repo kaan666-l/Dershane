@@ -30,9 +30,10 @@ from backend.app.routers import users
 from backend.app.routers.class_schedules import LessonInput, add_lesson
 from backend.app.routers.study_sessions import book_study_session
 from backend.app.routers.users import UserRoleUpdate, update_user_role
+from backend.app.schemas.data_request import Conclusion, OwnRequest
 from backend.app.schemas.staff_scope import ScopeInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
-from backend.app.services import account_grants, finance_reminders, second_step, staff_scope, study_assignment
+from backend.app.services import account_grants, data_requests, finance_reminders, second_step, staff_scope, study_assignment
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -43,7 +44,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("notifications", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("notifications", "data_requests", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -385,3 +386,24 @@ async def test_a_duty_is_never_saved_for_a_role_that_just_changed(world, monkeyp
     waited, winner, loser = await world.race(demote, duty(world, everyone=True))
     assert waited and winner[0] == 200 and loser[0] == 409
     assert await world.rows(f"SELECT 1 FROM staff_scopes WHERE staff_id = '{world.keys['teacher']}'") == []
+
+
+async def test_a_request_is_sent_once_and_answered_once(world):
+    """Two devices send the same request, then two managers answer it differently."""
+    student, manager = (SimpleNamespace(**vars(person(world, name)), first_name="Eş", last_name="Zamanlı") for name in ("pupil", "manager"))
+
+    async def send(db):
+        await data_requests.apply(db, student, OwnRequest(person_id=student.id, kind="object", detail="İtiraz ediyorum."))
+
+    waited, winner, loser = await world.race(send, send)
+    assert waited and winner[0] == 200 and loser[0] == 409 and "yanıt bekleyen" in loser[1]
+    (key,), = await world.rows("SELECT id FROM data_requests")
+
+    def answering(accepted, answer):
+        async def work(db):
+            await data_requests.conclude(db, manager, key, Conclusion(accepted=accepted, answer=answer))
+        return work
+
+    waited, winner, loser = await world.race(answering(True, "Kullanımı durdurduk."), answering(False, "Kabul etmiyoruz."))
+    assert waited and winner[0] == 200 and loser[0] == 409 and "daha önce" in loser[1]
+    assert await world.rows("SELECT state, answer FROM data_requests") == [("answered", "Kullanımı durdurduk.")]

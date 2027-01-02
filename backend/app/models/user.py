@@ -120,6 +120,8 @@ class User(TimestampMixin, TenantIsolatedMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     
     fcm_token: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    left_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))    # Hesap kapandı. Saklama süresi buradan sayılır.
+    erased_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))  # Verileri silindi. Hesap bir daha açılamaz.
 
     tenant: Mapped["Tenant"] = relationship(back_populates="users")
 

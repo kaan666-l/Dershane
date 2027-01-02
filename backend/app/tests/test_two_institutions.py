@@ -32,7 +32,8 @@ ANY_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 DAY = "2024-06-03"  # A Monday.
 # These answers also tell when or how often something was asked, and the public search lists every institution that chose
 # to be found. They are still searched for the other institution's ids.
-MOVING = {"/users/audit", "/users/security-events", "/auth/sessions", "/dashboard/", "/dashboard/live", "/auth/institutions"}
+MOVING = {"/users/audit", "/users/security-events", "/auth/sessions", "/dashboard/", "/dashboard/live", "/auth/institutions",
+          "/data-requests/{key}/copy"}
 
 
 class Own(dict):
@@ -139,6 +140,10 @@ class House:
         consent = dict(title="Fotoğraf", text="Fotoğrafımın paylaşılmasına izin veriyorum.")
         own["consent"] = (await do("MUDUR", "POST", "/consents/", json=consent))[0]["key"]
         await do("VELI", "PUT", f"/consents/{own['consent']}/answer", json=dict(student_id=student, given=True))
+        own["person_id"] = student
+        for kind in ("access", "erase"):
+            await do("VELI", "POST", "/data-requests/mine", json=dict(person_id=student, kind=kind))
+        own.update({row["kind"]: row["id"] for row in await do("MUDUR", "GET", "/data-requests/")})
         own["device"] = (await do("MUDUR", "GET", "/auth/sessions"))[0]["id"]
         await do("MUDUR", "PUT", f"/users/{student}/emergency-contact", json=dict(name="Deniz Yakın", phone="0555 000 00 00"))
 
@@ -187,6 +192,7 @@ def address(path, operation, own):
     """The address and query of one operation, built from own. Ids that it takes are remembered in own.used."""
     names = {"user_id": "teacher_id"} if path in STAFF else {"session_id": "device"} if path.startswith("/auth/") else \
         {"key": "consent"} if path.startswith("/consents/") else \
+        {"key": "access" if path.endswith("/copy") else "erase"} if path.startswith("/data-requests/") else \
         {"note_id": "returned"} if path == "/teacher-notes/{note_id}" else {}  # Only a returned note can be written again.
     query, filled = {}, path
     for item in operation.get("parameters", ()):
@@ -204,6 +210,7 @@ EMPTY = {("/study-sessions/assign", "classroom_id", 422), ("/homeworks/", "class
 TOPICS = [dict(topic="Fizik", correct=5, wrong=1, blank=0)]
 SLOT = interval(DAY, "13:00", "14:00")
 NOTE = dict(tags=["Odaklanma"], body="Not")
+TODAY = datetime.now(APP_TZ).date().isoformat()
 # What each writing operation is sent. Operations without an id anywhere are not listed, they cannot name a record.
 BODIES = {
     ("post", FINANCE + "/contracts"): [lambda o: dict(student_id=o["student_id"], total_amount=100, installment_count=1,
@@ -238,6 +245,10 @@ BODIES = {
         lambda o: dict(title="Ödev", description="Oku", due_date="2030-04-05T18:00:00+03:00", classroom_id=o["classroom_id"])],
     ("patch", "/homeworks/submissions/{submission_id}"): [lambda o: dict(status="MISSING")],
     ("put", "/consents/{key}/answer"): [lambda o: dict(student_id=o["student_id"], given=False)],
+    ("post", "/data-requests/"): [lambda o: dict(person_id=o["person_id"], kind="object", detail="Yazılı başvuru", received_on=TODAY)],
+    ("post", "/data-requests/mine"): [lambda o: dict(person_id=o["person_id"], kind="object", detail="İtiraz ediyorum")],
+    ("put", "/data-requests/{key}/identity"): [lambda o: dict(how="document")],
+    ("put", "/data-requests/{key}/conclusion"): [lambda o: dict(accepted=False, answer="Kabul edilmedi.")],
     ("post", "/teacher-notes/"): [lambda o: dict(NOTE, student_id=o["student_id"])],
     ("put", "/teacher-notes/{note_id}"): [lambda o: dict(NOTE, student_id=o["student_id"])],
     ("put", "/teacher-notes/{note_id}/text"): [lambda o: dict(NOTE, version=1)],
@@ -272,7 +283,7 @@ def requests(method, path, operation):
         return [lambda o: {}]
     bodies = BODIES.get((method, path), ())
     wanted = id_fields(content["application/json"]["schema"])
-    own = Own({name: str(uuid4()) for name in ("student_id", "parent_id", "teacher_id", "classroom_id", "session_id", "sibling")})
+    own = Own({name: str(uuid4()) for name in ("student_id", "parent_id", "teacher_id", "classroom_id", "session_id", "sibling", "person_id")})
     sent = [body(own) for body in bodies]
     named = {name for body in sent for row in (body if isinstance(body, list) else [body]) for name, value in row.items()
              if ANY_ID.search(json.dumps(value))}

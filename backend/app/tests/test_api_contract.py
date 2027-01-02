@@ -23,7 +23,7 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 145
+OPERATIONS = 155
 EMPTY = {
     ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
     ("post", "/auth/second-step/disable"), ("delete", "/users/{user_id}/second-step"),
@@ -33,13 +33,14 @@ EMPTY = {
     ("delete", "/holidays/{holiday_id}"), ("delete", "/holidays/teacher-leaves/{leave_id}"),
     ("delete", "/users/{user_id}"), ("patch", "/users/{user_id}/reactivate"),
     ("patch", "/users/{user_id}/parents/{parent_id}"), ("delete", "/users/{user_id}/parents/{parent_id}"),
-    ("put", "/users/{user_id}/emergency-contact"), ("delete", "/consents/{key}"),
+    ("put", "/users/{user_id}/emergency-contact"), ("delete", "/consents/{key}"), ("delete", "/data-requests/expired/{person_id}"),
 }
 FILES = {
     "/users/students/export": {CSV, XLSX},
     GUIDANCE + "/exams/template": {CSV, XLSX},
     GUIDANCE + "/exams/bulk-template": {CSV, XLSX},
     "/my-exams/template": {CSV, XLSX},
+    "/data-requests/{key}/copy": {XLSX},
     "/homeworks/{homework_id}/attachment": {PDF},
     "/homeworks/submissions/{submission_id}/file": {PDF},
     "/tenants/me/logo/{key}": IMAGES,
@@ -51,6 +52,7 @@ CREATED = {("post", path) for path in (
     "/study-sessions/assign", "/availability/", "/availability/upload-document/{teacher_id}", "/holidays/",
     "/holidays/teacher-leaves", "/notifications/device-token", "/class-schedules/", "/classrooms/", "/homeworks/",
     "/homeworks/with-attachment", "/my-exams/", "/teacher-notes/", "/teacher-notes/{note_id}/study-request", "/consents/",
+    "/data-requests/", "/data-requests/mine",
     FINANCE + "/contracts", GUIDANCE + "/exams", GUIDANCE + "/exams/bulk",
 )}
 UPLOADS = {("post", "/users/students/import"), ("put", "/tenants/me/logo"), ("post", "/my-exams/preview"),
