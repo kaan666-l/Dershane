@@ -13,13 +13,13 @@ export const columnName = (titles, index) => `${letter(index)} · ${titles[index
 
 const text = value => value == null ? '' : String(value);
 const place = value => value === '' ? null : Number(value);
-export const emptyLesson = { name: '', correct: '', wrong: '', blank: '', questions: '' };
+export const emptyLesson = { name: '', correct: '', wrong: '', blank: '', net: '', questions: '' };
 
 // Sunucunun başlıklardan tahmin ettiği sütunlar. Eksik kalanı kullanıcı tamamlar.
 export function draftOf({ guess, name }) {
   const draft = Object.fromEntries(Object.keys(fields).map(key => [key, text(guess[key])]));
   return { ...draft, name: name || '', shape: guess.topic == null ? 'lessons' : 'topics',
-    lessons: guess.lessons.map(lesson => ({ name: lesson.name, correct: text(lesson.correct), wrong: text(lesson.wrong), blank: text(lesson.blank), questions: text(lesson.questions) })) };
+    lessons: guess.lessons.map(lesson => ({ name: lesson.name, correct: text(lesson.correct), wrong: text(lesson.wrong), blank: text(lesson.blank), net: text(lesson.net), questions: text(lesson.questions) })) };
 }
 
 // Kaydedilecek düzen ya da kullanıcının düzeltmesi gereken ilk eksik.
@@ -41,8 +41,8 @@ export function planOf(draft, { line, above }) {
       if (lesson.correct === '' || lesson.wrong === '') return problem(`${name} için doğru ve yanlış sütunlarını seçin.`);
       const questions = Number(lesson.questions);
       if (lesson.blank === '' && !(Number.isInteger(questions) && questions >= 1 && questions <= 500)) return problem(`${name} için boş sütununu seçin veya soru sayısını yazın.`);
-      const row = { name, correct: place(lesson.correct), wrong: place(lesson.wrong), blank: place(lesson.blank), questions: lesson.blank === '' ? questions : null };
-      used.push(row.correct, row.wrong, row.blank);
+      const row = { name, correct: place(lesson.correct), wrong: place(lesson.wrong), blank: place(lesson.blank), net: place(lesson.net), questions: lesson.blank === '' ? questions : null };
+      used.push(row.correct, row.wrong, row.blank, row.net);
       plan.lessons.push(row);
     }
     if (new Set(plan.lessons.map(lesson => lesson.name.toLocaleLowerCase('tr'))).size < plan.lessons.length) return problem('Aynı ders iki kez yazılmış. Birini kaldırın.');

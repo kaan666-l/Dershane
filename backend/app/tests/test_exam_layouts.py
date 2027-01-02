@@ -48,7 +48,7 @@ def test_lessons_side_by_side_are_read_with_a_saved_layout():
     layouts = {layout.header: layout}
     for name, build in (("a.csv", csv_file), ("a.xlsx", xlsx_file)):
         assert "eşleştirin" in refused(name, build(*rows))
-        entries, _, day, used, empty = parse_bulk(name, build(*rows), layouts)
+        entries, _, day, used, empty, _ = parse_bulk(name, build(*rows), layouts)
         assert used is layout and day.isoformat() == "2024-01-05" and empty == ["7. satır · Gelmeyen Kişi"]
         first, second = entries
         assert (first["name"], first["number"], first["where"]) == ("Ayşe Işık", "12", "5. satır")
@@ -72,7 +72,7 @@ def test_titles_are_guessed_and_the_file_proves_the_plan():
     rows = wide([12, "Ayşe Işık", 30, 8, 2, 28, 20, 0, 20, 20])
     found = best_guess(text_rows(rows))
     assert (found["line"], found["above"], found["student"], found["number"]) == (3, True, 1, 0)
-    assert found["lessons"] == [dict(name="TYT Türkçe", correct=2, wrong=3, blank=4), dict(name="Matematik", correct=6, wrong=7, blank=8)]
+    assert found["lessons"] == [dict(name="TYT Türkçe", correct=2, wrong=3, blank=4, net=5), dict(name="Matematik", correct=6, wrong=7, blank=8, net=9)]
     assert len(tried("a.csv", csv_file(*rows), Plan(**plan()))) == 5
     for changes, said in ((dict(line=20), "Başlık satırını"), (dict(student=5), "tutmuyor"), (dict(lessons=[dict(name="Türkçe", correct=5, wrong=3, blank=40)]), "eksik")):
         if "student" in changes:
@@ -88,8 +88,8 @@ def test_titles_are_guessed_and_the_file_proves_the_plan():
 def test_rows_of_topics_keep_their_line_and_question_count():
     rows = text_rows([["Aday", "Bölüm", "Kazanım adı", "Doğru S.", "Yanlış S.", "Toplam S."], ["Ali Can", "Fizik", "Optik", 2, 1, 4]])
     explained = Plan(line=0, student=0, lesson=1, topic=2, correct=3, wrong=4, total=5)
-    written, lines, empty = rewritten(rows, explained)
-    assert lines == [1, 2] and not empty and written[1] == ["Ali Can", "", "Fizik", "Optik", "2", "1", "4"]
+    written, lines, empty, nets = rewritten(rows, explained)
+    assert lines == [1, 2] and not empty and not nets and written[1] == ["Ali Can", "", "Fizik", "Optik", "2", "1", "4"]
     layout = Layout(rows, **explained.model_dump())
     entries, *_ = parse_bulk("a.csv", csv_file(*rows), {layout.header: layout})
     assert entries[0]["topics"] == [dict(topic="Fizik · Optik", correct=2, wrong=1, blank=1)]

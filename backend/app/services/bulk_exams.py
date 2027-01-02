@@ -17,6 +17,7 @@ from .exam_files import (
     MAX_TOPICS, TEMPLATE_HEADER, TEMPLATE_ROWS, TOTALS, fail, file_kind, find_columns, fold, pdf_pages, preface_text,
     read_details, read_tables, read_topic, section_total, sheet_download, text_rows,
 )
+from . import exam_uploads
 from .exam_layouts import keep, known, rewritten, saved
 from .names import full_name
 from .staff_scope import limit, students_of
@@ -120,15 +121,15 @@ def tried(filename, data, plan):
     rows = sheet(filename, data)
     if plan.line >= len(rows):
         fail("Başlık satırını yeniden seçin.")
-    written, lines, _ = rewritten(rows, plan)
+    written, lines, *_ = rewritten(rows, plan)
     if not sheet_entries(written, lines, bool(plan.lessons))[0]:
         fail("Seçtiğiniz sütunlarla hiçbir sonuç okunamadı. Başlık satırını ve sütunları kontrol edin.")
     return rows
 
 
 def parse_bulk(filename, data, layouts=None):
-    """(results, exam name, exam date, saved layout of the file, rows without a result)"""
-    kind, layout, empty = file_kind(filename, data), None, []
+    """(results, exam name, exam date, saved layout of the file, rows without a result, nets written in the file)"""
+    kind, layout, empty, nets = file_kind(filename, data), None, [], []
     try:
         if kind == "pdf":
             entries, title, exam_date = pdf_entries(data)
@@ -136,7 +137,7 @@ def parse_bulk(filename, data, layouts=None):
             rows, lines = text_rows(kind, data, MAX_BULK_ROWS), None
             layout, plan = known(rows, layouts or {})
             if layout:
-                rows, lines, empty = rewritten(rows, plan)
+                rows, lines, empty, nets = rewritten(rows, plan)
             entries, title, exam_date = sheet_entries(rows, lines, bool(layout and plan.lessons))
     except HTTPException:
         raise
@@ -146,7 +147,7 @@ def parse_bulk(filename, data, layouts=None):
         fail("Belgede öğrenci sonucu bulunamadı.")
     if len(entries) > MAX_PEOPLE:
         fail(f"Bir seferde en fazla {MAX_PEOPLE} öğrenci yükleyin.", 413)
-    return entries, title, exam_date, layout, empty
+    return entries, title, exam_date, layout, empty, nets
 
 
 def name_key(name):
@@ -217,6 +218,20 @@ def hide(entries, indistinct, allowed):
     return [student for student in indistinct if student in allowed]
 
 
+def net_check(nets, divisor):
+    """`nets` are (place in the file, right, wrong, written net). A publisher may round to one digit."""
+    def wrong(rule):
+        return [(where, right - miss / rule, written) for where, right, miss, written in nets if abs(right - miss / rule - written) > 0.051]
+
+    def said(net):
+        return f"{net:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+
+    different = wrong(divisor)
+    other = next((rule for rule in (3, 4) if different and rule != divisor and not wrong(rule)), None)
+    return dict(checked=len(nets), divisor=other, differences=[
+        f"{where}: dosyada {said(written)}, hesaplanan {said(net)}" for where, net, written in different])
+
+
 async def explain(db, actor, filename, data, form):
     """Save the columns of this file, but only when all of it can be read with them."""
     rows = await run_in_threadpool(tried, filename, data, form.plan)
@@ -228,7 +243,7 @@ async def explain(db, actor, filename, data, form):
 async def read(db, actor, filename, data, numbers=True):
     """Parse and match. The digest covers the file and the matches, so any change after the preview is noticed."""
     tenant = actor.tenant_id
-    entries, title, exam_date, layout, empty = await run_in_threadpool(parse_bulk, filename, data, await saved(db, tenant))
+    entries, title, exam_date, layout, empty, nets = await run_in_threadpool(parse_bulk, filename, data, await saved(db, tenant))
     roster = (await db.execute(students(tenant).add_columns(StudentProfile.student_number).order_by(User.first_name, User.last_name, User.id))).all()
     entries, indistinct = match(entries, roster, numbers), lookalikes(roster)
     if actor.role != UserRole.MUDUR:
@@ -237,7 +252,7 @@ async def read(db, actor, filename, data, numbers=True):
     digest = sha256(data + json.dumps([state, layout and layout.plan, numbers]).encode()).hexdigest()
     rules = Rules(**(await preferences(db, tenant)).get("rules", {}))
     return dict(title=title, exam_date=exam_date, divisor=rules.divisor, digest=digest, entries=entries,
-                indistinct=indistinct, layout=layout and layout.name, empty=empty, numbers=numbers), rules
+                indistinct=indistinct, layout=layout and layout.name, empty=empty, numbers=numbers, nets=net_check(nets, rules.divisor)), rules
 
 
 def chosen(entries, choices, indistinct):
@@ -269,6 +284,7 @@ async def save(db, actor, filename, data, form):
     if preview["digest"] != form.digest:
         raise HTTPException(409, "Dosya veya öğrenci listesi önizlemeden sonra değişti. Belgeyi yeniden okutun.")
     results = chosen(preview["entries"], form.choices, set(preview["indistinct"]))
+    before = set() if form.corrects is None else await exam_uploads.remove(db, actor, form.corrects, "Yerine düzeltilmiş dosya yüklendi.", results)
     # Tek öğrenci kaydı da aynı satırı kilitler. Sabit sıra iki toplu kaydın birbirini kilitlemesini önler.
     locked = (await db.execute(limit(select(User.id, User.first_name, User.last_name).where(
         *active_users(tenant, UserRole.OGRENCI), User.id.in_(results)), actor, User.id).order_by(User.id).with_for_update())).all()
@@ -282,12 +298,13 @@ async def save(db, actor, filename, data, form):
         more = f" ve {len(names) - 5} öğrenci daha" if len(names) > 5 else ""
         raise HTTPException(409, f"Bu deneme daha önce kaydedilmiş: {', '.join(names[:5])}{more}. "
                                  "Bu öğrencileri atlayın. Hiçbir sonuç kaydedilmedi.")
-    db.add_all(PracticeExam(tenant_id=tenant, student_id=student, title=form.title, exam_date=form.exam_date,
-                            divisor=rules.divisor, topics=entry["topics"]) for student, entry in results.items())
     try:
+        upload = await exam_uploads.add(db, actor, form, len(results), filename or "Adsız dosya", form.corrects)
+        db.add_all(PracticeExam(tenant_id=tenant, student_id=student, title=form.title, exam_date=form.exam_date, upload_id=upload,
+                                divisor=rules.divisor, topics=entry["topics"]) for student, entry in results.items())
         await db.flush()
     except IntegrityError as exc:
         raise HTTPException(409, "Sonuçlar kaydedilemedi. Belgeyi yeniden okutun.") from exc
-    await GuidanceService.analyze_students(db, tenant, results, rules)
+    await GuidanceService.analyze_students(db, tenant, before | results.keys(), rules)
     await db.commit()
     return dict(created=len(results), skipped=len(preview["entries"]) - len(results))

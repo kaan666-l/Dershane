@@ -15,11 +15,12 @@ from backend.app.dependencies import CurrentUser
 from .models import PracticeExam
 from .schemas import BulkPreview, BulkResult, BulkSave, ExamInput, ExamPreview, ExamResult, Resolution
 from .services import NEWEST_FIRST, GuidanceService
-from ..services import bulk_exams, exam_layouts
+from ..services import bulk_exams, exam_layouts, exam_uploads
 from ..services.staff_scope import limit, require_students
 from ..services.uploads import receive
 from ..services.exam_files import MAX_PDF, exam_template, parse_exam, same_person
 from ..schemas.exam_layout import Columns, LayoutInput, LayoutOut
+from ..schemas.exam_upload import UploadEnd, UploadOut
 from ..schemas.institution import Rules, preferences
 from ..schemas.responses import CSV, XLSX, download as file_docs, errors
 from backend.app.guidance.models import StudentRiskLog
@@ -143,7 +144,7 @@ async def delete_layout(layout_id: UUID, user: User = Depends(require_roles(exam
     await db.commit()
 
 
-@router.post("/exams/bulk", response_model=BulkResult, status_code=201, responses=errors(400, 409, 413, 415, 422, 429, 503))
+@router.post("/exams/bulk", response_model=BulkResult, status_code=201, responses=errors(400, 404, 409, 413, 415, 422, 429, 503))
 async def save_bulk(file: UploadFile, payload: str = Form(...), user: User = Depends(require_roles(exam_staff)),
                     db: AsyncSession = SESSION):
     try:
@@ -152,6 +153,18 @@ async def save_bulk(file: UploadFile, payload: str = Form(...), user: User = Dep
         raise HTTPException(422, "Deneme adını, tarihini ve öğrenci seçimlerini kontrol edin.") from None
     data, _ = await receive(db, user, file, MAX_PDF)
     return await bulk_exams.save(db, user, file.filename or "", data, form)
+
+
+@router.get("/exams/uploads", response_model=list[UploadOut])
+async def list_uploads(user: User = Depends(require_roles(exam_staff)), db: AsyncSession = SESSION):
+    return await exam_uploads.everyone(db, user)
+
+
+@router.post("/exams/uploads/{upload_id}/take-back", response_model=UploadOut, responses=errors(404, 409))
+async def take_back_upload(upload_id: UUID, data: UploadEnd, user: User = Depends(require_roles(exam_staff)),
+                           db: AsyncSession = SESSION):
+    """Every result of one file goes at once. Other exams stay and warnings are worked out again."""
+    return await exam_uploads.take_back(db, user, upload_id, data.reason)
 
 
 @router.get("/exams/{student_id}", response_model=list[ExamResult], responses=errors(404))
@@ -176,7 +189,7 @@ async def save_exam(data: ExamInput, user: User = Depends(require_roles(exam_sta
     if not student:
         raise HTTPException(404, "Aktif öğrenci bulunamadı.")
     rules = Rules(**(await preferences(db, user.tenant_id)).get("rules", {}))
-    exam = PracticeExam(tenant_id=user.tenant_id, divisor=rules.divisor, **data.model_dump())
+    exam = PracticeExam(tenant_id=user.tenant_id, divisor=rules.divisor, upload_id=await exam_uploads.add(db, user, data, 1), **data.model_dump())
     db.add(exam)
     try:
         await db.flush()

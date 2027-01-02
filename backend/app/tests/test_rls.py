@@ -36,6 +36,7 @@ ROWS = {
     "class_schedules": """(id, tenant_id, classroom_id, teacher_id, subject, day_of_week, start_time, end_time)
         VALUES (:id, :t, :room, :teacher, 'Test', 1, '09:00', '10:00')""",
     "lesson_changes": "(id, tenant_id, lesson_id, day, actor_id, changed_at) VALUES (:id, :t, :id, current_date, :u, now())",
+    "exam_uploads": "(id, tenant_id, title, exam_date, students, actor_id) VALUES (:id, :t, 'Test', current_date, 1, :u)",
     "exam_layouts": "(id, tenant_id, name, header, plan, actor_id) VALUES (:id, :t, 'Test', 'x', '{}', :u)",
     "call_tasks": """(id, tenant_id, student_id, kind, events, state, due_on, opened_at)
         VALUES (:id, :t, :u, 'absence', '[]', 'open', current_date, now())""",

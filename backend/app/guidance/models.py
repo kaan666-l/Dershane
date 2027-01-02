@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import CheckConstraint, Date, DateTime, SmallInteger, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, Date, DateTime, Index, SmallInteger, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import Uuid, ForeignKeyConstraint, Column, String, Text, ForeignKey, Float, Boolean, Enum as SQLEnum
 from sqlalchemy.orm import relationship
@@ -37,7 +37,11 @@ class PracticeExam(ExamColumns, TenantIsolatedMixin, Base):
     __tablename__ = "practice_exams"
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id", "student_id"], ["users.tenant_id", "users.id"]),
+        ForeignKeyConstraint(["tenant_id", "upload_id"], ["exam_uploads.tenant_id", "exam_uploads.id"],
+                             name="fk_practice_exams_upload", ondelete="RESTRICT"),
+        Index("ix_practice_exams_upload", "tenant_id", "upload_id"),
     )
+    upload_id = Column(Uuid)  # Empty for results saved before uploads were recorded.
 
 
 class PersonalExam(ExamColumns, TenantIsolatedMixin, Base):

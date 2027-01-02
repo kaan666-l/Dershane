@@ -66,7 +66,7 @@ def guess(rows, line, above):
             continue
         words = name.split()
         part = next((key for key, short in PARTS.items() if len(words) > 1 and fold(words[-1]).strip("().:") in short), None)
-        if part and part != "net" and lesson_key(" ".join(words[:-1])):
+        if part and lesson_key(" ".join(words[:-1])):
             title = re.sub(r"\s*\([^)]*\)", "", " ".join(words[:-1])).strip(" .:-")
             lessons.setdefault(fold(title), dict(name=title)).setdefault(part, index)
     if "topic" in found:
@@ -86,13 +86,13 @@ def best_guess(rows):
 
 
 def rewritten(rows, plan):
-    """The same results in the columns of the example file, the line each one came from, and the rows without a result."""
+    """The same results in the columns of the example file, the line each one came from, the rows without a result, and the nets written in the file."""
     def cell(row, place):
         return row[place] if place is not None and place < len(row) else ""
 
     first, extra = plan.line - plan.above, [name for name, place in (("SS", plan.total), ("B", plan.blank)) if place is not None]
     result = [*rows[:first], [*HEADER, *(["SS"] if plan.lessons else extra)]]
-    lines, empty = [*range(1, first + 1), plan.line + 1], []
+    lines, empty, nets = [*range(1, first + 1), plan.line + 1], [], []
     for line, row in enumerate(rows[plan.line + 1:], start=plan.line + 2):
         name = cell(row, plan.student)
         if not any(row) or fold(name) in TOTALS or any(word.startswith("ortalama") for word in fold(name).split()):
@@ -116,9 +116,12 @@ def rewritten(rows, plan):
             result.append([*person, lesson.name, WHOLE, counts[0], counts[1], total])
             lines.append(line)
             taken += 1
+            net = cell(row, lesson.net).replace(",", ".")
+            if re.fullmatch(r"-?[0-9]{1,3}(\.[0-9]+)?", net) and all(re.fullmatch("[0-9]{1,3}", count) for count in counts[:2]):
+                nets.append((f"{line}. satır · {name} · {lesson.name}", int(counts[0]), int(counts[1]), float(net)))
         if not taken:
             empty.append(f"{line}. satır · {name}" if name else f"{line}. satır")
-    return result, lines, empty
+    return result, lines, empty, nets
 
 
 async def saved(db, tenant):

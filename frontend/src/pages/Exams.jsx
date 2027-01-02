@@ -12,6 +12,7 @@ import { formatDay, today } from '../services/calendarLayout';
 import { byLesson, chronological, compareExams, studySuggestions, weakTopics } from '../services/examAnalysis';
 import { reasonOf } from '../services/schoolLanguage';
 import BulkExams from './BulkExams';
+import ExamUploads from './ExamUploads';
 import { TopicTable, downloadTemplate, number, panel } from './examParts';
 
 const url = '/guidance/exams';
@@ -23,6 +24,7 @@ export default function Exams({ students, studentId, dirtyRef, onStudy }) {
   const [selected, select] = useState(studentId || '');
   const [reviewing, setReviewing] = useState(false);
   const [view, setView] = useState('single');
+  const [correcting, setCorrecting] = useState(null); // Yerine yenisi yüklenen dosya.
   const student = students?.find(row => row.id === selected);
   if (onStudy) return <section className="space-y-5 text-ink">
     <h1 className="text-title">Deneme Analizi</h1>
@@ -33,9 +35,10 @@ export default function Exams({ students, studentId, dirtyRef, onStudy }) {
   </section>;
   return <section className="space-y-5 text-ink">
     <h1 className="text-title">Deneme Analizi</h1>
-    {students && <Segments label="Yükleme türü" value={view} onChange={setView} disabled={reviewing}
-      options={[['single', 'Tek öğrenci'], ['bulk', 'Toplu yükleme']]} />}
-    {view === 'bulk' ? <BulkExams students={students} dirtyRef={dirtyRef} onReview={setReviewing} /> : <>
+    {students && <Segments label="Yükleme türü" value={view} onChange={next => { setCorrecting(null); setView(next); }} disabled={reviewing}
+      options={[['single', 'Tek öğrenci'], ['bulk', 'Toplu yükleme'], ['history', 'Yükleme geçmişi']]} />}
+    {view === 'history' ? <ExamUploads onCorrect={row => { setCorrecting(row); setView('bulk'); }} />
+      : view === 'bulk' ? <BulkExams students={students} correcting={correcting} onCorrected={() => setCorrecting(null)} dirtyRef={dirtyRef} onReview={setReviewing} /> : <>
     {students && <Input label="Öğrenci" className="max-w-md" value={selected} disabled={reviewing}
       help={reviewing ? 'Önizlemeyi kaydedin veya vazgeçin, sonra başka öğrenci seçebilirsiniz.' : undefined} onChange={e => select(e.target.value)}>
       <option value="">Öğrenci seçin</option>

@@ -18,6 +18,7 @@ class LessonColumns(BaseModel):
     wrong: Place
     blank: Place | None = None
     questions: int | None = Field(None, ge=1, le=500)  # For a list that leaves the blank answers out.
+    net: Place | None = None  # Only compared with what is worked out.
 
 
 class Plan(BaseModel):
@@ -51,7 +52,7 @@ class Plan(BaseModel):
         elif None in rows or self.total is None and self.blank is None:
             raise ValueError("Ders, konu, doğru ve yanlış ile soru sayısı veya boş sütununu seçin.")
         used = [place for place in (self.student, self.number, *rows, self.total, self.blank, *(
-            place for lesson in self.lessons for place in (lesson.correct, lesson.wrong, lesson.blank))) if place is not None]
+            place for lesson in self.lessons for place in (lesson.correct, lesson.wrong, lesson.blank, lesson.net))) if place is not None]
         if len(set(used)) != len(used):
             raise ValueError("Bir sütun iki ayrı bilgi için seçilemez.")
         return self
@@ -70,6 +71,7 @@ class LessonGuess(BaseModel):
     wrong: int | None = None
     blank: int | None = None
     questions: int | None = None
+    net: int | None = None
 
 
 class Guess(BaseModel):

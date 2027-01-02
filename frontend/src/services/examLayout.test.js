@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { columnName, draftOf, emptyLesson, letter, planOf } from './examLayout.js';
 
 const where = { line: 2, above: true };
-const wide = draftOf({ name: null, guess: { line: 2, above: true, student: 1, number: 0, lessons: [{ name: 'Türkçe', correct: 2, wrong: 3, blank: 4 }, { name: 'Matematik', correct: 6, wrong: 7 }] } });
+const wide = draftOf({ name: null, guess: { line: 2, above: true, student: 1, number: 0, lessons: [{ name: 'Türkçe', correct: 2, wrong: 3, blank: 4 }, { name: 'Matematik', correct: 6, wrong: 7, net: 8 }] } });
 
 test('Sütun harfleri Excel ile aynıdır', () => {
   assert.deepEqual([0, 25, 26, 51, 52, 119].map(letter), ['A', 'Z', 'AA', 'AZ', 'BA', 'DP']);
@@ -17,7 +17,7 @@ test('Yan yana derslerde eksik bilgi sırayla istenir', () => {
   assert.match(planOf(counted, where).problem, /ad verin/);
   const { plan } = planOf({ ...counted, name: 'Yayın A' }, where);
   assert.deepEqual(plan, { line: 2, above: true, student: 1, number: 0, lessons: [
-    { name: 'Türkçe', correct: 2, wrong: 3, blank: 4, questions: null }, { name: 'Matematik', correct: 6, wrong: 7, blank: null, questions: 40 }] });
+    { name: 'Türkçe', correct: 2, wrong: 3, blank: 4, net: null, questions: null }, { name: 'Matematik', correct: 6, wrong: 7, blank: null, net: 8, questions: 40 }] });
   for (const [change, expected] of [[{ student: '' }, /Öğrenci adı/], [{ student: '2' }, /Aynı sütun/], [{ lessons: [] }, /En az bir ders/],
     [{ lessons: [wide.lessons[0], { ...wide.lessons[0], name: 'TÜRKÇE' }] }, /Aynı ders/], [{ lessons: [emptyLesson] }, /dersin adını/]])
     assert.match(planOf({ ...counted, name: 'Yayın A', ...change }, where).problem, expected);

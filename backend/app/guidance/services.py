@@ -36,9 +36,41 @@ class GuidanceService:
         return previous, 100 * (previous - latest.percent) / previous
 
     @staticmethod
+    def warning(exam: PracticeExam, previous, drop, rules: Rules):
+        """(level, text) of a warning about this exam."""
+        return (RiskLevel.HIGH if drop < rules.critical else RiskLevel.CRITICAL,
+                f"{exam.title} · Net oranı önceki iki sınavın ortalamasına göre %{drop:.1f} düştü "
+                f"(%{previous:.1f} → %{exam.percent:.1f}).")
+
+    @staticmethod
+    async def review(db: AsyncSession, tenant_id, student_ids, rules: Rules) -> None:
+        """Open warnings follow the results they were made from. Nothing changes while those results are the same."""
+        risks = (await db.scalars(select(StudentRiskLog).where(
+            StudentRiskLog.tenant_id == tenant_id, StudentRiskLog.student_id.in_(student_ids), StudentRiskLog.exam_id.is_not(None),
+            StudentRiskLog.is_resolved.is_(False), StudentRiskLog.is_deleted.is_(False)))).all()
+        if not risks:
+            return
+        histories = defaultdict(list)
+        for exam in await db.scalars(select(PracticeExam).where(
+                PracticeExam.tenant_id == tenant_id, PracticeExam.student_id.in_({risk.student_id for risk in risks})).order_by(*NEWEST_FIRST)):
+            histories[exam.student_id].append(exam)
+        for risk in risks:
+            history = histories[risk.student_id]
+            place = next(index for index, exam in enumerate(history) if exam.id == risk.exam_id)
+            result = GuidanceService.performance_drop(history[place:place + 3])
+            level, reason = GuidanceService.warning(history[place], *result, rules) if result else (None, None)
+            if reason == risk.reason:
+                continue
+            if result and result[1] >= rules.high:
+                risk.risk_level, risk.reason = level, reason
+            else:
+                await db.delete(risk)
+
+    @staticmethod
     async def analyze_students(db: AsyncSession, tenant_id, student_ids, rules: Rules) -> None:
         """Risk rules for one or many students. The number of reads does not grow with the students."""
         student_ids = list(student_ids)
+        await GuidanceService.review(db, tenant_id, student_ids, rules)
         histories = await GuidanceService.recent_exams(db, tenant_id, student_ids)
         risks = []
         for student in student_ids:
@@ -57,11 +89,7 @@ class GuidanceService:
         # find it, with its event preferences, in the identity map instead of reading it again.
         tenant = await db.get(Tenant, tenant_id)
         for latest, previous, drop in risks:
-            db.add(StudentRiskLog(
-                tenant_id=tenant_id, student_id=latest.student_id, exam_id=latest.id,
-                risk_level=RiskLevel.HIGH if drop < rules.critical else RiskLevel.CRITICAL,
-                reason=f"{latest.title} · Net oranı önceki iki sınavın ortalamasına göre %{drop:.1f} düştü "
-                       f"(%{previous:.1f} → %{latest.percent:.1f}).",
-            ))
+            level, reason = GuidanceService.warning(latest, previous, drop, rules)
+            db.add(StudentRiskLog(tenant_id=tenant_id, student_id=latest.student_id, exam_id=latest.id, risk_level=level, reason=reason))
             await notify(db, tenant.id, "risk", recipients[latest.student_id], "Başarı düşüşü uyarısı",
                          f"{latest.title} için rehberlik ekranında yeni bir kayıt var.", reference=latest.id)

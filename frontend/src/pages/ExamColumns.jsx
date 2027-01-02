@@ -7,14 +7,15 @@ import Segments from '../components/Segments';
 import Skeleton from '../components/Skeleton';
 import api from '../services/api';
 import { formatDay } from '../services/calendarLayout';
-import { columnName, draftOf, emptyLesson, fields, letter, planOf, shapes } from '../services/examLayout';
+import { columnName, draftOf, emptyLesson, fields as known, letter, planOf, shapes } from '../services/examLayout';
 import { dayOf } from '../services/lessonWeek';
 import { reasonOf } from '../services/schoolLanguage';
 import { panel } from './examParts';
 
 const url = '/guidance/exams';
+const fields = { ...known, net: 'Net' };
 const LAST = 30; // Sunucu başlığı ilk 30 satırda arar.
-const parts = ['correct', 'wrong', 'blank'];
+const parts = ['correct', 'wrong', 'blank', 'net'];
 
 // Örnek dosyaya uymayan bir listenin sütunları. Kaydedilen düzen kurumda kalır ve aynı başlıklı dosyalarda kullanılır.
 export default function ExamColumns({ file, onSaved, onClose }) {
@@ -99,15 +100,15 @@ export default function ExamColumns({ file, onSaved, onClose }) {
       {draft.shape === 'topics' ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {field('lesson')}{field('topic')}{field('correct')}{field('wrong')}{field('blank', true)}{field('total', true)}</div>
         : <section aria-label="Dersler" className="space-y-3">
-          <ul className="divide-y divide-line border-y border-line">{draft.lessons.map((lesson, index) => <li key={index} className="py-4"><fieldset className="grid min-w-0 items-end gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <ul className="divide-y divide-line border-y border-line">{draft.lessons.map((lesson, index) => <li key={index} className="py-4"><fieldset className="grid min-w-0 items-end gap-3 sm:grid-cols-3 xl:grid-cols-7">
             <legend className="sr-only">{lesson.name || `${index + 1}. ders`}</legend>
             <Input label="Ders adı" maxLength={80} value={lesson.name} onChange={event => changeLesson(index, { name: event.target.value })} />
-            {parts.map(key => <div key={key} className="min-w-0">{pick(fields[key], lesson[key], value => changeLesson(index, { [key]: value }), key === 'blank' && 'Dosyada yok')}</div>)}
+            {parts.map(key => <div key={key} className="min-w-0">{pick(fields[key], lesson[key], value => changeLesson(index, { [key]: value }), (key === 'blank' || key === 'net') && 'Dosyada yok')}</div>)}
             {lesson.blank === '' && <Input label="Soru sayısı" type="number" min={1} max={500} value={lesson.questions} onChange={event => changeLesson(index, { questions: event.target.value })} />}
             <Button icon={Trash2} aria-label={`${lesson.name || `${index + 1}. ders`} dersini kaldır`} onClick={() => change({ lessons: draft.lessons.filter((_, at) => at !== index) })}>Kaldır</Button>
           </fieldset></li>)}</ul>
           {draft.lessons.length < 30 && <Button icon={Plus} onClick={() => change({ lessons: [...draft.lessons, emptyLesson] })}>Ders ekle</Button>}
-          <p className="text-sm text-ink-muted">Bu biçimde konu bilgisi yoktur. Sonuçlar dersin tamamı için kaydedilir. Net sütunu alınmaz, doğru ve yanlıştan hesaplanır.</p>
+          <p className="text-sm text-ink-muted">Bu biçimde konu bilgisi yoktur. Sonuçlar dersin tamamı için kaydedilir. Net, doğru ve yanlıştan hesaplanır. Net sütununu da seçerseniz dosyadaki değerle karşılaştırılır.</p>
         </section>}
       <Input label="Düzenin adı" required maxLength={60} className="max-w-md" value={draft.name} onChange={event => change({ name: event.target.value })} help="Örneğin yayınevinin adı. Kayıtlı düzenler listesinde bu ad görünür." />
       {warning}

@@ -74,6 +74,7 @@ class BulkSave(ExamHeader):
     model_config = ConfigDict(extra="forbid")
     digest: str
     numbers: bool = True
+    corrects: UUID | None = None  # The upload that this file is saved instead of.
     choices: list[BulkChoice] = Field(min_length=1, max_length=300)
 
 
@@ -94,6 +95,13 @@ class BulkEntry(BaseModel):
     topics: list[Topic]
 
 
+class NetCheck(BaseModel):
+    """Nets written in the file against the ones that are worked out from right and wrong answers."""
+    checked: int
+    differences: list[str]
+    divisor: int | None  # When all of them fit another rule than the institution's.
+
+
 class BulkPreview(BaseModel):
     title: str | None
     exam_date: date | None
@@ -104,6 +112,7 @@ class BulkPreview(BaseModel):
     layout: str | None  # Belgenin okunduğu kayıtlı düzen.
     empty: list[str]  # Hiçbir dersi olmayan satırlar.
     numbers: bool
+    nets: NetCheck
 
 
 class BulkResult(BaseModel):

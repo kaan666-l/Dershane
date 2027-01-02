@@ -22,6 +22,8 @@ from backend.app.finance import cash, router as finance
 from backend.app.finance.models import Contract, Installment
 from backend.app.finance.router import manual_pay_installment
 from backend.app.finance.schemas import CashClose, ManualPaymentRequest
+from backend.app.guidance.router import save_exam
+from backend.app.guidance.schemas import ExamInput
 from backend.app.models import Tenant, User, UserRole
 from backend.app.models.classroom import Classroom
 from backend.app.models.etut import ClassSchedule
@@ -42,7 +44,7 @@ from backend.app.schemas.exam_layout import LayoutInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
 from backend.app.schemas.term import TermChange
 from backend.app.schemas.timetable import DraftInput, Publish, WeeklyLesson
-from backend.app.services import account_grants, calls, candidates, data_requests, enrolment, exam_layouts, finance_reminders, lesson_attendance, lesson_changes, second_step, staff_scope, student_import, student_papers, study_assignment, study_waits, terms, timetables
+from backend.app.services import account_grants, calls, candidates, data_requests, enrolment, exam_layouts, exam_uploads, finance_reminders, lesson_attendance, lesson_changes, second_step, staff_scope, student_import, student_papers, study_assignment, study_waits, terms, timetables
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -53,7 +55,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("exam_layouts", "call_notes", "call_tasks", "study_waits", "timetable_drafts", "lesson_changes", "student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("practice_exams", "exam_uploads", "exam_layouts", "call_notes", "call_tasks", "study_waits", "timetable_drafts", "lesson_changes", "student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -483,6 +485,28 @@ async def test_absences_at_the_same_moment_make_one_call(world):
     (key,), = await world.rows("SELECT id FROM call_tasks")
     waited, *outcomes = await world.race(lambda db: calls.result(db, manager, key, CallResult(result="reached", text="Konuşuldu")), absent(2))
     assert waited and [code for code, _ in outcomes] == [200, 200] and await world.rows(found) == [("done", 2), ("open", 1)]
+
+
+async def test_an_exam_file_is_taken_back_once(world):
+    """Two people take the same file back, then one takes a file back while its correction is saved."""
+    manager = SimpleNamespace(**vars(person(world, "manager")), first_name="Ece", last_name="Müdür")
+
+    def save(day):
+        data = ExamInput(student_id=world.keys["pupil"], title="TYT", exam_date=date(2024, 1, day), topics=[dict(topic="Fizik", correct=5, wrong=0, blank=5)])
+        return lambda db: save_exam(data, manager, db)
+
+    def back(key):
+        return lambda db: exam_uploads.take_back(db, manager, key, "Yanlış dosya")
+
+    await world.once(save(1))
+    (key,), = await world.rows("SELECT id FROM exam_uploads")
+    waited, *outcomes = await world.race(back(key), back(key))
+    assert waited and [code for code, _ in outcomes] == [200, 409] and await world.rows("SELECT id FROM practice_exams") == []
+    await world.once(save(2))
+    (key,), = await world.rows("SELECT id FROM exam_uploads WHERE withdrawn_at IS NULL")
+    waited, *outcomes = await world.race(back(key), save(2))
+    assert waited and [code for code, _ in outcomes] == [200, 200]
+    assert await world.rows("SELECT count(*), count(u.withdrawn_at) FROM practice_exams e JOIN exam_uploads u ON u.id = e.upload_id") == [(1, 0)]
 
 
 async def test_one_file_is_explained_once(world):

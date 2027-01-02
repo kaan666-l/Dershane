@@ -5,8 +5,8 @@ import Button from '../components/Button';
 import Input from '../components/Input';
 import Segments from '../components/Segments';
 import api from '../services/api';
-import { SKIP, checkChoices, firstChoices, toPayload } from '../services/bulkExam';
-import { today } from '../services/calendarLayout';
+import { SKIP, checkChoices, firstChoices, reviewResults, toPayload } from '../services/bulkExam';
+import { formatDay, today } from '../services/calendarLayout';
 import { byLesson } from '../services/examAnalysis';
 import { reasonOf } from '../services/schoolLanguage';
 import ExamColumns, { SavedLayouts } from './ExamColumns';
@@ -15,7 +15,7 @@ import { TopicTable, downloadTemplate, number, panel } from './examParts';
 const url = '/guidance/exams';
 const states = { matched: ['good', 'Eşleşti'], conflict: ['bad', 'Numara ve ad aynı öğrenciyi göstermiyor'], ambiguous: ['warn', 'Birden fazla kayıt uyuyor'], missing: ['bad', 'Öğrenci bulunamadı'] };
 
-export default function BulkExams({ students, dirtyRef, onReview }) {
+export default function BulkExams({ students, correcting, onCorrected, dirtyRef, onReview }) {
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [explaining, setExplaining] = useState(false); // Dosyanın sütunları eşleştiriliyor.
@@ -29,6 +29,8 @@ export default function BulkExams({ students, dirtyRef, onReview }) {
   const [message, setMessage] = useState('');
   const picker = useRef(null);
   const heading = useRef(null);
+  const notice = useRef(null);
+  useEffect(() => { if (correcting) notice.current?.focus(); }, [correcting]);
   const view = explaining ? 'columns' : preview ? 'preview' : '';
 
   useEffect(() => {
@@ -51,8 +53,8 @@ export default function BulkExams({ students, dirtyRef, onReview }) {
       setPreview(data);
       setChoices(firstChoices(data.entries));
       setFilter(data.entries.some(entry => entry.status !== 'matched') ? 'attention' : 'all');
-      setTitle(old => (chosen === file && old) || data.title || '');
-      setDate(old => (chosen === file && old) || data.exam_date || '');
+      setTitle(old => (chosen === file && old) || correcting?.title || data.title || '');
+      setDate(old => (chosen === file && old) || correcting?.exam_date || data.exam_date || '');
     } catch (failure) {
       setError(reasonOf(failure, 'Belge okunamadı. Bağlantınızı ve dosyayı kontrol edin.'));
       setUnread(failure.response?.status === 422 && !/\.pdf$/i.test(chosen.name));
@@ -82,9 +84,10 @@ export default function BulkExams({ students, dirtyRef, onReview }) {
     setBusy(true);
     setError('');
     try {
-      const payload = { title: title.trim(), exam_date: date, digest: preview.digest, numbers: preview.numbers, choices: toPayload(preview.entries, choices) };
+      const payload = { title: title.trim(), exam_date: date, digest: preview.digest, numbers: preview.numbers, corrects: correcting?.id, choices: toPayload(preview.entries, choices) };
       const { data } = await api.postForm(url + '/bulk', { file, payload: JSON.stringify(payload) });
-      close(`${data.created} öğrencinin denemesi kaydedildi.${data.skipped ? ` ${data.skipped} sonuç atlandı.` : ''}`);
+      close(`${correcting ? 'Eski dosyanın sonuçları kalktı. ' : ''}${data.created} öğrencinin denemesi kaydedildi.${data.skipped ? ` ${data.skipped} sonuç atlandı.` : ''}`);
+      onCorrected();
     } catch (failure) {
       setError(reasonOf(failure, failure.response ? 'Sonuçlar kaydedilemedi. Belgeyi yeniden okutun.'
         : 'Kaydın sonucu doğrulanamadı. Tekrar kaydetmeden önce bir öğrencinin denemelerini kontrol edin.'));
@@ -108,7 +111,9 @@ export default function BulkExams({ students, dirtyRef, onReview }) {
   if (explaining) return <ExamColumns file={file} onSaved={() => read(file)} onClose={() => preview ? setExplaining(false) : close()} />;
 
   if (!preview) return <section aria-label="Toplu sonuç belgesi yükle" className={panel + ' space-y-3 print:hidden'}>
-    <h2 className="font-semibold">Toplu sonuç belgesi yükle</h2>
+    <h2 className="font-semibold">{correcting ? 'Düzeltilmiş dosyayı yükle' : 'Toplu sonuç belgesi yükle'}</h2>
+    {correcting && <div ref={notice} tabIndex={-1} className="focus-ring space-y-2 rounded-control bg-canvas p-3 text-sm"><p className="wrap-anywhere"><strong>{correcting.title}</strong>, {formatDay(correcting.exam_date, { day: 'numeric', month: 'long', year: 'numeric' })}. Yeni dosyayı kaydettiğinizde “{correcting.file_name}” dosyasından gelen {correcting.students} sonuç kalkar, yerine yenileri yazılır. O ana kadar eski sonuçlar görünmeye devam eder.</p>
+      <Button disabled={busy} onClick={onCorrected}>Düzeltmekten vazgeç</Button></div>}
     <p className="max-w-3xl text-sm text-ink-muted">Bir denemenin tüm öğrenci sonuçlarını tek dosyada seçin. Excel ve CSV&apos;de (en çok 1 MB) her satırda Öğrenci Adı Soyadı, Ders, Konu Adı, SS, D ve Y bulunmalı. Dosyanız farklıysa sütunlarını bir kez eşleştirirsiniz.
       Metin tabanlı PDF&apos;te (en çok 5 MB, 40 sayfa) her sayfa bir öğrenciye ait olmalı ve adı yazmalı. Belge saklanmaz, yalnız onayladığınız sonuçlar kaydedilir.</p>
     <div className="flex flex-wrap items-center gap-2">
@@ -151,6 +156,7 @@ export default function BulkExams({ students, dirtyRef, onReview }) {
     {preview.entries.some(entry => entry.number) && <label className="flex w-fit cursor-pointer items-start gap-3 text-sm">
       <input type="checkbox" checked={preview.numbers} disabled={busy} onChange={event => read(file, event.target.checked)} className="focus-ring mt-0.5 size-4 shrink-0 accent-accent" />
       <span>Belgedeki numaralar kurumumuzun öğrenci numaraları<span className="block text-ink-muted">Yayınevinin kendi numaralarıysa işareti kaldırın. Öğrenciler yalnız adla eşleşir, yaptığınız seçimler sıfırlanır.</span></span></label>}
+    <Review result={reviewResults(preview.entries, choices, preview.divisor, students)} nets={preview.nets} divisor={preview.divisor} />
     <Segments label="Sonuç filtresi" value={filter} onChange={setFilter}
       options={[['attention', `Kontrol gerekenler (${attention.length})`], ['all', `Tümü (${preview.entries.length})`]]} />
     {!shown.length && <p className="text-sm">Kontrol gereken sonuç yok. Her sonuç tek öğrenciyle eşleşti.</p>}
@@ -183,4 +189,28 @@ export default function BulkExams({ students, dirtyRef, onReview }) {
       <Button type="submit" variant="primary" aria-disabled={busy}>{busy ? 'Kaydediliyor…' : `Kontrol ettim, ${check.selected} sonucu kaydet`}</Button>
     </div>
   </form>;
+}
+
+const few = names => names.slice(0, 8).join(', ') + (names.length > 8 ? ` ve ${names.length - 8} kişi daha` : '');
+
+// Yayından önce sayılar ve netler. Uyarılar kaydı engellemez, son kararı yükleyen verir.
+function Review({ result: { lessons, absent }, nets, divisor }) {
+  if (!lessons.length) return null;
+  const odd = lessons.filter(row => row.odd.length);
+  const warnings = [
+    nets.differences.length > 0 && (nets.divisor ? `Dosyadaki netler ${nets.divisor} yanlışın bir doğruyu götürmesine göre hesaplanmış. Kurum ayarınız ${divisor} yanlış. Doğru olan ayarı Kurum Ayarları'ndan seçin.`
+      : `Dosyada yazan net ile hesaplanan net ${nets.differences.length} yerde farklı: ${nets.differences.slice(0, 5).join('; ')}${nets.differences.length > 5 ? ' …' : ''}. Sütunları kontrol edin.`),
+    ...odd.map(row => `${row.lesson} çoğunlukta ${row.questions} soru. Farklı olanlar: ${few(row.odd.map(item => `${item.name} (${item.questions})`))}.`),
+    absent.length > 0 && `Sınıfı bu dosyada bulunan ${absent.length} öğrencinin sonucu yok: ${few(absent)}.`,
+  ].filter(Boolean);
+  return <section aria-label="Kaydetmeden önce kontrol" className="space-y-3 rounded-control border border-line p-4 text-sm">
+    <h3 className="font-semibold">Kaydetmeden önce kontrol edin</h3>
+    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Ders ders sayı ve net"><table className="w-full text-left">
+      <thead className="text-ink-muted"><tr className="border-b border-line"><th scope="col" className="py-1.5 pr-3 font-medium">Ders</th>{['Öğrenci', 'Soru', 'Ortalama net', 'En düşük', 'En yüksek'].map(name => <th key={name} scope="col" className="px-2 py-1.5 text-right font-medium">{name}</th>)}</tr></thead>
+      <tbody className="divide-y divide-line">{lessons.map(row => <tr key={row.lesson}><th scope="row" className="py-1.5 pr-3 font-normal wrap-anywhere">{row.lesson}</th>
+        {[row.students, row.questions, number(row.average), number(row.lowest), number(row.highest)].map((value, index) => <td key={index} className="px-2 py-1.5 text-right tabular-nums">{value}</td>)}</tr>)}</tbody>
+    </table></div>
+    {nets.checked > 0 && !nets.differences.length && <p>Dosyada yazan {nets.checked} net, hesaplanan netlerle aynı.</p>}
+    {warnings.length > 0 && <ul className="space-y-1.5">{warnings.map(text => <li key={text} className="flex items-start gap-2 wrap-anywhere text-amber-700 in-[.scheme-dark]:text-amber-300"><TriangleAlert size={16} className="mt-0.5 shrink-0" />{text}</li>)}</ul>}
+  </section>;
 }
