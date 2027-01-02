@@ -23,6 +23,7 @@ psql --version | grep -q ' 17\.' || fail 'PostgreSQL 17 istemcisi gerekir.'
 
 umask 077
 work=$(mktemp -d)
+export RELEASE=old  # Compose refuses every command without it, also the clean-up.
 compose() { docker compose -f compose.yaml -f "$work/servers.yaml" --env-file "$work/runtime.env" "$@"; }
 finish() {
     code=$?
@@ -78,12 +79,13 @@ step 'Araçlar ve iki sürümün imajları'
 python3 -m venv "$work/venv"
 grep -E '^(cryptography|httpx)==' requirements.txt > "$work/tools.txt"
 "$work/venv/bin/pip" install --quiet --disable-pip-version-check --only-binary=:all: -r "$work/tools.txt"
-git worktree add --quiet --detach "$work/old" "$old"
+# Versions before this rehearsal keep the permissions of the checkout in the image. Their own user must read the code.
+(umask 022 && git worktree add --quiet --detach "$work/old" "$old")
 (cd "$work/old" && RELEASE=old docker compose --env-file "$work/runtime.env" build --quiet)
 RELEASE=new REVISION=$new compose build --quiet api web
 
 step 'Eski sürüm: boş veritabanına kurulum'
-RELEASE=old compose up -d first second
+compose up -d --quiet-pull first second
 for PGPORT in 55432 55433; do wait_for psql -X -c 'SELECT 1'; done
 export PGPORT=55432
 migrate old upgrade fb98e4a2173c
@@ -117,7 +119,7 @@ api=$(compose ps -q api)
     || fail 'Çalışan uygulama bu Git kaydından derlenmemiş.'
 [ "$(docker exec "$api" id -u)" = 10001 ] || fail 'Uygulama ayrıcalıklı hesapla çalışıyor.'
 [ -z "$(docker port "$api")" ] || fail 'Uygulamanın portu dışarı açık.'
-if docker exec "$api" env | grep -q '^MIGRATION_DATABASE_URL='; then fail 'Yönetici adresi uygulamaya geçmiş.'; fi
+if docker exec "$api" env | grep '^MIGRATION_DATABASE_URL=' > /dev/null; then fail 'Yönetici adresi uygulamaya geçmiş.'; fi
 wait_for sh -c "docker inspect --format '{{.State.Health.Status}}' $api | grep -qx healthy"
 {
     echo "git: $new"

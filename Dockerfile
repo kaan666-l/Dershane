@@ -12,6 +12,8 @@ RUN pip install --no-cache-dir --no-deps --only-binary=:all: -r requirements.txt
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY backend ./backend
+# Dosya izinleri derlenen kopyadan gelir. Sunucuda umask 077 ise uygulama hesabı kendi kodunu okuyamazdı.
+RUN chmod -R a+rX /app
 USER dershane
 CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
