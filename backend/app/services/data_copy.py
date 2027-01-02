@@ -35,6 +35,9 @@ SHEETS = {
         coalesce(m.attendance_status, s.attendance_status) AS "Yoklama", coalesce(m.attendance_note, s.attendance_note) AS "Yoklama notu", s.notes AS "Not"
         FROM study_sessions s LEFT JOIN study_session_students m ON m.tenant_id = s.tenant_id AND m.session_id = s.id AND m.student_id = :p
         WHERE s.tenant_id = :t AND (s.student_id = :p OR m.student_id = :p) ORDER BY 1""",
+    "Önceki sınıflar": """SELECT class_name AS "Sınıf", started_at AS "Başlangıç", ended_at AS "Bitiş", CASE outcome WHEN 'moved' THEN 'Sınıf değiştirdi'
+        WHEN 'graduated' THEN 'Mezun oldu' WHEN 'paused' THEN 'Kaydını dondurdu' ELSE 'Ayrıldı' END AS "Sonuç"
+        FROM class_stays WHERE tenant_id = :t AND student_id = :p ORDER BY ended_at""",
     "Ders yoklaması": """SELECT start_datetime AS "Başlangıç", end_datetime AS "Bitiş", subject AS "Ders", status AS "Yoklama", note AS "Yoklama notu"
         FROM lesson_marks WHERE tenant_id = :t AND student_id = :p ORDER BY 1""",
     "Yoklama düzeltmeleri": """SELECT created_at AS "Düzeltildiği tarih", start_datetime AS "Başlangıç", subject AS "Ders", old_status AS "Önceki durum",

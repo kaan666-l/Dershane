@@ -25,7 +25,7 @@ from ..schemas.institution import current_policy
 from ..schemas.staff_scope import ScopeInput, ScopeOut, ScopeSummary
 from ..schemas.student_import import NUMBER, ImportApproval, ImportPreview, ImportResult, StudentNumber
 from ..schemas.responses import CSV, Message, Timestamp, XLSX, download as file_docs, errors
-from ..services import deliveries, enrolment, erasure, guardians, second_step, security_events, staff_scope, student_import
+from ..services import deliveries, enrolment, erasure, guardians, second_step, security_events, staff_scope, student_import, terms
 from ..services.account_grants import close_sessions, issue
 from ..services.institution import logo_key
 from ..services.notification_service import create_notification
@@ -60,6 +60,7 @@ class UserOut(BaseModel):
     grade_level: Optional[int] = None
     class_branch: Optional[str] = None
     student_number: str | None = None
+    standing: str | None = None         # Hesabı kapalı öğrenci: graduated, left veya paused.
     erased: bool = False  # Verileri silindi. Adı yalnız yasal süresi dolmayan sözleşmesi için duruyor.
     classroom_id: Optional[uuid.UUID] = None
     second_step: bool | None = None     # Yalnız müdürün listesinde dolu gelir.
@@ -321,7 +322,7 @@ def audit_title(path):
         ("/exams/preview", "Deneme belgesi önizleme"),
         ("submissions", "Ödev teslimi"), ("/exams", "Deneme sınavı"), ("risks", "Başarı uyarısı"),
         ("privacy", "Aydınlatma metni"), ("/consents", "Açık rıza"), ("/data-requests", "Kişisel veri başvurusu"),
-        ("/enrolments", "Kayıt ve ayrılma dosyası"), ("/candidates", "Aday öğrenci"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"), ("/parents", "Veli bağlantısı"),
+        ("students/term", "Dönem değişikliği"), ("/enrolments", "Kayıt ve ayrılma dosyası"), ("/candidates", "Aday öğrenci"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"), ("/parents", "Veli bağlantısı"),
         ("emergency-contact", "Acil durum kişisi"), ("student-number", "Öğrenci numarası"),
         ("/users/{user_id}", "Hesabı pasifleştirme"), ("users", "Kullanıcı"), ("attendance", "Yoklama"), ("study-sessions", "Etüt"),
         ("homeworks", "Ödev"), ("smtp-settings", "E-posta gönderimi"), ("test-email", "Test e-postası"),
@@ -646,13 +647,7 @@ async def set_student_active(db: AsyncSession, manager: User, user_id: uuid.UUID
     if student.erased_at:
         raise HTTPException(409, "Bu kişinin verileri silindi. Yeniden kayıt için yeni hesap açın.")
     if student.is_active != active:
-        await (enrolment.returned if active else enrolment.left)(db, manager, student)
-        student.is_active = active
-        student.left_at = None if active else datetime.now(timezone.utc)
-        student.session_version += 1
-        if not active:
-            await close_sessions(db, student)
-        note(db, manager, "account_opened" if active else "account_closed", student.id)
+        await (terms.reopen(db, manager, student) if active else terms.close(db, manager, student, "left"))
         await db.commit()
 
 

@@ -35,7 +35,8 @@ from backend.app.schemas.candidate import CandidateStep, NewCandidate, Registrat
 from backend.app.schemas.data_request import Conclusion, OwnRequest
 from backend.app.schemas.staff_scope import ScopeInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
-from backend.app.services import account_grants, candidates, data_requests, enrolment, finance_reminders, lesson_attendance, second_step, staff_scope, student_import, study_assignment
+from backend.app.schemas.term import TermChange
+from backend.app.services import account_grants, candidates, data_requests, enrolment, finance_reminders, lesson_attendance, second_step, staff_scope, student_import, study_assignment, terms
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -46,7 +47,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -479,6 +480,20 @@ async def test_a_candidate_registers_once(world):
     assert waited and winner[0] == 200 and loser[0] == 409 and "kapanmış" in loser[1]
     assert await world.rows("SELECT email FROM users WHERE first_name = 'Ece'") == [("ece@example.com",)]
     assert await world.rows("SELECT count(*) FROM installments i JOIN candidates c ON c.state = 'won' JOIN contracts k ON k.id = i.contract_id AND k.student_id = c.student_id") == [(3,)]
+
+
+async def test_two_managers_move_the_same_class(world):
+    """The second one finds the students already in the new class. Their past is written down once."""
+    manager = person(world, "manager")
+    change = TermChange(student_ids={world.keys["pupil"], world.keys["classmate"]}, action="continue", classroom_id=world.keys["lab"])
+
+    async def move(db):
+        await terms.apply(db, manager, change)
+
+    waited, winner, loser = await world.race(move, move)
+    assert waited and winner[0] == 200 and loser[0] == 409 and "Zaten bu sınıfta" in loser[1]
+    assert await world.rows("SELECT class_name, outcome FROM class_stays") == [("home", "moved")] * 2
+    assert await world.rows("SELECT class_branch FROM student_profiles") == [("lab",)] * 2
 
 
 async def test_two_managers_work_on_one_file(world):

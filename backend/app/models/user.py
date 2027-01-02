@@ -221,6 +221,8 @@ class StudentProfile(TimestampMixin, TenantIsolatedMixin, Base):
     
     classroom_id: Mapped[Optional[uuid.UUID]] = mapped_column(PGUUID(as_uuid=True), nullable=True)
     class_branch: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    class_since: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))  # Boşsa kayıttan beri. Öncekiler class_stays'te.
+    standing: Mapped[Optional[str]] = mapped_column(String(9))  # Hesabı kapalı öğrenci mezun mu, ayrıldı mı, dondurdu mu.
     student_number: Mapped[Optional[str]] = mapped_column(String(20))  # Kurumun verdiği numara, kurum içinde tektir.
     target_university: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     target_department: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)

@@ -114,6 +114,8 @@ class House:
         for mark in (dict(status="absent"), dict(status="late", reason="Derse geç geldi")):
             await do("MUDUR", "PUT", "/class-schedules/attendance", json=[
                 dict(mark, lesson_id=own["lesson_id"], day=LESSON_DAY, student_id=student)])
+        for action, room in (("paused", None), ("continue", own["classroom_id"])):
+            await do("MUDUR", "POST", "/users/students/term", json=dict(student_ids=[people["KARDES"]], action=action, classroom_id=room))
         await do("MUDUR", "POST", "/holidays/", json=dict(name="Kapalı", **interval("2031-02-03")))
         await do("MUDUR", "POST", "/holidays/teacher-leaves", json=dict(teacher_id=teacher, **interval("2031-02-10")))
         closed = await do("MUDUR", "GET", "/holidays/")
@@ -273,6 +275,8 @@ BODIES = {
     ("put", "/data-requests/{key}/identity"): [lambda o: dict(how="document")],
     ("put", "/data-requests/{key}/conclusion"): [lambda o: dict(accepted=False, answer="Kabul edilmedi.")],
     ("post", "/enrolments/students/{student_id}"): [lambda o: dict(kind="leave", on_date=TODAY)],
+    ("post", "/users/students/term"): [lambda o: dict(student_ids=[o["student_id"]], action="continue", classroom_id=o["classroom_id"])],
+    ("post", "/users/students/term/preview"): [lambda o: dict(student_ids=[o["student_id"]], action="continue", classroom_id=o["classroom_id"])],
     ("put", "/candidates/{candidate_id}"): [lambda o: CANDIDATE],
     ("post", "/candidates/{candidate_id}/steps"): [lambda o: dict(kind="call", text="Arandı")],
     ("put", "/candidates/{candidate_id}/permissions"): [lambda o: dict(call=True, message=False, email=False, how="verbal")],

@@ -11,6 +11,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
 from ..models import User, UserRole
+from ..models.class_stay import ClassStay as Stay
 from ..models.classroom import Classroom
 from ..models.etut import ClassSchedule as Lesson, StudySession as Session
 from ..models.lesson_attendance import LessonMark as Mark
@@ -52,17 +53,31 @@ async def hours_of(db, actor, first, days):
     return hours
 
 
-async def classes_of(db, tenant, rooms):
-    """Active students of each class."""
+async def classes_of(db, tenant, rooms, past=None):
+    """Active students of each class. With `past`, also those who were in it after that moment and have left it since.
+
+    `since` and `until` say when somebody belonged to the class. What is asked about a day is answered with the class of that day.
+    """
     people = defaultdict(list)
     for room, *person in await db.execute(
-        select(Classroom.id, User.id, User.first_name, User.last_name, StudentProfile.class_branch, User.created_at,
-               StudentProfile.student_number)
+        select(Classroom.id, User.id, User.first_name, User.last_name, StudentProfile.class_branch,
+               func.coalesce(StudentProfile.class_since, User.created_at), StudentProfile.class_since, StudentProfile.student_number)
         .select_from(StudentProfile).join(User, and_(User.id == StudentProfile.user_id, *active_users(tenant, UserRole.OGRENCI)))
         .join(Classroom, in_class(tenant)).where(
             StudentProfile.tenant_id == tenant, StudentProfile.is_deleted.is_(False), Classroom.id.in_(rooms))):
-        people[room].append(Hour(**dict(zip(("id", "first", "last", "branch", "created", "number"), person))))
+        people[room].append(Hour(**dict(zip(("id", "first", "last", "branch", "created", "since", "number"), person)), until=None))
+    for stay, first, last in () if past is None else await db.execute(
+        select(Stay, User.first_name, User.last_name).join(User, and_(User.id == Stay.student_id, User.tenant_id == tenant)).where(
+            Stay.tenant_id == tenant, Stay.classroom_id.in_(rooms), Stay.ended_at > past, User.is_deleted.is_(False))):
+        people[stay.classroom_id].append(Hour(
+            id=stay.student_id, first=first, last=last, branch=stay.class_name, created=stay.started_at, since=stay.started_at, until=stay.ended_at))
     return people
+
+
+def belongs(person, hour, start="since"):
+    """The class in which the hour ended counts, so nobody is on two lists. A student without `since` never changed class."""
+    began = getattr(person, start)
+    return (began is None or began < hour.end) and (person.until is None or person.until >= hour.end)
 
 
 async def sheets(db, actor, first, days):
@@ -85,8 +100,9 @@ async def roll(db, actor, day):
     """(hour, student, mark) by (lesson, student) for one day. Marks of lessons that left the timetable stay."""
     tenant = actor.tenant_id
     hours = await hours_of(db, actor, day, 1)
-    people = await classes_of(db, tenant, {hour.room_id for hour in hours.values()})
-    entries = {(hour.lesson_id, person.id): (hour, person, None) for hour in hours.values() for person in people[hour.room_id]}
+    people = await classes_of(db, tenant, {hour.room_id for hour in hours.values()}, day_start(day))
+    entries = {(hour.lesson_id, person.id): (hour, person, None)
+               for hour in hours.values() for person in people[hour.room_id] if belongs(person, hour)}
     for mark, room, teacher_first, teacher_last, first, last, branch in await db.execute(own(
         select(Mark, Classroom.name, Teacher.first_name, Teacher.last_name, User.first_name, User.last_name, StudentProfile.class_branch)
         .join(Classroom, and_(Classroom.id == Mark.classroom_id, Classroom.tenant_id == tenant))
@@ -100,7 +116,8 @@ async def roll(db, actor, day):
             lesson_id=mark.lesson_id, day=day, start=mark.start_datetime, end=mark.end_datetime, subject=mark.subject,
             teacher_id=mark.teacher_id, teacher=full_name(teacher_first, teacher_last), room_id=mark.classroom_id, room=room,
             blocked=None)
-        entries[mark.lesson_id, mark.student_id] = hour, Hour(id=mark.student_id, first=first, last=last, branch=branch), mark
+        key = mark.lesson_id, mark.student_id
+        entries[key] = hour, entries[key][1] if key in entries else Hour(id=mark.student_id, first=first, last=last, branch=branch), mark
     return dict(sorted(entries.items(), key=lambda entry: (
         entry[1][0].start, str(entry[0][0]), entry[1][1].last, entry[1][1].first, str(entry[0][1]))))
 
@@ -165,14 +182,14 @@ async def begun(db, actor, first, days):
     # A lesson counts from the moment it was added to the timetable, a student from the moment they registered.
     hours = {key: hour for key, hour in (await hours_of(db, actor, first, days)).items()
              if hour.start <= now and not hour.blocked and hour.end > hour.created}
-    people = await classes_of(db, tenant, {hour.room_id for hour in hours.values()})
+    people = await classes_of(db, tenant, {hour.room_id for hour in hours.values()}, day_start(first))
     marks = defaultdict(dict)
     for lesson, start, student, status in await db.execute(own(
             select(Mark.lesson_id, Mark.start_datetime, Mark.student_id, Mark.status).where(
                 Mark.tenant_id == tenant, Mark.start_datetime >= day_start(first),
                 Mark.start_datetime < day_start(first + timedelta(days=days))), actor, Mark.teacher_id)):
         marks[lesson, start.astimezone(ISTANBUL).date()][student] = status
-    expected = {key: {person.id for person in people[hour.room_id] if person.created < hour.end} for key, hour in hours.items()}
+    expected = {key: {person.id for person in people[hour.room_id] if belongs(person, hour, "created")} for key, hour in hours.items()}
     return hours, expected, marks
 
 

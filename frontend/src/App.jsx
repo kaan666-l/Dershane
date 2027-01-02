@@ -18,10 +18,12 @@ import { linksFor } from './services/navigation';
 import { plainReason, reasonOf } from './services/schoolLanguage';
 import { readToken } from './services/session';
 import { limitedRoles } from './services/staffScope';
+import { standingNames, standingOf } from './services/terms';
 
 // Sayfalar ilk açıldıklarında indirilir. Giriş ekranı ve menü ilk yüklemede hazırdır.
 const AttendanceHistory = lazy(() => import('./pages/AttendanceHistory'));
 const Booking = lazy(() => import('./pages/Booking'));
+const ClassHistory = lazy(() => import('./pages/ClassHistory'));
 const EnrolmentFiles = lazy(() => import('./pages/EnrolmentFiles'));
 const EnrolmentWaiting = lazy(() => import('./pages/EnrolmentWaiting'));
 const Exams = lazy(() => import('./pages/Exams'));
@@ -46,6 +48,7 @@ const StudyAssignment = lazy(() => import('./pages/StudyAssignment'));
 const StudyAttendance = lazy(() => import('./pages/StudyAttendance'));
 const StudyCalendar = lazy(() => import('./pages/StudyCalendar'));
 const TeacherNotes = lazy(() => import('./pages/TeacherNotes'));
+const TermChange = lazy(() => import('./pages/TermChange'));
 const Weekly = lazy(() => import('./pages/Weekly'));
 
 const noStudents = teacher => 'Size atanmış öğrenci yok. Müdürünüz ' + (teacher ? 'sizi ders programına ekleyebilir veya ' : '') + 'Öğretmenler sayfasından öğrenci verebilir.';
@@ -383,6 +386,7 @@ function Panel({ me, updateMe, toast, setToast }) {
           email: s.email,
           phone: s.phone || '—',
           status: s.is_active !== false ? 'Aktif' : 'Pasif',
+          standing: standingOf(s), // Listede görünen durum: Aktif, Mezun, Ayrıldı, Dondurdu veya Pasif.
           erased: s.erased, // Adı yalnız süresi dolmayan sözleşmesi için duruyor, hesap yeniden açılamaz.
           targetUniversity: s.target_university || 'Belirtilmemiş',
           targetDepartment: s.target_department || 'Belirtilmemiş',
@@ -582,6 +586,7 @@ function Panel({ me, updateMe, toast, setToast }) {
             number: added.student_number || '',
             phone: added.phone || newPhone || '—',
             status: added.is_active === false ? 'Pasif' : 'Aktif',
+            standing: standingOf(added),
             targetUniversity: 'Belirtilmemiş',
             targetDepartment: 'Belirtilmemiş',
             createdByName: createdByLabel,
@@ -673,12 +678,12 @@ function Panel({ me, updateMe, toast, setToast }) {
       confirmLabel: restore ? 'Etkinleştir' : 'Pasifleştir',
       children: student.name + (restore
         ? ' yeniden etkinleştirilsin mi? Öğrenci tekrar giriş yapabilir.'
-        : ' pasifleştirilsin mi? Giriş erişimi kapanır, geçmiş kayıtlar korunur.'),
+        : ' pasifleştirilsin mi? Giriş erişimi kapanır, geçmiş kayıtlar korunur. Listede “Ayrıldı” görünür. Mezun olan veya kaydını donduran öğrenci için Yeni döneme geçiş bölümünü kullanın.'),
       onConfirm: async () => {
         try {
           if (restore) await api.patch('/users/' + student.id + '/reactivate', undefined, { timeout: 10000 });
           else await api.delete('/users/' + student.id, { timeout: 10000 });
-          setStudents(prev => prev.map(s => s.id === student.id ? { ...s, status: restore ? 'Aktif' : 'Pasif' } : s));
+          setStudents(prev => prev.map(s => s.id === student.id ? { ...s, status: restore ? 'Aktif' : 'Pasif', standing: restore ? 'Aktif' : 'Ayrıldı' } : s));
         } catch (err) {
           // Yanıt yoksa veya sunucu hata verdiyse sonuç belirsizdir, pencere yeniden göndermez.
           if (!(err.response?.status < 500)) throw err;
@@ -1214,6 +1219,8 @@ function Panel({ me, updateMe, toast, setToast }) {
             {isMudur && <PageBoundary section><StudentTransfer onImport={() => { refreshStudents(v => v + 1); refreshStaff(v => v + 1); }} /></PageBoundary>}
             {isMudur && <PageBoundary section><EnrolmentWaiting students={students} version={enrolmentVersion}
               onOpen={setSelectedStudentForModal} /></PageBoundary>}
+            {isMudur && students.length > 0 && <PageBoundary section><TermChange students={students} classrooms={classrooms}
+              onDone={() => { refreshStudents(v => v + 1); refreshEnrolments(v => v + 1); }} /></PageBoundary>}
             {isMudur && <form
               onSubmit={handleAddStudent} noValidate aria-label="Öğrenci kayıt formu"
               onChange={e => setStudentErrors(prev => ({ ...prev, [e.target.name]: undefined }))}
@@ -1252,7 +1259,7 @@ function Panel({ me, updateMe, toast, setToast }) {
               emptyText={isMudur ? 'Yukarıdaki formla veya toplu aktarımla ilk öğrenciyi ekleyin.' : noStudents(isTeacher)}
               filters={[
                 { key: 'grade', label: 'Sınıf / Şube', value: s => s.grade === '—' ? 'Belirtilmemiş' : s.grade },
-                { key: 'status', label: 'Durum', value: s => s.status, options: ['Aktif', 'Pasif'] },
+                { key: 'status', label: 'Durum', value: s => s.standing, options: standingNames },
               ]}
               columns={[
                 { key: 'name', label: 'Ad Soyad', value: s => s.name },
@@ -1260,8 +1267,8 @@ function Panel({ me, updateMe, toast, setToast }) {
                 { key: 'grade', label: 'Sınıf / Şube', className: 'tabular-nums', value: s => s.grade === '—' ? null : s.grade },
                 { key: 'target', label: 'Hedef Üniversite', value: s => s.targetUniversity === 'Belirtilmemiş' ? null : s.targetUniversity,
                   render: s => s.targetUniversity },
-                { key: 'status', label: 'Durum', className: 'whitespace-nowrap', value: s => s.status,
-                  render: s => <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${s.status === 'Aktif' ? 'bg-emerald-500/10 text-emerald-700 in-[.scheme-dark]:text-emerald-300' : 'bg-slate-500/10'}`}>{s.erased ? 'Verileri silindi' : s.status}</span> },
+                { key: 'status', label: 'Durum', className: 'whitespace-nowrap', value: s => s.standing,
+                  render: s => <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${s.status === 'Aktif' ? 'bg-emerald-500/10 text-emerald-700 in-[.scheme-dark]:text-emerald-300' : 'bg-slate-500/10'}`}>{s.erased ? 'Verileri silindi' : s.standing}</span> },
                 { key: 'actions', label: 'İşlemler', className: 'whitespace-nowrap', render: s => <>
                   <Button variant="quiet" icon={Eye} aria-label={s.name + ' bilgileri'} onClick={() => setSelectedStudentForModal(s)} />
                   {isMudur && s.status === 'Aktif' && <Button variant="quiet" icon={KeyRound} title="Giriş kodu ver" aria-label={'Giriş kodu ver · ' + s.name}
@@ -1446,6 +1453,7 @@ function Panel({ me, updateMe, toast, setToast }) {
           </dl>
           {(isMudur || me.role === 'REHBERLIKCI') && <PageBoundary section><StudentContacts student={selectedStudentForModal} manager={isMudur} onNumber={() => refreshStudents(v => v + 1)}
             parents={staffList.filter(st => st.roles.includes(roleNames.VELI) && st.active !== false)} /></PageBoundary>}
+          {isMudur && <PageBoundary section><ClassHistory student={selectedStudentForModal} /></PageBoundary>}
           {isMudur && <PageBoundary section><EnrolmentFiles student={selectedStudentForModal} onChange={() => refreshEnrolments(v => v + 1)} /></PageBoundary>}
         </Modal>}
 

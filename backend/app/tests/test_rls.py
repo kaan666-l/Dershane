@@ -24,6 +24,8 @@ ROWS = {
     "enrolment_files": "(id,tenant_id,student_id,kind,on_date,steps,created_by) VALUES (:id,:t,:u,'join',current_date,'[{}]',:u)",
     "candidates": "(id,tenant_id,first_name,last_name,source,created_by) VALUES (:id,:t,'RLS','Aday','web',:u)",
     "candidate_events": "(id,tenant_id,candidate_id,kind,text,actor_id) VALUES (:id,:t,:id,'note','Test',:u)",
+    "class_stays": """(id,tenant_id,student_id,started_at,ended_at,outcome,actor_id)
+        VALUES (:id,:t,:u,now() - interval '1 day',now(),'moved',:u)""",
     "data_requests": "(id,tenant_id,person_id,kind,received_on) VALUES (:id,:t,:u,'access',current_date)",
     "account_grants": """(tenant_id, user_id, digest, purpose, expires_at, version)
         VALUES (:t, :u, decode('ff','hex'), 'reset', now(), 0)""",
@@ -76,7 +78,7 @@ ROWS = {
 }
 
 # Rows that the application may add and, with the data of a person, remove. It may never change them.
-FIXED = {"attendance_corrections", "payments", "candidate_events"}
+FIXED = {"attendance_corrections", "payments", "candidate_events", "class_stays"}
 
 
 @pytest_asyncio.fixture
