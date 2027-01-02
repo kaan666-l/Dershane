@@ -3,6 +3,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, select
 
 from ..models import StudentProfile, TeacherProfile, User, UserRole
+from . import second_step
 
 
 def user_entry(user, branch=None, class_branch=None, classroom_id=None):
@@ -40,6 +41,7 @@ async def list_directory(db, actor, role=None):
     query = select(
         User.id, User.tenant_id, User.first_name, User.last_name, User.email, User.phone, User.role, User.is_active,
         TeacherProfile.branch, StudentProfile.class_branch, StudentProfile.classroom_id,
+        second_step.enabled().label("second_step"),
     ).select_from(User).outerjoin(TeacherProfile, profile_of(TeacherProfile, UserRole.OGRETMEN)).outerjoin(
         StudentProfile, profile_of(StudentProfile, UserRole.OGRENCI),
     ).where(User.tenant_id == actor.tenant_id, User.is_deleted.is_(False))
@@ -52,4 +54,5 @@ async def list_directory(db, actor, role=None):
         query = query.where(User.role == role)
     # Joins do not keep the table's order, so ask for the creation order explicitly.
     rows = await db.execute(query.order_by(User.created_at, User.id))
-    return [user_entry(row, row.branch, row.class_branch, row.classroom_id) for row in rows]
+    return [dict(user_entry(row, row.branch, row.class_branch, row.classroom_id),
+                 second_step=row.second_step if actor.role == UserRole.MUDUR else None) for row in rows]

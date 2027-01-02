@@ -1,6 +1,6 @@
 from uuid import UUID
 from typing import Optional
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from backend.app.models import UserRole
 
 class TenantResponse(BaseModel):
@@ -25,6 +25,7 @@ class UserLogin(BaseModel):
     email: EmailStr
     password: str
     subdomain: Optional[str] = None
+    second_code: str = Field("", max_length=40, repr=False)  # Hesapta iki adımlı doğrulama açıksa.
 
 class UserResponse(BaseModel):
     id: UUID

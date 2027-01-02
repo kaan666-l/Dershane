@@ -6,6 +6,7 @@ PostgreSQL itself reports whether it waits for the leader. No outcome depends on
 import asyncio
 import os
 from datetime import date, datetime, time, timedelta
+from time import time as time_now
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -26,7 +27,7 @@ from backend.app.models.user import StudentProfile
 from backend.app.routers.class_schedules import LessonInput, add_lesson
 from backend.app.routers.study_sessions import book_study_session
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
-from backend.app.services import account_grants, study_assignment
+from backend.app.services import account_grants, second_step, study_assignment
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -37,7 +38,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("notifications", "account_grants", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("notifications", "account_grants", "second_factors", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -272,6 +273,29 @@ async def test_renewing_device_meets_another_request(world, second):
     assert loser[0] == (401 if second == "renew" else 200)
     left = [(session, "Chrome")] if second == "renew" else []
     assert await world.rows("SELECT session_id, device FROM account_grants") == left
+
+
+@pytest.mark.parametrize("kind", ["app", "recovery"])
+async def test_second_step_code_opens_one_session(world, kind):
+    async def person(db):
+        return await db.scalar(select(User).where(User.id == world.keys["manager"]))
+
+    async def prepare(db):
+        user = await person(db)
+        key = (await second_step.begin(db, user, "Kurum"))["key"].replace(" ", "")
+        await db.flush()
+        codes = second_step.new_recovery_codes(user, await second_step.factor_of(db, user))
+        return codes[0] if kind == "recovery" else second_step.code_at(key, int(time_now()) // second_step.STEP)
+
+    code = await world.once(prepare)
+
+    async def sign_in(db):
+        user = await person(db)
+        if not second_step.accept(user, await second_step.factor_of(db, user), code):
+            raise HTTPException(401, second_step.WRONG)
+
+    waited, winner, loser = await world.race(sign_in, sign_in)
+    assert waited and winner[0] == 200 and loser == (401, second_step.WRONG)
 
 
 @pytest.mark.parametrize("lesson_first", [False, True], ids=["study-first", "lesson-first"])

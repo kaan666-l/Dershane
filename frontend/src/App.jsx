@@ -33,6 +33,7 @@ const PortalHome = lazy(() => import('./pages/PortalHome'));
 const Profile = lazy(() => import('./pages/Workspace').then(page => ({ default: page.Profile })));
 const Risks = lazy(() => import('./pages/Workspace').then(page => ({ default: page.Risks })));
 const StudentHomeworks = lazy(() => import('./pages/Homework').then(page => ({ default: page.StudentHomeworks })));
+const RequiredSecondStep = lazy(() => import('./pages/SecondStep').then(page => ({ default: page.RequiredSecondStep })));
 const StudentTransfer = lazy(() => import('./pages/StudentTransfer'));
 const StudyAssignment = lazy(() => import('./pages/StudyAssignment'));
 const StudyAttendance = lazy(() => import('./pages/StudyAttendance'));
@@ -145,6 +146,9 @@ export default function App() {
       </div>}
     </main>
   );
+  if (me?.second_step_missing) return <PageBoundary dark={localStorage.getItem('theme') === 'dark'} onBack={() => session.close({ unfinished: true })}>
+    <RequiredSecondStep dark={localStorage.getItem('theme') === 'dark'} onDone={() => setLoaded(account => ({ ...account, second_step_missing: false }))} />
+  </PageBoundary>;
   return <Panel updateMe={setLoaded} key={me ? `${accountOf(me)}:${me.role}` : 'login'} me={me}
     toast={toast?.owner === accountOf(me) ? toast : null} setToast={setToast} />;
 }
@@ -165,6 +169,7 @@ function Panel({ me, updateMe, toast, setToast }) {
   const [subdomain, setSubdomain] = useState('');
   const [recovery, setRecovery] = useState(null);
   const [signingIn, setSigningIn] = useState(false);
+  const [secondCode, setSecondCode] = useState(null); // Hesap kod istiyorsa metin, istemiyorsa null.
   const currentRoles = me ? [roleNames[me.role]] : [];
   const hasRole = role => currentRoles.includes(role);
   const isMudur = hasRole('müdür');
@@ -423,6 +428,7 @@ function Panel({ me, updateMe, toast, setToast }) {
               active: u.is_active,
               roles: Array.from(new Set(incomingRoles)),
               branch: u.branch || '',
+              secondStep: u.second_step,
             });
           }
         });
@@ -473,6 +479,7 @@ function Panel({ me, updateMe, toast, setToast }) {
             email,
             password,
             subdomain: subdomain.trim() || undefined,
+            second_code: secondCode?.trim() || undefined,
           }),
           signal: AbortSignal.timeout(20000),
         });
@@ -484,6 +491,10 @@ function Panel({ me, updateMe, toast, setToast }) {
           return data.access_token;
         }
         const errData = await response.json().catch(() => ({}));
+        if (response.status === 428 && secondCode === null) {
+          setSecondCode('');
+          return null;
+        }
         setLoginError(plainReason(errData.detail, response.status,
           response.status === 401 ? 'E-posta veya şifre hatalı.' : 'Giriş yapılamadı. Bilgileri kontrol edip biraz sonra tekrar deneyin.'));
         return null;
@@ -647,6 +658,23 @@ function Panel({ me, updateMe, toast, setToast }) {
       onDone: () => notify(restore ? 'Öğrenci etkinleştirildi.' : 'Öğrenci pasifleştirildi.'),
     });
   };
+
+  const askSecondStepReset = person => setConfirming({
+    title: 'İki adımlı doğrulamayı sıfırla',
+    confirmLabel: 'Sıfırla',
+    children: person.name + ' telefonunu ve kurtarma kodlarını kaybettiyse kullanın. Önce kişinin kimliğinden emin olun. '
+      + 'Açık oturumları kapanır, sonraki girişinde yalnız şifre istenir ve doğrulamayı yeniden kurabilir.',
+    onConfirm: async () => {
+      try {
+        await api.delete(`/users/${person.id}/second-step`, { timeout: 10000 });
+      } catch (err) {
+        if (!(err.response?.status < 500)) throw err;
+        if (err.response.status !== 404) return 'Doğrulama sıfırlanamadı. Listeyi yenileyip tekrar deneyin.';
+      }
+      setStaffList(prev => prev.map(st => st.id === person.id ? { ...st, secondStep: false } : st));
+    },
+    onDone: () => notify('İki adımlı doğrulama sıfırlandı.'),
+  });
 
   // Hata metni döndürürse rol yeniden denenebilir. Hata fırlatırsa sonuç belirsizdir, pencere yeniden göndermez.
   const changeRole = async ({ id: staffId, role, current }) => {
@@ -836,11 +864,17 @@ function Panel({ me, updateMe, toast, setToast }) {
             Parolanız güncellendi. Yeni parolanızla giriş yapın.
           </p>}
           <form onSubmit={handleLogin} className="space-y-4">
+            {secondCode !== null ? <>
+              <p>Bu hesapta iki adımlı doğrulama açık. Telefonunuzdaki uygulamanın gösterdiği kodu yazın.</p>
+              <Input key="second" label="Doğrulama kodu" help="Telefonunuz yanınızda değilse kurtarma kodlarınızdan birini yazın." required autoFocus
+                autoComplete="one-time-code" maxLength={20} value={secondCode} onChange={e => setSecondCode(e.target.value)} />
+            </> : <>
             <InstitutionSearch code={subdomain} onChange={setSubdomain} dark={darkMode} />
             <Input label="E-posta" type="email" required autoComplete="username" placeholder="ornek@example.com"
               value={email} onChange={e => setEmail(e.target.value)} />
             <Input label="Şifre" type="password" required autoComplete="current-password" placeholder="••••••••"
               value={password} onChange={e => setPassword(e.target.value)} />
+            </>}
             {loginError && <p role="alert" className="text-sm font-medium text-danger">{loginError}</p>}
             <button
               type="submit" disabled={signingIn}
@@ -849,14 +883,20 @@ function Panel({ me, updateMe, toast, setToast }) {
               <LogIn className="w-4 h-4" /> Giriş Yap
             </button>
           </form>
-          <button type="button" className="mt-5 w-full text-sm font-medium text-indigo-700 in-[.scheme-dark]:text-indigo-300"
+          {secondCode !== null ? <button type="button" className="mt-5 w-full text-sm font-medium text-indigo-700 in-[.scheme-dark]:text-indigo-300"
+            disabled={signingIn} onClick={() => {
+              setSecondCode(null);
+              setPassword('');
+              setLoginError('');
+            }}>Başka hesapla giriş yap</button>
+          : <button type="button" className="mt-5 w-full text-sm font-medium text-indigo-700 in-[.scheme-dark]:text-indigo-300"
             disabled={signingIn} onClick={() => {
               setPassword('');
               setEmail('');
               setSubdomain('');
               setLoginError('');
               setRecovery('active');
-            }}>Şifremi unuttum / Parola yenile</button>
+            }}>Şifremi unuttum / Parola yenile</button>}
         </div>
       </div>
     );
@@ -1297,6 +1337,11 @@ function Panel({ me, updateMe, toast, setToast }) {
                 { key: 'email', label: 'E-posta', value: st => st.email === '-' ? null : st.email },
                 { key: 'roles', label: 'Rol', className: 'whitespace-nowrap', value: st => st.roles.join(', '),
                   render: st => <span className="flex flex-wrap gap-1 max-md:justify-end">{st.roles.map(r => <Badge key={r}>{r}</Badge>)}</span> },
+                ...(staffList.some(st => st.secondStep && st.id !== me.id) ? [{ key: 'secondStep', label: 'İki adımlı doğrulama', className: 'whitespace-nowrap',
+                  value: st => st.secondStep ? 'Açık' : 'Kapalı',
+                  render: st => st.secondStep && st.id !== me.id
+                    ? <Button aria-label={'İki adımlı doğrulamayı sıfırla · ' + st.name} onClick={() => askSecondStepReset(st)}>Sıfırla</Button>
+                    : st.secondStep ? 'Açık' : 'Kapalı' }] : []),
                 { key: 'actions', label: 'İşlemler', className: 'whitespace-nowrap',
                   render: st => <Button aria-label={'Rolleri Düzenle · ' + st.name} onClick={() => {
                     const current = Object.keys(roleNames).find(role => st.roles.includes(roleNames[role]));

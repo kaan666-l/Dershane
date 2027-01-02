@@ -16,11 +16,12 @@ from backend.app.core.config import settings
 from backend.app.core.jwt import create_access_token
 from backend.app.core.throttle import limiter, per_minute
 from backend.app.database import bind_tenant, get_db_session
-from backend.app.dependencies import CurrentUser
+from backend.app.dependencies import CurrentUser, require_roles
 from backend.app.models import Tenant, User, UserRole
 from backend.app.schemas import Token, UserLogin, UserRegister
 from backend.app.schemas.responses import Message, Timestamp, errors
 from backend.app.security import hash_password, verify_password
+from backend.app.services import second_step
 from backend.app.services.account_grants import close_sessions, consume, issue, rotate, verify_reset_code
 from backend.app.services.device_name import device_name
 from backend.app.services.notification_service import _send_real_email, system_smtp_config
@@ -129,7 +130,8 @@ async def lookup(db: AsyncSession, data: UserLogin | RecoveryRequest):
     return user
 
 
-@router.post("/login", response_model=Token, responses=errors(401, 403, 429), dependencies=[per_minute(10)])
+# 428 says that the password is right and the account also wants a code. The client sends the same form again with it.
+@router.post("/login", response_model=Token, responses=errors(401, 403, 428, 429), dependencies=[per_minute(10)])
 async def login(request: Request, response: Response, data: UserLogin, db: AsyncSession = Depends(get_db_session)):
     user = await lookup(db, data)
     valid = verify_password(user.password_hash if user else None, data.password)
@@ -141,6 +143,14 @@ async def login(request: Request, response: Response, data: UserLogin, db: Async
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Kullanıcı hesabı pasif durumdadır.",
         )
+
+    factor = await second_step.factor_of(db, user)
+    if factor and factor.confirmed_at:
+        if not data.second_code.strip():
+            raise HTTPException(428, "Doğrulama uygulamanızdaki kodu girin.")
+        second_step.limit(user)
+        if not second_step.accept(user, factor, data.second_code):
+            raise HTTPException(401, second_step.WRONG)
 
     record(db, user, "POST", "/auth/login")
     deadline, session_id = datetime.now(timezone.utc) + timedelta(days=7), uuid4()
@@ -235,6 +245,108 @@ async def close_other_sessions(request: Request, user: CurrentUser, db: AsyncSes
 async def close_one_session(session_id: UUID, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
     if not await close_sessions(db, user, only=session_id):
         raise HTTPException(404, "Bu cihazın oturumu zaten kapalı.")
+
+
+staff = require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI])
+
+
+class Password(BaseModel):
+    password: SecretStr = Field(max_length=128)
+
+
+class PasswordAndCode(Password):
+    code: str = Field(min_length=1, max_length=40, repr=False)
+
+
+class SecondStepState(BaseModel):
+    enabled: bool
+    since: Timestamp | None
+    recovery_left: int
+    required: bool
+
+
+class SecondStepKey(BaseModel):
+    """The key for the app: as text, as a link and as the dark squares of a QR code."""
+    key: str
+    address: str
+    size: int
+    drawing: str
+
+
+class RecoveryCodes(BaseModel):
+    recovery_codes: list[str]
+
+
+def check_password(user: User, data: Password):
+    # An open session alone must not be enough to change how the account is protected.
+    second_step.limit(user)
+    if not verify_password(user.password_hash, data.password.get_secret_value()):
+        raise HTTPException(400, "Şifre hatalı.")
+
+
+async def proven_factor(db: AsyncSession, user: User, data: PasswordAndCode):
+    check_password(user, data)
+    factor = await second_step.factor_of(db, user)
+    if not factor or not factor.confirmed_at:
+        raise HTTPException(409, "İki adımlı doğrulama açık değil.")
+    if not second_step.accept(user, factor, data.code):
+        raise HTTPException(400, second_step.WRONG)
+    return factor
+
+
+async def required_for(db: AsyncSession, user: User) -> bool:
+    tenant = await db.get(Tenant, user.tenant_id)
+    return second_step.missing(user, tenant.preferences.get("security", {}).get("second_step"), False)
+
+
+@router.get("/second-step", response_model=SecondStepState, responses=errors(401, 403))
+async def second_step_state(response: Response, user: User = Depends(staff), db: AsyncSession = Depends(get_db_session)):
+    response.headers["Cache-Control"] = "no-store"
+    factor = await second_step.factor_of(db, user)
+    ready = bool(factor and factor.confirmed_at)
+    return {"enabled": ready, "since": factor.confirmed_at if ready else None,
+            "recovery_left": len(factor.recovery) if ready else 0, "required": await required_for(db, user)}
+
+
+@router.post("/second-step/start", response_model=SecondStepKey, responses=errors(400, 401, 403, 409, 429))
+async def start_second_step(data: Password, response: Response, user: User = Depends(staff),
+                            db: AsyncSession = Depends(get_db_session)):
+    check_password(user, data)
+    response.headers["Cache-Control"] = "no-store"
+    return await second_step.begin(db, user, (await db.get(Tenant, user.tenant_id)).name)
+
+
+@router.post("/second-step/confirm", response_model=RecoveryCodes, responses=errors(400, 401, 403, 409, 429))
+async def confirm_second_step(request: Request, data: Code, response: Response, user: User = Depends(staff),
+                              db: AsyncSession = Depends(get_db_session)):
+    second_step.limit(user)
+    factor = await second_step.factor_of(db, user)
+    if not factor or factor.confirmed_at:
+        raise HTTPException(409, "Kurulumu baştan başlatın.")
+    if not second_step.accept(user, factor, data.code, recovery=False):
+        raise HTTPException(400, second_step.WRONG)
+    factor.confirmed_at = datetime.now(timezone.utc)
+    # Other devices signed in with the password alone.
+    await close_sessions(db, user, keep=request.state.session_id)
+    response.headers["Cache-Control"] = "no-store"
+    return {"recovery_codes": second_step.new_recovery_codes(user, factor)}
+
+
+@router.post("/second-step/recovery-codes", response_model=RecoveryCodes, responses=errors(400, 401, 403, 409, 429))
+async def renew_recovery_codes(data: PasswordAndCode, response: Response, user: User = Depends(staff),
+                               db: AsyncSession = Depends(get_db_session)):
+    factor = await proven_factor(db, user, data)
+    response.headers["Cache-Control"] = "no-store"
+    return {"recovery_codes": second_step.new_recovery_codes(user, factor)}
+
+
+@router.post("/second-step/disable", status_code=204, responses=errors(400, 401, 403, 409, 429))
+async def disable_second_step(data: PasswordAndCode, user: User = Depends(staff),
+                              db: AsyncSession = Depends(get_db_session)):
+    factor = await proven_factor(db, user, data)
+    if await required_for(db, user):
+        raise HTTPException(409, "Kurumunuz müdür hesaplarında iki adımlı doğrulama istiyor. Önce kurum ayarından kaldırın.")
+    await db.delete(factor)
 
 
 @router.post("/forgot-password", response_model=Message, status_code=202, responses=errors(429),

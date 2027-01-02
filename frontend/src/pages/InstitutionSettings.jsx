@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Building2, Mail, SlidersHorizontal, CalendarDays, ShieldCheck, Landmark, Check, Upload } from 'lucide-react';
+import { Building2, Mail, SlidersHorizontal, CalendarDays, ShieldCheck, Landmark, Check, Upload, LockKeyhole } from 'lucide-react';
 import ConfirmDialog from '../components/ConfirmDialog';
 import api from '../services/api';
 import CalendarSettings from './CalendarSettings';
@@ -13,6 +13,7 @@ const tabs = [
   ['rules', 'Eğitim kuralları', 'Etüt, Yoklama ve Sınav Kuralları', SlidersHorizontal],
   ['hours', 'Çalışma saatleri', 'Takvim ve Çalışma Saatleri', CalendarDays],
   ['privacy', 'Gizlilik', 'Gizlilik (KVKK) ve İşlem Geçmişi', ShieldCheck],
+  ['security', 'Giriş güvenliği', 'Giriş Güvenliği', LockKeyhole],
   ['finance', 'Finans ve kullanım', 'Finans Bilgileri ve Kurum Kullanımı', Landmark],
 ];
 const base = '/tenants/me/';
@@ -346,6 +347,12 @@ export default function InstitutionSettings({ dark, staff, students, dirtyRef, u
           {number('high', 'Yüksek uyarı (%)', 'Başarı bu oranda düştüğünde uyarı oluşur.', 1, 100)}
           {number('critical', 'Kritik uyarı (%)', 'Yüksek uyarı oranına eşit veya daha büyük olmalı.', 1, 100)}
         </div>}
+        {tab === 'security' && <>
+          <Toggle title="Müdür hesaplarında iki adımlı doğrulama zorunlu olsun" checked={d.second_step} change={second_step => change({ second_step })}
+            help="Açmadan önce Profilim sayfasında kendi doğrulamanızı kurun." />
+          <p>Doğrulaması olmayan müdürler kilitlenmez. Sonraki işlemlerinde kurulum sayfasını görür, kurulum bitince çalışmaya devam eder.</p>
+          <p>Telefonunu ve kurtarma kodlarını kaybeden personelin doğrulamasını Öğretmenler sayfasından sıfırlayabilirsiniz.</p>
+        </>}
         {tab === 'hours' && <>
           {!data.working_hours_configured && <aside className="space-y-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-4">
             <h3 className="font-semibold">Kurum çalışma saatleri henüz belirlenmedi.</h3>

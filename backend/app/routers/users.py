@@ -13,7 +13,7 @@ from io import StringIO
 from secrets import token_urlsafe
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -25,6 +25,7 @@ from ..core.audit import AuditLog, NOTICE, NOTICE_VERSION, record
 from ..core.config import APP_TZ
 from ..schemas.institution import current_policy
 from ..schemas.responses import CSV, Message, Timestamp, XLSX, download as file_docs, errors
+from ..services import second_step
 from ..services.account_grants import close_sessions
 from ..services.institution import logo_key
 from ..database import get_db_session
@@ -56,9 +57,11 @@ class UserOut(BaseModel):
     grade_level: Optional[int] = None
     class_branch: Optional[str] = None
     classroom_id: Optional[uuid.UUID] = None
+    second_step: bool | None = None     # Yalnız müdürün listesinde dolu gelir.
 
 
 class MyProfile(UserOut):
+    second_step_missing: bool = False   # Kurum istiyor, hesapta henüz kurulmamış.
     tenant_name: str | None = None
     tenant_logo: str | None = None
     term: str = ""
@@ -163,12 +166,14 @@ async def upload_students(
 
 @router.get("/me", response_model=MyProfile)
 async def read_current_user(
+    request: Request,
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db_session)
 ):
     """Giriş yapan kullanıcının kendi bilgilerini branş ve seviye bilgisiyle birlikte döner."""
     enriched = await enrich_user_response(current_user, db)
     enriched["email_verified"] = current_user.email_verified
+    enriched["second_step_missing"] = request.state.second_step_missing
     if enriched.get("classroom_id"):
         enriched["classroom_name"] = await db.scalar(select(Classroom.name).where(
             Classroom.id == enriched["classroom_id"], Classroom.tenant_id == current_user.tenant_id,
@@ -240,7 +245,8 @@ AUDIT_ROLES = {"OGRENCI": "Öğrenci", "VELI": "Veli", "MUDUR": "Müdür",
 
 def audit_title(path):
     for key, title in (
-        ("/auth/login", "Hesaba giriş"), ("/auth/sessions", "Cihaz oturumunu kapatma"), ("reset-password", "Şifre yenileme"),
+        ("/auth/login", "Hesaba giriş"), ("/auth/sessions", "Cihaz oturumunu kapatma"),
+        ("second-step", "İki adımlı doğrulama"), ("reset-password", "Şifre yenileme"),
         ("students/export", "Öğrenci listesini indirme"), ("students/import", "Öğrenci listesi yükleme"),
         ("reactivate", "Hesabı yeniden açma"), ("manual-pay", "Taksit tahsilatı"),
         ("teacher-notes", "Öğretmen notu"), ("my-exams", "Kişisel deneme"), ("/exams/bulk", "Toplu deneme belgesi"),
@@ -418,6 +424,25 @@ async def reactivate_student(
     db: AsyncSession = Depends(get_db_session),
 ):
     await set_student_active(db, current_user.tenant_id, user_id, True)
+
+
+@router.delete("/{user_id}/second-step", status_code=status.HTTP_204_NO_CONTENT, responses=errors(404, 409))
+async def reset_second_step(
+    user_id: uuid.UUID,
+    current_user: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """For a colleague who lost both the phone and the recovery codes. The password still protects the account."""
+    if user_id == current_user.id:
+        raise HTTPException(409, "Kendi doğrulamanızı Profilim sayfasından yönetin.")
+    person = await db.scalar(select(User).where(
+        User.id == user_id, User.tenant_id == current_user.tenant_id, User.is_deleted.is_(False)).with_for_update())
+    factor = person and await second_step.factor_of(db, person)
+    if not factor or not factor.confirmed_at:
+        raise HTTPException(404, "Bu kişinin hesabında iki adımlı doğrulama açık değil.")
+    await db.delete(factor)
+    person.session_version += 1
+    await close_sessions(db, person)
 
 
 async def set_student_active(db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, active: bool):

@@ -20,8 +20,9 @@ from ..core.throttle import get_remote_address, limiter
 from ..database import get_db_session
 from ..dependencies import CurrentUser, require_roles
 from ..models import Tenant, User, UserRole
-from ..schemas.institution import Events, Finance, Hours, Identity, Policy, Rules, SettingsChange
+from ..schemas.institution import Events, Finance, Hours, Identity, Policy, Rules, Security, SettingsChange
 from ..schemas.responses import Message, download as file_docs, errors
+from ..services import second_step
 from ..services.institution import change_logo, logo_dir, logo_key, usage
 from ..services.notification_service import _send_real_email, smtp_config, validate_server
 
@@ -40,6 +41,7 @@ class SettingsOut(BaseModel):
     working_hours_configured: bool
     privacy: Policy
     finance: Finance
+    security: Security
 
 
 class UsageOut(BaseModel):
@@ -73,6 +75,7 @@ def settings_view(tenant):
         "working_hours_configured": "hours" in prefs,
         "privacy": Policy(**policies[-1]) if policies else Policy(),
         "finance": Finance(**prefs.get("finance", {})),
+        "security": Security(**prefs.get("security", {})),
     }
 
 
@@ -88,6 +91,9 @@ async def save_settings(data: SettingsChange, user: User = Depends(manager), db:
     sections = data.model_dump(mode="json", exclude_none=True)
     if not sections:
         raise HTTPException(422, "Kaydedilecek bir ayar seçin.")
+    if data.security and data.security.second_step and not await db.scalar(
+            select(second_step.enabled()).select_from(User).where(User.id == user.id, User.tenant_id == user.tenant_id)):
+        raise HTTPException(409, "Önce Profilim sayfasında kendi hesabınızın iki adımlı doğrulamasını açın.")
     if identity := sections.get("identity"):
         tenant.name = identity.pop("name")
         tenant.search_visible = identity.pop("search_visible")

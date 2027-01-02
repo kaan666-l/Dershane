@@ -20,6 +20,7 @@ from .core.audit import record
 from .core.jwt import decode_access_token
 from .database import bind_tenant, current_tenant_id_ctx, get_db_session
 from .models import Tenant, User, UserRole
+from .services import second_step
 
 # OAuth2PasswordBearer yerine HTTPBearer kullanarak Swagger'da
 # doğrudan token yapıştırabileceğiniz sade bir input kutucuğu sağlıyoruz.
@@ -66,7 +67,7 @@ async def get_current_user(
         raise HTTPException(403, "Oturum ve kurum eşleşmiyor.")
     await bind_tenant(db, tenant_id)
     result = await db.execute(
-        select(User).join(Tenant, Tenant.id == User.tenant_id).where(
+        select(User, Tenant.preferences["security"]["second_step"].as_boolean(), second_step.enabled()).join(Tenant, Tenant.id == User.tenant_id).where(
             User.id == user_id, User.tenant_id == tenant_id, User.is_deleted.is_(False),
             Tenant.is_active.is_(True), Tenant.is_deleted.is_(False),
             # Kapatılan cihazın anahtarı, süresi dolmamış olsa da hemen geçersizdir.
@@ -74,7 +75,7 @@ async def get_current_user(
                  AND g.session_id=:session AND g.purpose='refresh' AND g.expires_at>clock_timestamp())"""),
         ), {"session": session_id},
     )
-    user = result.scalar_one_or_none()
+    user, required, ready = result.one_or_none() or (None, None, False)
 
     if user is None or not user.is_active or payload.get("sv", 0) != user.session_version:
         raise credentials_exception
@@ -85,8 +86,13 @@ async def get_current_user(
         raise credentials_exception
 
     request.state.session_id = session_id
-    if request.method in {"POST", "PATCH", "PUT", "DELETE"} and request.scope["route"].path != "/users/me/privacy":
-        record(db, user, request.method, request.scope["route"].path)
+    request.state.second_step_missing = second_step.missing(user, required, ready)
+    # Müdür kilitlenmez: kendi bilgilerini görür, kurulumu yapar veya çıkar. Diğer her şey kurulumdan sonra açılır.
+    path = request.scope["route"].path
+    if request.state.second_step_missing and path != "/users/me" and not path.startswith("/auth/"):
+        raise HTTPException(403, "Kurumunuz müdür hesaplarında iki adımlı doğrulama istiyor. Önce kurulumu tamamlayın.")
+    if request.method in {"POST", "PATCH", "PUT", "DELETE"} and path != "/users/me/privacy":
+        record(db, user, request.method, path)
     return user
 
 

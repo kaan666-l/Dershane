@@ -84,7 +84,7 @@ async def test_profiles_follow_role_and_deletion(portal):
                     phone="05550000000", role=role, **fields)
         response = await api.post(USERS, json=body)
         assert response.status_code == 201
-        expected = dict(EMPTY, id=response.json()["id"], tenant_id=tenant, classroom_name=None, email_verified=None,
+        expected = dict(EMPTY, id=response.json()["id"], tenant_id=tenant, classroom_name=None, email_verified=None, second_step=None,
                         is_active=True, **{key: body[key] for key in ("email", "first_name", "last_name", "phone", "role")})
         return response.json(), expected
 
@@ -101,7 +101,8 @@ async def test_profiles_follow_role_and_deletion(portal):
     await write(conn, tenant, "INSERT INTO teacher_profiles (user_id, tenant_id, branch, is_deleted) VALUES (:u, :t, 'Kimya', true)",
                 dict(u=ids[4], t=tenant))
     rows = await listed(api)
-    assert rows[pupil["id"]] == pupil and rows[teacher["id"]] == teacher
+    seen = dict(second_step=False)  # Yalnız müdürün listesi bu bilgiyi taşır.
+    assert rows[pupil["id"]] == pupil | seen and rows[teacher["id"]] == teacher | seen
     assert profile(rows[ids[2]]) == dict(branch=None, grade_level=11, class_branch="11 - B", classroom_id=room)
     assert profile(rows[ids[6]]) == dict(EMPTY, class_branch="Mezun")
     for index in (0, 1, 3, 4, 7):
@@ -111,15 +112,15 @@ async def test_profiles_follow_role_and_deletion(portal):
     assert changed.status_code == 200 and changed.json() == dict(teacher, role="OGRENCI_KOCU", branch=None)
     await write(conn, tenant, "UPDATE student_profiles SET is_deleted=true WHERE user_id=:u", dict(u=pupil["id"]))
     rows = await listed(api)
-    assert rows[teacher["id"]] == changed.json()
-    assert rows[pupil["id"]] == dict(pupil, **EMPTY)
+    assert rows[teacher["id"]] == changed.json() | seen
+    assert rows[pupil["id"]] == dict(pupil, **EMPTY) | seen
 
     # Kendi profili aynı alanları verir, ek olarak derslik adını taşır.
     app.state.limiter.reset()
     await login(2)
     me = (await api.get("/users/me")).json()
     assert me["classroom_name"] == "Derslik A" and me["email_verified"] is False
-    same = rows[ids[2]].keys() - {"classroom_name", "email_verified"}
+    same = rows[ids[2]].keys() - {"classroom_name", "email_verified", "second_step"}
     assert {key: me[key] for key in same} == {key: rows[ids[2]][key] for key in same}
 
 
@@ -139,7 +140,7 @@ async def test_visibility_by_role_status_and_tenant(portal):
         await login(index)
 
     await switch(0)
-    assert await listed(api) == rows
+    assert await listed(api) == {key: row | dict(second_step=None) for key, row in rows.items()}
     for role in ("OGRENCI_KOCU", "REHBERLIKCI"):
         await switch(1)
         assert (await api.patch(f"/users/{ids[4]}/role", json=dict(role=role))).status_code == 200

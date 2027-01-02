@@ -21,6 +21,7 @@ ROWS = {
     "audit_logs": """(id,tenant_id,user_id,action,path) VALUES (:id,:t,:u,'POST','/test')""",
     "account_grants": """(tenant_id, user_id, digest, purpose, expires_at, version)
         VALUES (:t, :u, decode('ff','hex'), 'reset', now(), 0)""",
+    "second_factors": "(tenant_id, user_id, secret) VALUES (:t, :u, 'RLS')",
     "classrooms": "(id, tenant_id, name, capacity, grade_level) VALUES (:room, :t, 'A', 10, 12)",
     "class_schedules": """(id, tenant_id, classroom_id, teacher_id, subject, day_of_week, start_time, end_time)
         VALUES (:id, :t, :room, :teacher, 'Test', 1, '09:00', '10:00')""",

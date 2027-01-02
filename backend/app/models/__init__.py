@@ -12,6 +12,7 @@ from .classroom import Classroom
 from .homework import Homework, HomeworkSubmission, HomeworkStatus
 from .teacher_note import TeacherNote, TeacherNoteRecipient
 from backend.app.models.device_token import DeviceToken
+from backend.app.models.second_factor import SecondFactor
 __all__ = [
     "TeacherNote",
     "TeacherNoteRecipient",
@@ -35,5 +36,6 @@ __all__ = [
     "Homework",
     "HomeworkSubmission",
     "HomeworkStatus",
-    "DeviceToken"
+    "DeviceToken",
+    "SecondFactor"
 ]

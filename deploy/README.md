@@ -264,6 +264,21 @@ Varsayılan kurulum bu dosyayı bağlamaz ve push kapalıdır. Dosya imaja girme
 
 Kabuk hazırlığını yeniden çalıştırın, `$env:RELEASE` değerini çalışan sürüme ayarlayın ve `docker @run up -d --no-build --pull never` komutunu verin. Kapatmak için `compose.firebase.yaml` dosyasını silip aynı adımları yineleyin. Dosya sızarsa anahtarı Google Cloud'da iptal edin.
 
+## Telefonunu ve kurtarma kodlarını kaybeden müdür
+
+Kurumda başka bir müdür varsa doğrulamayı **Öğretmenler** sayfasından o sıfırlar, sunucuda işlem gerekmez. Kurumun tek müdürü ikisini de kaybettiyse önce kimliğini telefon ve kurum kaydıyla doğrulayın, sonra veritabanında tabloların sahibi olan yönetici rolüyle çalıştırın. `kurum-kodu` ve `e-posta` yerine kişinin bilgilerini yazın:
+
+```sql
+BEGIN;
+SELECT set_config('app.current_tenant_id', id::text, true) FROM tenants WHERE subdomain = 'kurum-kodu';
+DELETE FROM second_factors USING users
+WHERE users.id = second_factors.user_id AND users.tenant_id = second_factors.tenant_id
+  AND users.tenant_id = current_setting('app.current_tenant_id')::uuid AND users.email = 'e-posta';
+COMMIT;
+```
+
+Silinen satır sayısı 1 değilse `COMMIT` yerine `ROLLBACK` yazın. Kişi şifresiyle girer ve doğrulamayı yeniden kurar. Şifresini de unuttuysa önce giriş ekranından yeniler.
+
 ## Kalıcılık
 
 - `private_uploads`: ödev PDF'leri ve logolar. `caddy_data`: sertifikalar. `docker compose down -v` ikisini de **siler**, kullanmayın.

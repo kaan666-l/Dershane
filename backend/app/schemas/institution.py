@@ -89,12 +89,17 @@ class Finance(SettingsInput):
         return value.replace(" ", "").upper() if isinstance(value, str) else value
 
 
+class Security(SettingsInput):
+    second_step: bool = False  # Müdür hesaplarında iki adımlı doğrulama zorunlu.
+
+
 class SettingsChange(SettingsInput):
     identity: Identity | None = None
     rules: Rules | None = None
     hours: Hours | None = None
     privacy: Policy | None = None
     finance: Finance | None = None
+    security: Security | None = None
 
 
 async def preferences(db, tenant_id):

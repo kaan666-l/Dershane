@@ -23,9 +23,10 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 125
+OPERATIONS = 131
 EMPTY = {
     ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
+    ("post", "/auth/second-step/disable"), ("delete", "/users/{user_id}/second-step"),
     ("post", "/auth/logout"), ("post", "/auth/reset-password"), ("post", "/auth/verify-email"),
     ("delete", "/availability/{record_id}"), ("delete", "/class-schedules/{lesson_id}"),
     ("delete", "/holidays/{holiday_id}"), ("delete", "/holidays/teacher-leaves/{leave_id}"),
@@ -52,7 +53,8 @@ CREATED = {("post", path) for path in (
 LIMITED = {("get", "/"), ("get", "/auth/institutions"), ("post", "/tenants/me/test-email")} | {
     ("post", "/auth/" + name) for name in (
         "register", "login", "refresh", "forgot-password", "password-reset/verify", "reset-password",
-        "request-verification", "verify-email")}
+        "request-verification", "verify-email", "second-step/start", "second-step/confirm", "second-step/recovery-codes",
+        "second-step/disable")}
 
 
 def operations():
