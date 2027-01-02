@@ -44,6 +44,8 @@ api.interceptors.request.use(config => {
 // Süresi dolan veya reddedilen anahtar bir kez yenilenir ve istek bir kez tekrarlanır.
 api.interceptors.response.use(response => response, async error => {
   const { config, response } = error;
+  // Dosya istenen adreste hata açıklaması da dosya gibi gelir.
+  if (response?.data instanceof Blob) response.data = await response.data.text().then(JSON.parse).catch(() => null);
   const used = config?.headers?.Authorization?.slice('Bearer '.length);
   if (response?.status !== 401 || !used || config.repeated) throw error;
   const token = await session.recover(used).catch(() => null);

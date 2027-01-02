@@ -20,7 +20,7 @@ from ..dependencies import require_roles
 from ..models import User, UserRole
 from ..models.user import StudentParent, StudentProfile
 from .parent import linked_children, require_child
-from ..services.homework_files import commit_file, download
+from ..services.homework_files import commit_file, download, receive_pdf
 from ..models.homework import Homework, HomeworkSubmission, HomeworkStatus
 from ..services.staff_scope import require_students, students_of
 from ..services.notification_service import dispatch_notification, notify
@@ -299,7 +299,7 @@ readers = require_roles([UserRole.OGRETMEN, UserRole.MUDUR, UserRole.OGRENCI, Us
 
 
 @router.post("/with-attachment", response_model=HomeworkOut, status_code=201,
-             responses=errors(400, 404, 413, 415, 422, 503))
+             responses=errors(400, 404, 413, 415, 422, 429, 503))
 async def create_attached_homework(
     file: UploadFile, payload: str = Form(...),
     user: User = Depends(staff), db: AsyncSession = Depends(get_db_session),
@@ -308,7 +308,7 @@ async def create_attached_homework(
         homework = HomeworkCreate.model_validate_json(payload)
     except ValidationError:
         raise HTTPException(422, "Ödev bilgilerini ve teslim tarihini kontrol edin.") from None
-    return await _create(homework, user, db, file)
+    return await _create(homework, user, db, await receive_pdf(db, user, file))
 
 
 def _visible(stmt, user):
@@ -351,17 +351,19 @@ async def _homework(db, user, homework_id, *, edit=False):
     return homework
 
 
-@router.get("/{homework_id}/attachment", response_class=FileResponse, responses=file_docs(PDF) | errors(404))
+@router.get("/{homework_id}/attachment", response_class=FileResponse, responses=file_docs(PDF) | errors(404, 422, 503))
 async def get_attachment(homework_id: uuid.UUID, user: User = Depends(readers),
                          db: AsyncSession = Depends(get_db_session)):
-    return download(await _homework(db, user, homework_id))
+    return await download(db, await _homework(db, user, homework_id))
 
 
-@router.put("/{homework_id}/attachment", response_model=HomeworkOut, responses=errors(400, 404, 413, 415, 503))
+@router.put("/{homework_id}/attachment", response_model=HomeworkOut, responses=errors(400, 404, 413, 415, 422, 429, 503))
 async def replace_attachment(homework_id: uuid.UUID, file: UploadFile, user: User = Depends(staff),
                              db: AsyncSession = Depends(get_db_session)):
+    await _homework(db, user, homework_id)
+    pdf = await receive_pdf(db, user, file)
     homework = await _homework(db, user, homework_id, edit=True)
-    await commit_file(db, homework, file)
+    await commit_file(db, homework, pdf)
     return homework
 
 
@@ -404,16 +406,18 @@ async def _submission(db, user, submission_id, *, edit=False):
     return submission
 
 
-@router.get("/submissions/{submission_id}/file", response_class=FileResponse, responses=file_docs(PDF) | errors(404))
+@router.get("/submissions/{submission_id}/file", response_class=FileResponse, responses=file_docs(PDF) | errors(404, 422, 503))
 async def get_delivery(submission_id: uuid.UUID, user: User = Depends(readers),
                        db: AsyncSession = Depends(get_db_session)):
-    return download(await _submission(db, user, submission_id))
+    return await download(db, await _submission(db, user, submission_id))
 
 
-@router.put("/submissions/{submission_id}/file", response_model=DeliveryOut, responses=errors(400, 404, 413, 415, 503))
+@router.put("/submissions/{submission_id}/file", response_model=DeliveryOut, responses=errors(400, 404, 413, 415, 422, 429, 503))
 async def submit_pdf(submission_id: uuid.UUID, file: UploadFile,
                      user: User = Depends(require_roles([UserRole.OGRENCI])),
                      db: AsyncSession = Depends(get_db_session)):
+    await _submission(db, user, submission_id)
+    pdf = await receive_pdf(db, user, file)
     submission = await _submission(db, user, submission_id, edit=True)
     submission.status = HomeworkStatus.PENDING
     submission.submitted_at = datetime.now(timezone.utc)
@@ -423,5 +427,5 @@ async def submit_pdf(submission_id: uuid.UUID, file: UploadFile,
         await notify(db, user.tenant_id, "submission", [teacher], "Ödev teslim edildi",
                      f"{user.first_name} {user.last_name} ödevini yükledi.",
                      NotificationType.HOMEWORK_COMPLETED, submission.homework_id)
-    await commit_file(db, submission, file)
+    await commit_file(db, submission, pdf)
     return _delivery(submission)

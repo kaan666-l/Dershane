@@ -78,7 +78,8 @@ async def test_logo_content_storage_cross_tenant_and_usage(portal):
         logo = await api.get(url)
         assert logo.status_code == 200 and logo.headers["content-type"] == "image/" + kind
         assert (await api.get(USAGE)).json() == dict(students=3, staff=3, sessions=0, files=1,
-                                                     homeworks=0, contracts=0, bytes=len(logo.content))
+                                                     homeworks=0, contracts=0, bytes=len(logo.content),
+                                                     limit=10240 * 1024 ** 2, scanned=False)
     for file in [("a.svg", b"<svg/>", "image/svg+xml"), ("a.png", b"\x89PNG\r\n\x1a\ninvalid", "image/png"),
                  ("a.jpg", image.getvalue(), "image/jpeg"), ("a.webp", image.getvalue(), "image/png"),
                  ("../a.webp", image.getvalue(), "image/webp"), ("a.png", b"a" * 2097153, "image/png")]:

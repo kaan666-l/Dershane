@@ -13,6 +13,7 @@ from ..models import User, UserRole
 from ..schemas.institution import Rules, preferences
 from ..schemas.responses import CSV, XLSX, download as file_docs, errors
 from ..services.exam_files import MAX_PDF, exam_template, parse_exam, same_person
+from ..services.uploads import receive
 from .models import PersonalExam
 from .schemas import ExamPreview, ExamResult, PersonalExamInput
 
@@ -36,10 +37,11 @@ async def my_template(extension: Literal["csv", "xlsx"], _: User = Depends(stude
     return await run_in_threadpool(exam_template, extension)
 
 
-@router.post("/preview", response_model=ExamPreview, responses=errors(400, 413, 415, 422))
+@router.post("/preview", response_model=ExamPreview, responses=errors(400, 413, 415, 422, 429, 503))
 async def preview_my_exam(file: UploadFile, user: User = Depends(student), db: AsyncSession = Depends(get_db_session)):
     """Read the student's own document. Nothing is stored until the reviewed result is posted."""
-    result = await run_in_threadpool(parse_exam, file.filename or "", await file.read(MAX_PDF + 1))
+    data, _ = await receive(db, user, file, MAX_PDF)
+    result = await run_in_threadpool(parse_exam, file.filename or "", data)
     checked = same_person(result["student_name"], user.first_name, user.last_name) if result["student_name"] else None
     if checked is False:
         raise HTTPException(422, "Belgedeki ad sizin adınızla eşleşmiyor. Yalnız kendi denemenizi yükleyin.")

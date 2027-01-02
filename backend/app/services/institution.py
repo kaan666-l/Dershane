@@ -8,6 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 from PIL import Image
 from sqlalchemy import func, select
 
+from ..core.config import settings
 from ..finance.models import Contract
 from ..models import User, UserRole
 from ..models.etut import StudySession
@@ -51,15 +52,12 @@ def validate_logo(data, name, mime):
     return uuid4().hex + "." + ext, output.getvalue()
 
 
-async def change_logo(db, tenant, file):
+async def change_logo(db, tenant, data=None, name=None, mime=None):
     folder = logo_dir(tenant)
     old = logo_key(tenant)
     key = None
-    if file:
-        data = await file.read(LOGO_LIMIT + 1)
-        if len(data) > LOGO_LIMIT:
-            raise HTTPException(413, "Logo en fazla 2 MB olabilir.")
-        key, data = await run_in_threadpool(validate_logo, data, file.filename or "", file.content_type)
+    if data is not None:
+        key, data = await run_in_threadpool(validate_logo, data, name, mime)
         try:
             await run_in_threadpool(homework_files._save, folder / key, data)
         except OSError:
@@ -76,12 +74,6 @@ async def change_logo(db, tenant, file):
     return {"logo": key}
 
 
-def storage_totals(tenant_id):
-    directory = homework_files.ROOT / tenant_id.hex
-    sizes = [p.stat().st_size for p in directory.rglob("*") if not p.is_symlink() and p.is_file()]
-    return {"files": len(sizes), "bytes": sum(sizes)}
-
-
 async def usage(db, tenant_id):
     async def count(model, *filters):
         return await db.scalar(select(func.count()).select_from(model).where(
@@ -93,5 +85,6 @@ async def usage(db, tenant_id):
         "contracts": await count(Contract),
         "homeworks": await count(Homework),
         "sessions": await count(StudySession),
-        **await run_in_threadpool(storage_totals, tenant_id),
+        **await run_in_threadpool(homework_files.storage_totals, tenant_id),
+        "limit": settings.STORAGE_LIMIT_MB * 1024 ** 2, "scanned": bool(settings.FILE_SCANNER),
     }

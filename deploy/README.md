@@ -26,6 +26,8 @@ Konteyner adımları geçici bir Linux sanal makinesinde denendi, gerçek bir su
 | `ENCRYPTION_KEY` | runtime.env | Telefon ve kurum posta parolası şifrelemesi |
 | `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_SERVER`, `MAIL_PORT`, `MAIL_FROM` | runtime.env | İsteğe bağlı sistem postası |
 | `RATE_LIMIT_STORAGE` | runtime.env | İsteğe bağlı. Tek sunucuda `file`, birden çok API sunucusunda `database` |
+| `FILE_SCANNER` | runtime.env | İsteğe bağlı. Virüs tarayıcısının adresi, örneğin `clamav:3310`. Boşsa tarama yapılmaz |
+| `STORAGE_LIMIT_MB` | runtime.env | İsteğe bağlı. Bir kurumun toplam dosya alanı, varsayılan 10240 |
 | `API_UPSTREAM` | runtime.env | İsteğe bağlı. Birden çok API sunucusunda adresler, boşlukla ayrılır |
 | `MIGRATION_DATABASE_URL` | migrate.env | Tabloların sahibi olan yönetici rolü. Yalnız `migrate` alır |
 
@@ -45,7 +47,7 @@ $run = $admin = $db = $null
     $ErrorActionPreference = 'Stop'
     if ($PSVersionTable.PSVersion -lt '7.4') { throw 'PowerShell 7.4 veya üstü gerekir.' }
     if (-not (Test-Path compose.yaml)) { throw 'Proje kökünde çalıştırın.' }
-    $dirty = (Get-ChildItem env:).Name -match '^(SITE_ADDRESS|(MIGRATION_)?DATABASE_URL|SECRET_KEY|FERNET_KEY|HMAC_INDEX_KEY|ENCRYPTION_KEY|RATE_LIMIT_STORAGE|API_UPSTREAM|MAIL_\w+|COMPOSE_\w+)$'
+    $dirty = (Get-ChildItem env:).Name -match '^(SITE_ADDRESS|(MIGRATION_)?DATABASE_URL|SECRET_KEY|FERNET_KEY|HMAC_INDEX_KEY|ENCRYPTION_KEY|RATE_LIMIT_STORAGE|API_UPSTREAM|FILE_SCANNER|STORAGE_LIMIT_MB|MAIL_\w+|COMPOSE_\w+)$'
     if ($dirty) { throw "Kabukta tanımlı: $($dirty -join ', ')" }
 
     $global:conf = Join-Path $HOME 'dershane-deploy'
@@ -287,6 +289,36 @@ Silinen satır sayısı 1 değilse `COMMIT` yerine `ROLLBACK` yazın. Kişi şif
 - İstek sayaçları `RATE_LIMIT_STORAGE=file` iken `api` konteynerinin içindedir ve konteyner yenilenince sıfırlanır. Bu kipte `api` tek konteyner olarak kalmalı, kopyalar sayaçları paylaşmaz ve sınırlar kopya sayısı kadar gevşer.
 - `RATE_LIMIT_STORAGE=database` iken sayaçlar veritabanındadır. Adresler okunur biçimde değil, `HMAC_INDEX_KEY` ile özetlenerek yazılır.
 
+## Yüklenen dosyalar ve virüs taraması
+
+Her dosya kaydedilmeden önce denetlenir ve reddedilen dosya diske hiç yazılmaz:
+
+- PDF, uygulama sürecinden ayrı, parolaları görmeyen ve 10 saniyede kapatılan bir süreçte okunur. Aynı anda en çok iki dosya okunur.
+- Betik, program başlatma, gömülü dosya veya açılış şifresi içeren PDF reddedilir. Açılınca aşırı büyüyen dosyalar da reddedilir.
+- Bir kişi dakikada 20 dosya yükleyebilir. Kurumun toplam alanı `STORAGE_LIMIT_MB` kadardır.
+
+Virüs taraması ayrıca ClamAV ister. ClamAV ücretsizdir, yaklaşık 3 GB bellek kullanır ve imza güncellemesi için internete çıkar:
+
+```yaml
+# compose.clamav.yaml
+services:
+  clamav:
+    image: clamav/clamav:1.4
+    networks: [app]
+    volumes: [clamav_data:/var/lib/clamav]
+    restart: unless-stopped
+volumes:
+  clamav_data:
+```
+
+Tarayıcı hazır olunca `runtime.env` dosyasına `FILE_SCANNER=clamav:3310` yazıp `api` servisini yenileyin. Bundan sonra:
+
+- Tarayıcı yanıt vermezse yeni dosya kabul edilmez ve daha önce taranmamış dosya açılmaz. Uygulamanın geri kalanı çalışır.
+- Tarama kurulmadan önce yüklenen PDF'ler ilk açılışta taranır. Zararlı bulunan dosya açılmaz, kaydı ve dosyası silinmez.
+- `clamd` en az 10 MB dosya kabul etmeli (`StreamMaxLength`, varsayılanı yeterlidir). 3310 portunu dışarı açmayın.
+
+Kurulumun tarama yapıp yapmadığı **Kurum Ayarları > Finans ve kullanım** sayfasında yazar.
+
 ## İkinci API sunucusu
 
 Oturumlar, iki adımlı doğrulama ve taksit hatırlatmaları zaten veritabanında tutulur. İkinci sunucudan önce üç şey ortak olmalı:
@@ -377,8 +409,11 @@ Denenenler: 89 sabit Python paketinin tümü `uv` ile manylinux_2_36 x86_64, Pyt
 
 02.01.2027: Aynı bilgisayarda iki ayrı API süreci, ayrı sayaç klasörleri, ortak veritabanı ve ortak dosya klasörüyle denendi. Giriş sınırı iki süreçte birlikte uygulandı, hatırlatma bir kez üretildi, birine yüklenen PDF diğerinden açıldı.
 
+Aynı gün, `clamd` iletişim kuralını gerçek TCP bağlantısında konuşan yerel bir deneme sunucusuyla temiz, zararlı, yanıtsız ve hatalı tarama sonuçları denendi.
+
 Henüz denenmeyenler:
 
+- Gerçek ClamAV motoru ve imza güncellemesi.
 - İki ayrı sunucu, ağ klasörü ve Caddy'nin birden çok `API_UPSTREAM` adresiyle çalışması.
 - Bu dosyadaki ve `recovery.md` içindeki PowerShell bloklarının birebir çalışması, CA dosyasının konteynere bağlanması.
 - Gerçek alan adıyla sertifika alma ve yenileme, HTTP/3 ve gerçek istemci adresinin sayaçlara ulaşması.

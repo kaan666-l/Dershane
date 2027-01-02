@@ -26,6 +26,9 @@ services:
       WEB_ORIGINS: ""
       # İkinci API sunucusu eklenince iki sunucuda da "database" olmalı. Bkz. deploy/README.md.
       RATE_LIMIT_STORAGE: ${RATE_LIMIT_STORAGE:-file}
+      # Virüs tarayıcısının adresi, örneğin clamav:3310. Boşsa dosyalar taranmaz. Bkz. deploy/README.md.
+      FILE_SCANNER: ${FILE_SCANNER:-}
+      STORAGE_LIMIT_MB: ${STORAGE_LIMIT_MB:-10240}
       # İsteğe bağlı. Tanımlanmayan değişken konteynere hiç geçmez.
       MAIL_USERNAME:
       MAIL_PASSWORD:

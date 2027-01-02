@@ -35,6 +35,7 @@ from ..models.classroom import Classroom
 from ..models import Tenant, User, UserRole, StudentParent, StudentProfile, TeacherProfile
 from ..security import get_password_hash
 from ..services.student_files import MAX_BYTES, export_students, parse_students
+from ..services.uploads import receive
 from ..services.user_directory import enrich_user_response, list_directory
 
 router = APIRouter(prefix="/users", tags=["users"], responses=errors(401, 403))
@@ -143,12 +144,13 @@ async def download_students(
 
 
 @router.post("/students/import", response_model=ImportResult, status_code=201,
-             responses=errors(400, 409, 413, 415, 422))
+             responses=errors(400, 409, 413, 415, 422, 429, 503))
 async def upload_students(
     file: UploadFile, user: User = Depends(require_roles([UserRole.MUDUR])),
     db: AsyncSession = Depends(get_db_session),
 ):
-    rows = await run_in_threadpool(parse_students, file.filename or "", await file.read(MAX_BYTES + 1))
+    data, _ = await receive(db, user, file, MAX_BYTES)
+    rows = await run_in_threadpool(parse_students, file.filename or "", data)
     conflict = HTTPException(409, "E-posta kurumda zaten kayıtlı. Hiçbir öğrenci eklenmedi.")
     if await db.scalar(select(User.id).where(User.tenant_id == user.tenant_id, User.email.in_(rows.keys()))):
         raise conflict

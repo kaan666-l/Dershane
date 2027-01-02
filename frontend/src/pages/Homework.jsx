@@ -74,8 +74,8 @@ export function Pdf({ file, url }) {
         link.click();
         setTimeout(() => URL.revokeObjectURL(href), 1000);
       } else setPreview(href);
-    } catch {
-      if (!controller.signal.aborted) setError('PDF açılamadı. Sayfayı yenileyip tekrar deneyin.');
+    } catch (err) {
+      if (!controller.signal.aborted) setError(reasonOf(err, 'PDF açılamadı. Sayfayı yenileyip tekrar deneyin.'));
     } finally {
       setBusy(false);
     }
@@ -100,7 +100,7 @@ export function Pdf({ file, url }) {
 
 function PdfPane({ title, url }) {
   const [href, setHref] = useState('');
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState('');
   useEffect(() => {
     const controller = new AbortController();
     let created;
@@ -109,7 +109,7 @@ function PdfPane({ title, url }) {
       if (data.type !== 'application/pdf') throw new Error('PDF bekleniyordu.');
       created = URL.createObjectURL(data);
       setHref(created);
-    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    }).catch(err => { if (!controller.signal.aborted) setFailed(reasonOf(err, 'PDF açılamadı. Pencereyi kapatıp tekrar deneyin.')); });
     return () => {
       controller.abort();
       if (created) URL.revokeObjectURL(created);
@@ -117,7 +117,7 @@ function PdfPane({ title, url }) {
   }, [url]);
   return <section aria-label={title} className="min-w-0 space-y-2">
     <h3 className="text-sm font-semibold">{title}</h3>
-    {failed ? <p role="alert" className="text-sm">PDF açılamadı. Pencereyi kapatıp tekrar deneyin.</p>
+    {failed ? <p role="alert" className="text-sm">{failed}</p>
       : href ? <iframe title={title} src={href + '#view=FitH'} className="h-[45vh] w-full rounded-control border border-line lg:h-[60vh]" />
       : <p role="status" className="text-sm">PDF yükleniyor…</p>}
   </section>;

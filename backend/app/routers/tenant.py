@@ -23,8 +23,9 @@ from ..models import Tenant, User, UserRole
 from ..schemas.institution import Events, Finance, Hours, Identity, Policy, Rules, Security, SettingsChange
 from ..schemas.responses import Message, download as file_docs, errors
 from ..services import second_step
-from ..services.institution import change_logo, logo_dir, logo_key, usage
+from ..services.institution import LOGO_LIMIT, change_logo, logo_dir, logo_key, usage
 from ..services.notification_service import _send_real_email, smtp_config, validate_server
+from ..services.uploads import receive
 
 router = APIRouter(prefix="/tenants", tags=["Tenant Settings"], responses=errors(401, 403))
 
@@ -52,6 +53,8 @@ class UsageOut(BaseModel):
     sessions: int
     files: int
     bytes: int
+    limit: int
+    scanned: bool
 
 
 class LogoOut(BaseModel):
@@ -121,14 +124,15 @@ async def read_usage(user: User = Depends(manager), db: AsyncSession = Depends(g
     return await usage(db, user.tenant_id)
 
 
-@router.put("/me/logo", response_model=LogoOut, responses=errors(413, 415, 503))
+@router.put("/me/logo", response_model=LogoOut, responses=errors(413, 415, 422, 429, 503))
 async def upload_logo(file: UploadFile, user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
-    return await change_logo(db, await locked_tenant(db, user), file)
+    data, _ = await receive(db, user, file, LOGO_LIMIT)
+    return await change_logo(db, await locked_tenant(db, user), data, file.filename or "", file.content_type)
 
 
 @router.delete("/me/logo", response_model=LogoOut)
 async def remove_logo(user: User = Depends(manager), db: AsyncSession = Depends(get_db_session)):
-    return await change_logo(db, await locked_tenant(db, user), None)
+    return await change_logo(db, await locked_tenant(db, user))
 
 
 @router.get("/me/logo/{key}", response_class=FileResponse,

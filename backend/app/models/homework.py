@@ -37,6 +37,7 @@ class HomeworkFile:
     file_id: Mapped[Optional[uuid.UUID]] = mapped_column(PGUUID(as_uuid=True))
     file_name: Mapped[Optional[str]] = mapped_column(String(160))
     file_size: Mapped[Optional[int]]
+    file_scanned_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
     @property
     def attachment(self):

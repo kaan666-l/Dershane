@@ -50,7 +50,11 @@ CREATED = {("post", path) for path in (
     "/homeworks/with-attachment", "/my-exams/", "/teacher-notes/", "/teacher-notes/{note_id}/study-request",
     FINANCE + "/contracts", GUIDANCE + "/exams", GUIDANCE + "/exams/bulk",
 )}
-LIMITED = {("get", "/"), ("get", "/auth/institutions"), ("post", "/tenants/me/test-email")} | {
+UPLOADS = {("post", "/users/students/import"), ("put", "/tenants/me/logo"), ("post", "/my-exams/preview"),
+           ("post", "/availability/upload-document/{teacher_id}"), ("post", "/homeworks/with-attachment"),
+           ("put", "/homeworks/{homework_id}/attachment"), ("put", "/homeworks/submissions/{submission_id}/file"),
+           ("post", GUIDANCE + "/exams/preview"), ("post", GUIDANCE + "/exams/bulk/preview"), ("post", GUIDANCE + "/exams/bulk")}
+LIMITED = UPLOADS | {("get", "/"), ("get", "/auth/institutions"), ("post", "/tenants/me/test-email")} | {
     ("post", "/auth/" + name) for name in (
         "register", "login", "refresh", "forgot-password", "password-reset/verify", "reset-password",
         "request-verification", "verify-email", "second-step/start", "second-step/confirm", "second-step/recovery-codes",

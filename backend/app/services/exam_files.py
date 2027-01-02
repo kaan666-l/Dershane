@@ -5,12 +5,12 @@ import unicodedata
 from datetime import date, datetime
 from io import BytesIO, StringIO
 
-import pdfplumber
 from fastapi import HTTPException, Response
 from openpyxl import Workbook
 
 from ..core.config import APP_TZ
 from .student_files import MAX_BYTES, sheet_rows
+from .uploads import read_apart
 
 MAX_PDF = 5 * MAX_BYTES
 MAX_PAGES = 10
@@ -103,16 +103,8 @@ def pdf_pages(data, limit):
     """Return the tables and the text of every page."""
     if not data.startswith(b"%PDF-"):
         fail("Dosya geçerli bir PDF değil.", 415)
-    pages = []
-    with pdfplumber.open(BytesIO(data)) as pdf:
-        if len(pdf.pages) > limit:
-            fail(f"PDF en fazla {limit} sayfa olabilir.", 413)
-        for page in pdf.pages:
-            if len(page.chars) > 20000 or len(page.lines) + len(page.rects) + len(page.curves) > 5000:
-                fail("PDF sayfası çok yoğun. Excel veya CSV dosyası yükleyin.", 413)
-            text = page.extract_text() or ""
-            pages.append(([[[cell_text(c) for c in row] for row in table] for table in page.extract_tables()], text))
-            page.close()
+    pages = [([[[cell_text(c) for c in row] for row in table] for table in tables], text)
+             for tables, text in read_apart("pages", data, limit)]
     if not "".join(text for _, text in pages).strip():
         fail("PDF taranmış görüntü içeriyor. Metin tabanlı PDF, Excel veya CSV yükleyin.")
     return pages

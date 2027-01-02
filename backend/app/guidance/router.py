@@ -17,6 +17,7 @@ from .schemas import BulkPreview, BulkResult, BulkSave, ExamInput, ExamPreview, 
 from .services import NEWEST_FIRST, GuidanceService
 from ..services import bulk_exams
 from ..services.staff_scope import limit, require_students
+from ..services.uploads import receive
 from ..services.exam_files import MAX_PDF, exam_template, parse_exam, same_person
 from ..schemas.institution import Rules, preferences
 from ..schemas.responses import CSV, XLSX, download as file_docs, errors
@@ -75,7 +76,7 @@ async def download_template(extension: Literal["csv", "xlsx"], _: User = Depends
     return await run_in_threadpool(exam_template, extension)
 
 
-@router.post("/exams/preview", response_model=ExamPreview, responses=errors(400, 404, 413, 415, 422))
+@router.post("/exams/preview", response_model=ExamPreview, responses=errors(400, 404, 413, 415, 422, 429, 503))
 async def preview_exam(file: UploadFile, student_id: UUID = Form(...),
                        user: User = Depends(require_roles(exam_staff)), db: AsyncSession = Depends(get_db_session)):
     """Read a result file for review. Nothing is stored until the reviewed result is posted."""
@@ -85,7 +86,8 @@ async def preview_exam(file: UploadFile, student_id: UUID = Form(...),
         User.is_active.is_(True), User.is_deleted.is_(False)))).one_or_none()
     if not student:
         raise HTTPException(404, "Aktif öğrenci bulunamadı.")
-    result = await run_in_threadpool(parse_exam, file.filename or "", await file.read(MAX_PDF + 1))
+    data, _ = await receive(db, user, file, MAX_PDF)
+    result = await run_in_threadpool(parse_exam, file.filename or "", data)
     checked = same_person(result["student_name"], *student) if result["student_name"] else None
     if checked is False:
         raise HTTPException(422, "Belgedeki öğrenci seçili öğrenciyle eşleşmiyor. Öğrenciyi ve dosyayı kontrol edin.")
@@ -98,22 +100,24 @@ async def download_bulk_template(extension: Literal["csv", "xlsx"], _: User = De
     return await run_in_threadpool(bulk_exams.bulk_template, extension)
 
 
-@router.post("/exams/bulk/preview", response_model=BulkPreview, responses=errors(400, 413, 415, 422))
+@router.post("/exams/bulk/preview", response_model=BulkPreview, responses=errors(400, 413, 415, 422, 429, 503))
 async def preview_bulk(file: UploadFile, user: User = Depends(require_roles(exam_staff)),
                        db: AsyncSession = Depends(get_db_session)):
     """Read one exam of many students and propose matches. Nothing is stored."""
-    preview, _ = await bulk_exams.read(db, user, file.filename or "", await file.read(MAX_PDF + 1))
+    data, _ = await receive(db, user, file, MAX_PDF)
+    preview, _ = await bulk_exams.read(db, user, file.filename or "", data)
     return preview
 
 
-@router.post("/exams/bulk", response_model=BulkResult, status_code=201, responses=errors(400, 409, 413, 415, 422))
+@router.post("/exams/bulk", response_model=BulkResult, status_code=201, responses=errors(400, 409, 413, 415, 422, 429, 503))
 async def save_bulk(file: UploadFile, payload: str = Form(...), user: User = Depends(require_roles(exam_staff)),
                     db: AsyncSession = Depends(get_db_session)):
     try:
         form = BulkSave.model_validate_json(payload)
     except ValidationError:
         raise HTTPException(422, "Deneme adını, tarihini ve öğrenci seçimlerini kontrol edin.") from None
-    return await bulk_exams.save(db, user, file.filename or "", await file.read(MAX_PDF + 1), form)
+    data, _ = await receive(db, user, file, MAX_PDF)
+    return await bulk_exams.save(db, user, file.filename or "", data, form)
 
 
 @router.get("/exams/{student_id}", response_model=list[ExamResult], responses=errors(404))

@@ -123,6 +123,11 @@ function EmailSettings({ d, saved, change, field, test, dirty }) {
   </div>;
 }
 
+function size(bytes) {
+  const [unit, name] = bytes >= 1073741824 ? [1073741824, 'GB'] : bytes >= 1048576 ? [1048576, 'MB'] : [1024, 'KB'];
+  return (bytes / unit).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' ' + name;
+}
+
 function Usage() {
   const [data, setData] = useState(null);
   useEffect(() => {
@@ -141,7 +146,9 @@ function Usage() {
           <dt>{title}</dt><dd className="mt-1 text-xl font-bold">{count}</dd>
         </div>)}
     </dl>
-    <p>Dosyaların toplam boyutu · {(data.bytes / 1048576).toLocaleString('tr-TR', { maximumFractionDigits: 6 })} MB</p>
+    <p className="tabular-nums">Dosya alanı · {size(data.bytes)} / {size(data.limit)} kullanılıyor</p>
+    <p>{data.scanned ? 'Yüklenen dosyalar virüs taramasından geçer. Taranamayan dosya kabul edilmez.'
+      : 'Virüs taraması kurulu değil. Dosyaların yalnız yapısı denetlenir: çalışabilen içerik, gömülü dosya veya şifre içeren PDF kabul edilmez.'}</p>
   </section>;
 }
 

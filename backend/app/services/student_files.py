@@ -12,21 +12,22 @@ EMAIL = TypeAdapter(EmailStr)
 MAX_BYTES = 1024 * 1024
 
 
-def sheet_rows(data):
+def sheet_rows(data, strict=True):
+    """Not strict: read the first of several sheets and take the saved results of formulas."""
     with ZipFile(BytesIO(data)) as archive:
         entries = archive.infolist()
         if len(entries) > 100 or sum(f.file_size for f in entries) > 5 * MAX_BYTES:
             raise HTTPException(413, "Açılmış Excel dosyası çok büyük.")
         if any(f.filename.lower().endswith(".bin") for f in entries):
             raise HTTPException(422, "Makrolu dosya yüklenemez.")
-    book = load_workbook(BytesIO(data), read_only=True, keep_links=False)
+    book = load_workbook(BytesIO(data), read_only=True, keep_links=False, data_only=not strict)
     try:
-        if len(book.worksheets) != 1:
+        if strict and len(book.worksheets) != 1:
             raise HTTPException(422, "Dosyada yalnız bir sayfa olmalı.")
         sheet = book.worksheets[0]
         sheet.reset_dimensions()
         for row in sheet.iter_rows():
-            if any(c.data_type in ("f", "e") for c in row):
+            if strict and any(c.data_type in ("f", "e") for c in row):
                 raise HTTPException(422, "Formül ve hatalı hücre kabul edilmez.")
             yield [c.value for c in row]
     finally:

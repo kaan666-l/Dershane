@@ -6,8 +6,9 @@ Uygulama Ayarları (pydantic-settings) — `app/core/config.py`
 
 
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +27,12 @@ class Settings(BaseSettings):
 
     # İstek sayaçları. "file": tek sunucu, kendi diskinde. "database": birden çok sunucu aynı sayaçları kullanır.
     RATE_LIMIT_STORAGE: Literal["file", "database"] = "file"
+
+    # --- Yüklenen dosyalar ---
+    # Virüs tarayıcısının (clamd) adresi, "sunucu:3310". Boşsa dosyalar taranmaz ve ekranda böyle yazar.
+    FILE_SCANNER: Annotated[str, Field(pattern=r"^$|^[\w.-]+:\d{1,5}$")] = ""
+    # Bir kurumun saklayabileceği toplam dosya boyutu.
+    STORAGE_LIMIT_MB: Annotated[int, Field(gt=0)] = 10240
 
     # --- KVKK Alan-Bazlı Şifreleme (Fernet) ---
     FERNET_KEY: str
