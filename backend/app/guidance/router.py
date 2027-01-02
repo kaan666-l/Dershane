@@ -1,6 +1,9 @@
 from datetime import datetime, timezone
+from typing import Literal
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Form, HTTPException, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -10,13 +13,16 @@ from backend.app.models import User, UserRole
 from backend.app.routers.parent import require_child
 from backend.app.dependencies import CurrentUser
 from .models import PracticeExam
-from .schemas import ExamInput, ExamResult, Resolution
-from .services import GuidanceService
+from .schemas import BulkPreview, BulkResult, BulkSave, ExamInput, ExamPreview, ExamResult, Resolution
+from .services import NEWEST_FIRST, GuidanceService
+from ..services import bulk_exams
+from ..services.exam_files import MAX_PDF, exam_template, parse_exam, same_person
 from ..schemas.institution import Rules, preferences
+from ..schemas.responses import CSV, XLSX, download as file_docs, errors
 from backend.app.guidance.models import StudentRiskLog
 from backend.app.guidance.schemas import RiskLogResponse
 
-router = APIRouter(prefix="/api/v1/guidance", tags=["Guidance & Risk Analytics"])
+router = APIRouter(prefix="/api/v1/guidance", tags=["Guidance & Risk Analytics"], responses=errors(401, 403))
 
 guidance = [UserRole.MUDUR, UserRole.REHBERLIKCI, UserRole.OGRENCI_KOCU]
 exam_staff = [*guidance, UserRole.OGRETMEN]
@@ -39,7 +45,7 @@ async def list_risky_students(
     return result.scalars().all()
 
 
-@router.patch("/risks/{risk_id}/resolve", response_model=RiskLogResponse)
+@router.patch("/risks/{risk_id}/resolve", response_model=RiskLogResponse, responses=errors(404, 409))
 async def resolve_risk(risk_id: UUID, data: Resolution, user: User = Depends(require_roles(guidance)),
                        db: AsyncSession = Depends(get_db_session)):
     risk = await db.scalar(select(StudentRiskLog).where(
@@ -60,7 +66,52 @@ async def resolve_risk(risk_id: UUID, data: Resolution, user: User = Depends(req
 def exam_list(tenant_id, student_id):
     return select(PracticeExam).where(
         PracticeExam.tenant_id == tenant_id, PracticeExam.student_id == student_id,
-    ).order_by(PracticeExam.exam_date.desc(), PracticeExam.created_at.desc())
+    ).order_by(*NEWEST_FIRST)
+
+
+@router.get("/exams/template", response_class=Response, responses=file_docs(CSV, XLSX))
+async def download_template(extension: Literal["csv", "xlsx"], _: User = Depends(require_roles(exam_staff))):
+    return await run_in_threadpool(exam_template, extension)
+
+
+@router.post("/exams/preview", response_model=ExamPreview, responses=errors(400, 404, 413, 415, 422))
+async def preview_exam(file: UploadFile, student_id: UUID = Form(...),
+                       user: User = Depends(require_roles(exam_staff)), db: AsyncSession = Depends(get_db_session)):
+    """Read a result file for review. Nothing is stored until the reviewed result is posted."""
+    student = (await db.execute(select(User.first_name, User.last_name).where(
+        User.id == student_id, User.tenant_id == user.tenant_id, User.role == UserRole.OGRENCI,
+        User.is_active.is_(True), User.is_deleted.is_(False)))).one_or_none()
+    if not student:
+        raise HTTPException(404, "Aktif öğrenci bulunamadı.")
+    result = await run_in_threadpool(parse_exam, file.filename or "", await file.read(MAX_PDF + 1))
+    checked = same_person(result["student_name"], *student) if result["student_name"] else None
+    if checked is False:
+        raise HTTPException(422, "Belgedeki öğrenci seçili öğrenciyle eşleşmiyor. Öğrenciyi ve dosyayı kontrol edin.")
+    rules = Rules(**(await preferences(db, user.tenant_id)).get("rules", {}))
+    return dict(**result, name_checked=bool(checked), divisor=rules.divisor)
+
+
+@router.get("/exams/bulk-template", response_class=Response, responses=file_docs(CSV, XLSX))
+async def download_bulk_template(extension: Literal["csv", "xlsx"], _: User = Depends(require_roles(exam_staff))):
+    return await run_in_threadpool(bulk_exams.bulk_template, extension)
+
+
+@router.post("/exams/bulk/preview", response_model=BulkPreview, responses=errors(400, 413, 415, 422))
+async def preview_bulk(file: UploadFile, user: User = Depends(require_roles(exam_staff)),
+                       db: AsyncSession = Depends(get_db_session)):
+    """Read one exam of many students and propose matches. Nothing is stored."""
+    preview, _ = await bulk_exams.read(db, user.tenant_id, file.filename or "", await file.read(MAX_PDF + 1))
+    return preview
+
+
+@router.post("/exams/bulk", response_model=BulkResult, status_code=201, responses=errors(400, 409, 413, 415, 422))
+async def save_bulk(file: UploadFile, payload: str = Form(...), user: User = Depends(require_roles(exam_staff)),
+                    db: AsyncSession = Depends(get_db_session)):
+    try:
+        form = BulkSave.model_validate_json(payload)
+    except ValidationError:
+        raise HTTPException(422, "Deneme adını, tarihini ve öğrenci seçimlerini kontrol edin.") from None
+    return await bulk_exams.save(db, user.tenant_id, file.filename or "", await file.read(MAX_PDF + 1), form)
 
 
 @router.get("/exams/{student_id}", response_model=list[ExamResult])
@@ -72,7 +123,7 @@ async def results(student_id: UUID, user: CurrentUser, db: AsyncSession = Depend
     return (await db.scalars(exam_list(user.tenant_id, student_id))).all()
 
 
-@router.post("/exams", response_model=ExamResult, status_code=201)
+@router.post("/exams", response_model=ExamResult, status_code=201, responses=errors(404, 409))
 async def save_exam(data: ExamInput, user: User = Depends(require_roles(exam_staff)),
                     db: AsyncSession = Depends(get_db_session)):
     student = await db.scalar(select(User.id).where(
@@ -90,7 +141,6 @@ async def save_exam(data: ExamInput, user: User = Depends(require_roles(exam_sta
         if exc.orig.sqlstate == "23505":
             raise HTTPException(409, "Bu isim ve tarihte bir deneme zaten var.") from exc
         raise
-    recent = (await db.scalars(exam_list(user.tenant_id, student).limit(3))).all()
-    await GuidanceService.analyze_student_performance(db, user.tenant_id, student, recent, rules)
+    await GuidanceService.analyze_students(db, user.tenant_id, [student], rules)
     await db.commit()
     return exam
