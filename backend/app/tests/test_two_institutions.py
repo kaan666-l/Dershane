@@ -31,6 +31,7 @@ ROLES = ("MUDUR", "OGRETMEN", "OGRENCI_KOCU", "REHBERLIKCI", "OGRENCI", "VELI")
 ANY_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 DAY = "2024-06-03"  # A Monday.
 LESSON_DAY = "2024-06-04"
+CANDIDATE = dict(first_name="Ece", last_name="Aday", phone="0555 000 11 22", source="web")
 # These answers also tell when or how often something was asked, and the public search lists every institution that chose
 # to be found. They are still searched for the other institution's ids.
 MOVING = {"/users/audit", "/users/security-events", "/auth/sessions", "/dashboard/", "/dashboard/live", "/auth/institutions",
@@ -88,6 +89,8 @@ class House:
         steps = [dict(title="Sisteme işlendi", official=True)]
         await do("MUDUR", "PATCH", "/tenants/me/settings", json=dict(enrolment=dict(join=steps, leave=steps)))
         own["file_id"] = (await do("MUDUR", "POST", f"/enrolments/students/{student}", json=dict(kind="join", on_date=TODAY)))[0]["id"]
+        own["candidate_id"] = (await do("MUDUR", "POST", "/candidates/", json=CANDIDATE))["id"]
+        await do("MUDUR", "POST", f"/candidates/{own['candidate_id']}/steps", json=dict(kind="call", text="Anne arandı"))
         own["classroom_id"] = (await do("MUDUR", "POST", "/classrooms/", json=dict(name="12-A", capacity=20, grade_level=12)))["id"]
         await do("MUDUR", "POST", "/users/", json=dict(
             email="sinifli@example.com", password=self.password, first_name="Deniz", last_name="Sınıflı", role="OGRENCI",
@@ -270,6 +273,11 @@ BODIES = {
     ("put", "/data-requests/{key}/identity"): [lambda o: dict(how="document")],
     ("put", "/data-requests/{key}/conclusion"): [lambda o: dict(accepted=False, answer="Kabul edilmedi.")],
     ("post", "/enrolments/students/{student_id}"): [lambda o: dict(kind="leave", on_date=TODAY)],
+    ("put", "/candidates/{candidate_id}"): [lambda o: CANDIDATE],
+    ("post", "/candidates/{candidate_id}/steps"): [lambda o: dict(kind="call", text="Arandı")],
+    ("put", "/candidates/{candidate_id}/permissions"): [lambda o: dict(call=True, message=False, email=False, how="verbal")],
+    ("post", "/candidates/{candidate_id}/lost"): [lambda o: dict(reason="Vazgeçti")],
+    ("post", "/candidates/{candidate_id}/register"): [lambda o: dict(email="aday@example.com", classroom_id=o["classroom_id"])],
     ("put", "/enrolments/{file_id}/date"): [lambda o: dict(on_date=TODAY)],
     ("put", "/enrolments/{file_id}/steps/{number}"): [lambda o: dict(state="done")],
     ("post", "/teacher-notes/"): [lambda o: dict(NOTE, student_id=o["student_id"])],

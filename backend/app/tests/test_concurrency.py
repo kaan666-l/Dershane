@@ -31,10 +31,11 @@ from backend.app.routers.class_schedules import LessonInput, add_lesson
 from backend.app.routers.study_sessions import book_study_session
 from backend.app.routers.users import UserRoleUpdate, update_user_role
 from backend.app.schemas.attendance import LessonItem
+from backend.app.schemas.candidate import CandidateStep, NewCandidate, Registration
 from backend.app.schemas.data_request import Conclusion, OwnRequest
 from backend.app.schemas.staff_scope import ScopeInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
-from backend.app.services import account_grants, data_requests, enrolment, finance_reminders, lesson_attendance, second_step, staff_scope, student_import, study_assignment
+from backend.app.services import account_grants, candidates, data_requests, enrolment, finance_reminders, lesson_attendance, second_step, staff_scope, student_import, study_assignment
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -45,7 +46,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -455,6 +456,29 @@ async def test_two_people_mark_the_same_hour(world):
     assert waited and winner[0] == second[0] == 200
     assert await world.rows("SELECT old_status, new_status FROM attendance_corrections ORDER BY created_at") == [
         ("absent", "late"), ("late", "present")]
+
+
+async def test_a_candidate_registers_once(world):
+    """Two managers press the button at the same moment. One account and one contract are opened."""
+    manager = person(world, "manager")
+    offer = dict(kind="offer", text="Liste fiyatı", offer=dict(amount="900", count=3))
+
+    async def ask(db):
+        candidate = await candidates.add(db, manager, NewCandidate(first_name="Ece", last_name="Yıldız", phone="0555 000 11 22", source="web"))
+        await candidates.step(db, manager, candidate.id, CandidateStep(**offer))
+        return candidate.id
+
+    key = await world.once(ask)
+
+    def registering(email):
+        async def work(db):
+            await candidates.register(db, manager, key, Registration(email=email, first_due_date="2030-01-31"))
+        return work
+
+    waited, winner, loser = await world.race(registering("ece@example.com"), registering("yildiz@example.com"))
+    assert waited and winner[0] == 200 and loser[0] == 409 and "kapanmış" in loser[1]
+    assert await world.rows("SELECT email FROM users WHERE first_name = 'Ece'") == [("ece@example.com",)]
+    assert await world.rows("SELECT count(*) FROM installments i JOIN candidates c ON c.state = 'won' JOIN contracts k ON k.id = i.contract_id AND k.student_id = c.student_id") == [(3,)]
 
 
 async def test_two_managers_work_on_one_file(world):

@@ -116,6 +116,7 @@ class DataRules(SettingsInput):
     money: DataRule = DataRule()
     messages: DataRule = DataRule()
     security: DataRule = DataRule()
+    candidates: DataRule = DataRule()
 
 
 class DataRecord(SettingsInput):

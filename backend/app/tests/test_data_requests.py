@@ -308,6 +308,12 @@ async def test_the_copy_holds_what_is_kept(portal):
     assert (await api.patch("/tenants/me/settings", headers=manager, json=dict(enrolment=steps))).status_code == 200
     today = datetime.now(APP_TZ).date().isoformat()
     assert (await api.post(f"/enrolments/students/{ids[2]}", headers=manager, json=dict(kind="join", on_date=today))).status_code == 201
+    asked = dict(first_name="Account 2", last_name="Aday", phone="0555 000 11 22", source="web")
+    came = (await api.post("/candidates/", headers=manager, json=asked)).json()["id"]
+    assert (await api.post(f"/candidates/{came}/steps", headers=manager, json=dict(kind="call", text="Anne arandı"))).status_code == 200
+    await scope(conn, tenant)
+    await conn.execute(text("UPDATE candidates SET state = 'won', closed_at = now(), student_id = :s WHERE id = :c"), dict(s=ids[2], c=came))
+    await scope(conn, None)
     item = (await api.get("/api/v1/finance/contracts", headers=manager)).json()[0]["installments"][0]
     paid = dict(payment_method="BANK_TRANSFER", provider_ref="D-5")
     assert (await api.post(f"/api/v1/finance/installments/{item['id']}/manual-pay", headers=manager, json=paid)).status_code == 200
@@ -318,7 +324,7 @@ async def test_the_copy_holds_what_is_kept(portal):
     sheets = {sheet.title: [[cell.value for cell in row] for row in sheet] for sheet in book}
     assert set(sheets) == {"Kimlik", "Neden tutuluyor", "Veli bağları", "Etüt ve yoklama", "Ders yoklaması", "Yoklama düzeltmeleri", "Ödevler",
                            "Denemeler", "Öğretmen notları",
-                           "Taksitler", "Tahsilatlar", "Kayıt ve ayrılma dosyası", "Bildirimler", "Başvurular", "İşlemler", "Hesap olayları"}
+                           "Taksitler", "Tahsilatlar", "Aday görüşmeleri", "Kayıt ve ayrılma dosyası", "Bildirimler", "Başvurular", "İşlemler", "Hesap olayları"}
     assert ["Ad soyad", "Account 2 Test"] in sheets["Kimlik"]
     assert any(row[0] == "Sözleşme ve taksitler" and row[4:] == ["Kanun gereği", "Ayrıldıktan sonra 10 yıl"] for row in sheets["Neden tutuluyor"])
     assert sheets["Ödevler"][1][0] == "'=1+1" and sheets["Ödevler"][1][2] == "Eksik"
@@ -326,6 +332,7 @@ async def test_the_copy_holds_what_is_kept(portal):
     assert sheets["Ders yoklaması"][1][2:] == ["Geometri", "İzinli", "Aranacak"]
     assert sheets["Yoklama düzeltmeleri"][1][2:] == ["Geometri", "Yok", "İzinli", "Rapor getirdi"]
     assert sheets["Tahsilatlar"][1][1:] == [1, float(item["amount"]), "Havale veya EFT", "D-5", None]
+    assert sheets["Aday görüşmeleri"][1][1:] == ["Anne arandı"]
     assert [sheets["Kayıt ve ayrılma dosyası"][1][i] for i in (0, 2, 3)] == ["Kayıt", "Sözleşme imzalandı", "Bekliyor"]
     words = {value for rows in sheets.values() for row in rows for value in row if isinstance(value, str)}
     assert not words & {"PENDING", "UNPAID", "MISSING", "absent", "approved", "POST"}

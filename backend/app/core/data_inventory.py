@@ -59,6 +59,12 @@ INVENTORY = {
         purpose="Hesapları korumak, yapılan işlemi sonradan gösterebilmek",
         readers="Müdür. Herkes kendi açık oturumlarını görür.",
         suggestion="interest", tables=("account_grants", "second_factors", "audit_logs", "security_events", "data_requests")),
+    "candidates": dict(
+        title="Aday öğrenciler", people="Kayıt için başvuran öğrenci ve velisi",
+        data="Ad, sınıf düzeyi, okul, velinin adı ve iletişim bilgileri, görüşmeler, verilen teklif, tanıtım iletişimi izni",
+        purpose="Başvuruyu izlemek ve kayıt görüşmesi yapmak",
+        readers="Müdür",
+        suggestion="contract", tables=("candidates", "candidate_events")),
 }
 NOT_PERSONAL = {
     "tenants": "Kurumun kendi bilgileri", "classrooms": "Derslikler", "tenant_holidays": "Tatil günleri",

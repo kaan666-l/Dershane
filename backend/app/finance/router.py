@@ -66,6 +66,7 @@ async def create_contract(payload: ContractCreate, user: User = Depends(manager)
     contract = await FinanceService.create_contract_with_installments(
         db=db, tenant_id=user.tenant_id, **payload.model_dump(),
     )
+    await db.commit()
     return await db.scalar(contracts_for(user.tenant_id).where(Contract.id == contract.id))
 
 

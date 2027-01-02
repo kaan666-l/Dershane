@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from ..models import StudentParent, StudentProfile, User, UserRole
+from ..models.candidate import Candidate
 from . import staff_scope
 from .planning import full_name
 from .security_events import note
@@ -75,7 +76,11 @@ async def contacts(db, user, student_id):
         .order_by(User.first_name, User.id))).all()
     profile = await db.scalar(select(StudentProfile).where(
         StudentProfile.tenant_id == user.tenant_id, StudentProfile.user_id == student_id))
+    asked = user.role == UserRole.MUDUR and await db.scalar(select(Candidate).where(
+        Candidate.tenant_id == user.tenant_id, Candidate.student_id == student_id, Candidate.allowed_at.is_not(None)))
     return dict(
+        outreach=dict(call=asked.allow_call, message=asked.allow_message, email=asked.allow_email, how=asked.allowed_how,
+                      at=asked.allowed_at) if asked else None,
         student_number=profile.student_number if profile else None,
         parents=[dict(id=parent.id, name=full_name(parent.first_name, parent.last_name), email=parent.email, phone=parent.phone,
                       is_active=parent.is_active, relation=link.relation, guardian=link.guardian, payer=link.payer,

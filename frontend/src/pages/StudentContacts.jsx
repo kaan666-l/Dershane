@@ -4,6 +4,7 @@ import Button from '../components/Button';
 import Input from '../components/Input';
 import Skeleton from '../components/Skeleton';
 import api from '../services/api';
+import { permissionText, ways } from '../services/candidates';
 import { reasonOf } from '../services/schoolLanguage';
 
 const relations = { anne: 'Anne', baba: 'Baba', vasi: 'Vasi', diger: 'Diğer' };
@@ -188,6 +189,11 @@ export default function StudentContacts({ student, parents, manager, onNumber })
           href={'tel:' + data.emergency_phone.replace(/[^+\d]/g, '')}>{data.emergency_phone}</a></p> : <p>Kayıtlı kişi yok.</p>}
         <p className="text-ink-muted">Bu kişinin hesabı olmaz, öğrencinin kayıtlarını göremez ve bildirim almaz.</p>
       </section>
+      {data.outreach && <section className="space-y-1" aria-labelledby="student-outreach">
+        <h3 id="student-outreach" className="font-semibold">Tanıtım iletişimi</h3>
+        <p>{'Aday başvurusunda ' + permissionText(data.outreach) + '.'} <span className="text-ink-muted">{ways[data.outreach.how]}, {dated(data.outreach.at)}</span></p>
+        <p className="text-ink-muted">Kampanya ve tanıtım içindir. Aday Öğrenciler sayfasından değiştirilir.</p>
+      </section>}
     </>}
   </div>;
 }

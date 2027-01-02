@@ -26,6 +26,7 @@ const EnrolmentFiles = lazy(() => import('./pages/EnrolmentFiles'));
 const EnrolmentWaiting = lazy(() => import('./pages/EnrolmentWaiting'));
 const Exams = lazy(() => import('./pages/Exams'));
 const Finance = lazy(() => import('./pages/Finance'));
+const Candidates = lazy(() => import('./pages/Candidates'));
 const HomeworkList = lazy(() => import('./pages/Homework').then(page => ({ default: page.HomeworkList })));
 const InstitutionSettings = lazy(() => import('./pages/InstitutionSettings'));
 const StudentContacts = lazy(() => import('./pages/StudentContacts'));
@@ -198,7 +199,7 @@ function Panel({ me, updateMe, toast, setToast }) {
     if (saved === 'students' && !isParent && !isStudent) return saved;
     if (saved === 'homeworks' && (isStudent || isParent || isTeacher || isMudur)) return saved;
     if (saved === 'notifications' && canReadNotifications) return saved;
-    if (['settings', 'finances', 'staff'].includes(saved) && isMudur) return saved;
+    if (['settings', 'finances', 'staff', 'candidates'].includes(saved) && isMudur) return saved;
     if (isStudent || isParent) return ['attendance', 'studies'].includes(saved) ? saved : 'home';
     return attendanceUser && ['studyAttendance', 'studies'].includes(saved) ? saved : 'dashboard';
   });
@@ -1364,6 +1365,8 @@ function Panel({ me, updateMe, toast, setToast }) {
         )}
 
         {activeTab === 'finances' && isMudur && <Finance students={students} />}
+        {activeTab === 'candidates' && isMudur && <Candidates rooms={classrooms} onRegistered={() => { refreshStudents(v => v + 1); refreshStaff(v => v + 1); }}
+          onOpenStudent={id => go('students', () => setSelectedStudentForModal(students.find(s => s.id === id) || null))} />}
 
         {activeTab === 'staff' && isMudur && (
           <div className="space-y-6">

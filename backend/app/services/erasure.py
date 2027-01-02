@@ -21,7 +21,7 @@ from ..models import Tenant, User, UserRole
 from ..models.security_event import SecurityEvent
 from ..schemas.institution import DataRecord
 from ..security import hash_password
-from . import homework_files
+from . import candidates, homework_files
 from .planning import full_name
 
 EVENT = "data_erased"
@@ -46,7 +46,10 @@ PARTS = {
         ("installment_reminders", "user_id = {p} OR installment_id IN (SELECT id FROM installments WHERE " + OF_CONTRACTS + ")"),
         ("payments", "installment_id IN (SELECT id FROM installments WHERE " + OF_CONTRACTS + ")"),
         ("installments", OF_CONTRACTS), ("contracts", "student_id = {p}"), ("enrolment_files", "student_id = {p}")),
-    "family": (("student_parents", "(student_id = {p} OR parent_id = {p}) AND NOT (" + PAYING + ")"),),
+    "family": (
+        ("student_parents", "(student_id = {p} OR parent_id = {p}) AND NOT (" + PAYING + ")"),
+        ("candidate_events", "candidate_id IN (SELECT id FROM candidates WHERE tenant_id = {t} AND student_id = {p})"),
+        ("candidates", "student_id = {p}")),
     "messages": (
         ("notifications", "user_id = {p} OR student_id = {p} OR reference_id = {p}"), ("device_tokens", "user_id = {p}"),
         ("deliveries", "user_id = {p}")),
@@ -294,10 +297,16 @@ async def reapply(db, entry):
     event, tenant_id = UUID(entry["id"]), UUID(entry["tenant"])
     if await db.scalar(select(SecurityEvent.id).where(SecurityEvent.id == event, SecurityEvent.tenant_id == tenant_id)):
         return False
+    actor = entry["actor"] and await db.scalar(select(User.id).where(User.id == UUID(entry["actor"]), User.tenant_id == tenant_id))
+    if entry["person"] is None:  # A candidate never had an account.
+        await candidates.drop(db, tenant_id, [UUID(entry["parts"].removeprefix(candidates.ERASED))])
+        db.add(SecurityEvent(id=event, tenant_id=tenant_id, kind=EVENT, actor_id=actor, detail=entry["parts"],
+                             created_at=datetime.fromisoformat(entry["at"])))
+        await db.commit()
+        return True
     person = await db.scalar(select(User).where(User.id == UUID(entry["person"]), User.tenant_id == tenant_id).with_for_update())
     if person is None:  # The account was opened after this backup, so the backup holds nothing about the person.
         return False
-    actor = entry["actor"] and await db.scalar(select(User.id).where(User.id == UUID(entry["actor"]), User.tenant_id == tenant_id))
     files = await erase(db, person, entry["parts"].split(","), actor_id=actor,
                         event=dict(id=event, created_at=datetime.fromisoformat(entry["at"])))
     await db.commit()

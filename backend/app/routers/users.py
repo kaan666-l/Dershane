@@ -134,9 +134,19 @@ class LinkedParent(BaseModel):
     verified_by: str | None
 
 
+class Outreach(BaseModel):
+    """What the contact person agreed to before the registration. About offers only, not about the lessons."""
+    call: bool
+    message: bool
+    email: bool
+    how: str
+    at: Timestamp
+
+
 class StudentContacts(BaseModel):
     student_number: str | None
     parents: list[LinkedParent]
+    outreach: Outreach | None = None
     emergency_name: str | None
     emergency_phone: str | None
 
@@ -311,7 +321,7 @@ def audit_title(path):
         ("/exams/preview", "Deneme belgesi önizleme"),
         ("submissions", "Ödev teslimi"), ("/exams", "Deneme sınavı"), ("risks", "Başarı uyarısı"),
         ("privacy", "Aydınlatma metni"), ("/consents", "Açık rıza"), ("/data-requests", "Kişisel veri başvurusu"),
-        ("/enrolments", "Kayıt ve ayrılma dosyası"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"), ("/parents", "Veli bağlantısı"),
+        ("/enrolments", "Kayıt ve ayrılma dosyası"), ("/candidates", "Aday öğrenci"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"), ("/parents", "Veli bağlantısı"),
         ("emergency-contact", "Acil durum kişisi"), ("student-number", "Öğrenci numarası"),
         ("/users/{user_id}", "Hesabı pasifleştirme"), ("users", "Kullanıcı"), ("attendance", "Yoklama"), ("study-sessions", "Etüt"),
         ("homeworks", "Ödev"), ("smtp-settings", "E-posta gönderimi"), ("test-email", "Test e-postası"),
@@ -405,6 +415,8 @@ async def security_history(
             return audit_title(event.detail)
         if event.kind.startswith("parent_"):
             return event.detail and "Görür: " + ", ".join(PARENT_RIGHTS[right] for right in event.detail.split(","))
+        if event.kind == erasure.EVENT and event.subject_id is None:
+            return "Aday öğrenci kaydı"
         if event.kind == erasure.EVENT:
             return erasure.describe(event.detail.split(","))
         return event.detail and " → ".join(AUDIT_ROLES[role] for role in event.detail.split(">"))

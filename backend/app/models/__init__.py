@@ -19,6 +19,7 @@ from backend.app.models.request_counter import RequestCounter
 from backend.app.models.security_event import SecurityEvent
 from backend.app.models.data_request import DataRequest
 from backend.app.models.enrolment import EnrolmentFile
+from backend.app.models.candidate import Candidate, CandidateEvent
 from backend.app.models.lesson_attendance import AttendanceCorrection, LessonMark
 __all__ = [
     "AttendanceCorrection",

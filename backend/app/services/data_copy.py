@@ -68,6 +68,8 @@ SHEETS = {
         p.reason AS "Geri alınma nedeni" FROM payments p JOIN installments i ON i.tenant_id = p.tenant_id AND i.id = p.installment_id
         JOIN contracts c ON c.tenant_id = i.tenant_id AND c.id = i.contract_id
         WHERE p.tenant_id = :t AND c.student_id = :p ORDER BY p.position""",
+    "Aday görüşmeleri": """SELECT e.created_at AS "Tarih", e.text AS "Not" FROM candidate_events e
+        JOIN candidates c ON c.tenant_id = e.tenant_id AND c.id = e.candidate_id WHERE c.tenant_id = :t AND c.student_id = :p ORDER BY e.created_at, e.id""",
     "Kayıt ve ayrılma dosyası": """SELECT CASE f.kind WHEN 'join' THEN 'Kayıt' ELSE 'Ayrılma' END AS "Dosya", f.on_date AS "Tarih",
         s->>'title' AS "İşlem", CASE s->>'state' WHEN 'done' THEN 'Yapıldı' WHEN 'skipped' THEN 'Gerekmiyor' ELSE 'Bekliyor' END AS "Durumu",
         (s->>'at')::timestamptz AS "İşaretlendiği tarih"

@@ -7,7 +7,7 @@ const people = names => ({ title: 'Öğrenciler', items: names.map((label, index
 
 test('each role gets only its permitted links', () => {
   const expected = {
-    MUDUR: ['dashboard', 'students', 'studies', 'exams', 'studyAttendance', 'notes', 'homeworks', 'staff', 'weekly', 'finances', 'notifications', 'settings'],
+    MUDUR: ['dashboard', 'students', 'candidates', 'studies', 'exams', 'studyAttendance', 'notes', 'homeworks', 'staff', 'weekly', 'finances', 'notifications', 'settings'],
     OGRETMEN: ['dashboard', 'students', 'weekly', 'studies', 'studyAttendance', 'homeworks', 'exams', 'notes', 'notifications'],
     REHBERLIKCI: ['dashboard', 'students', 'exams', 'notifications'],
     OGRENCI_KOCU: ['dashboard', 'students', 'studies', 'studyAttendance', 'exams', 'notifications'],

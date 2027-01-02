@@ -10,6 +10,7 @@ export function linksFor(role) {
   if (manager) return [
     ['dashboard', 'Dashboard'],
     ['students', 'Öğrenciler'],
+    ['candidates', 'Aday Öğrenciler'],
     ['studies', 'Etüt & Takvim'],
     ['exams', 'Sınav & Analiz'],
     ['studyAttendance', 'Yoklama'],
