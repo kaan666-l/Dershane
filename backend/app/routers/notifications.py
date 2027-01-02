@@ -11,7 +11,7 @@ import uuid
 from typing import List
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -76,6 +76,7 @@ async def get_my_notifications(
 
 @router.post("/device-token", response_model=StatusMessage, status_code=status.HTTP_201_CREATED, responses=errors(409))
 async def register_device_token(
+    request: Request,
     payload: DeviceTokenCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.REHBERLIKCI, UserRole.OGRENCI, UserRole.VELI])),
     db: AsyncSession = Depends(get_db_session),
@@ -94,13 +95,15 @@ async def register_device_token(
         if existing_token.user_id != current_user.id:
             existing_token.user_id = current_user.id
             existing_token.tenant_id = current_user.tenant_id
-            await db.commit()
+        existing_token.session_id = request.state.session_id
+        await db.commit()
         return {"status": "success", "message": "Cihaz token'ı zaten kayıtlı ve güncellendi."}
 
     new_token = DeviceToken(
         tenant_id=current_user.tenant_id,
         user_id=current_user.id,
-        fcm_token=payload.fcm_token
+        fcm_token=payload.fcm_token,
+        session_id=request.state.session_id,
     )
     
     db.add(new_token)

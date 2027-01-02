@@ -13,7 +13,7 @@ except ImportError:
     except ImportError:
         # Eğer PyJWT içinde bu isim tamamen yoksa, standart Exception'ı takma ad olarak atıyoruz
         InvalidTokenError = Exception
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .core.audit import record
@@ -53,9 +53,10 @@ async def get_current_user(
             raise credentials_exception
         user_id = UUID(user_id_raw)
         tenant_id = UUID(tenant_id_raw)
+        session_id = UUID(payload.get("sid", ""))
     except (InvalidTokenError, ValueError):
         # InvalidTokenError: imza/format/expiry hatalı.
-        # ValueError: "sub"/"tenant_id" geçerli bir UUID değil.
+        # ValueError: "sub"/"tenant_id"/"sid" geçerli bir UUID değil.
         raise credentials_exception
 
     resolved = current_tenant_id_ctx.get()
@@ -68,7 +69,10 @@ async def get_current_user(
         select(User).join(Tenant, Tenant.id == User.tenant_id).where(
             User.id == user_id, User.tenant_id == tenant_id, User.is_deleted.is_(False),
             Tenant.is_active.is_(True), Tenant.is_deleted.is_(False),
-        )
+            # Kapatılan cihazın anahtarı, süresi dolmamış olsa da hemen geçersizdir.
+            text("""EXISTS (SELECT 1 FROM account_grants g WHERE g.tenant_id=users.tenant_id AND g.user_id=users.id
+                 AND g.session_id=:session AND g.purpose='refresh' AND g.expires_at>clock_timestamp())"""),
+        ), {"session": session_id},
     )
     user = result.scalar_one_or_none()
 
@@ -80,6 +84,7 @@ async def get_current_user(
     if user.tenant_id != tenant_id:
         raise credentials_exception
 
+    request.state.session_id = session_id
     if request.method in {"POST", "PATCH", "PUT", "DELETE"} and request.scope["route"].path != "/users/me/privacy":
         record(db, user, request.method, request.scope["route"].path)
     return user

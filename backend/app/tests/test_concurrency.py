@@ -231,23 +231,47 @@ async def test_teacher_and_room_are_booked_once(world, teacher, room):
     assert await world.rows("SELECT student_id FROM study_sessions") == [(world.keys["pupil"],)]
 
 
-@pytest.mark.parametrize("purpose, status", [("refresh", 401), ("reset", 400)])
-async def test_grant_is_consumed_once(world, purpose, status):
+async def test_grant_is_consumed_once(world):
     async def prepare(db):
         user = await db.scalar(select(User).where(User.id == world.keys["pupil"]))
-        code = await account_grants.issue(db, user, purpose)
-        return await account_grants.verify_reset_code(db, user, code) if purpose == "reset" else code
+        return await account_grants.verify_reset_code(db, user, await account_grants.issue(db, user, "reset"))
 
     grant = await world.once(prepare)
     assert grant
 
     async def consume(db):
-        await account_grants.consume(db, grant, purpose)
+        await account_grants.consume(db, grant, "reset")
 
     waited, winner, loser = await world.race(consume, consume)
     assert waited and winner[0] == 200
-    assert loser == (status, "Kod geçersiz veya süresi dolmuş.")
+    assert loser == (400, "Kod geçersiz veya süresi dolmuş.")
     assert await world.rows("SELECT count(*) FROM account_grants") == [(0,)]
+
+
+@pytest.mark.parametrize("second", ["renew", "close"])
+async def test_renewing_device_meets_another_request(world, second):
+    """One code renews once. Signing the device out also works while its code is changing."""
+    session = uuid4()
+
+    async def owner(db):
+        return await db.scalar(select(User).where(User.id == world.keys["pupil"]))
+
+    async def prepare(db):
+        return await account_grants.issue(db, await owner(db), "refresh", session_id=session)
+
+    code = await world.once(prepare)
+
+    async def renew(db):
+        await account_grants.rotate(db, code, "Chrome")
+
+    async def close(db):
+        assert await account_grants.close_sessions(db, await owner(db), only=session) == 1
+
+    waited, winner, loser = await world.race(renew, renew if second == "renew" else close)
+    assert waited and winner[0] == 200
+    assert loser[0] == (401 if second == "renew" else 200)
+    left = [(session, "Chrome")] if second == "renew" else []
+    assert await world.rows("SELECT session_id, device FROM account_grants") == left
 
 
 @pytest.mark.parametrize("lesson_first", [False, True], ids=["study-first", "lesson-first"])

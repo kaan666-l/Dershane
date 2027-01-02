@@ -25,6 +25,7 @@ from ..core.audit import AuditLog, NOTICE, NOTICE_VERSION, record
 from ..core.config import APP_TZ
 from ..schemas.institution import current_policy
 from ..schemas.responses import CSV, Message, Timestamp, XLSX, download as file_docs, errors
+from ..services.account_grants import close_sessions
 from ..services.institution import logo_key
 from ..database import get_db_session
 from ..dependencies import CurrentUser, require_roles
@@ -239,7 +240,7 @@ AUDIT_ROLES = {"OGRENCI": "Öğrenci", "VELI": "Veli", "MUDUR": "Müdür",
 
 def audit_title(path):
     for key, title in (
-        ("/auth/login", "Hesaba giriş"), ("reset-password", "Şifre yenileme"),
+        ("/auth/login", "Hesaba giriş"), ("/auth/sessions", "Cihaz oturumunu kapatma"), ("reset-password", "Şifre yenileme"),
         ("students/export", "Öğrenci listesini indirme"), ("students/import", "Öğrenci listesi yükleme"),
         ("reactivate", "Hesabı yeniden açma"), ("manual-pay", "Taksit tahsilatı"),
         ("teacher-notes", "Öğretmen notu"), ("my-exams", "Kişisel deneme"), ("/exams/bulk", "Toplu deneme belgesi"),
@@ -431,7 +432,7 @@ async def set_student_active(db: AsyncSession, tenant_id: uuid.UUID, user_id: uu
         student.is_active = active
         student.session_version += 1
         if not active:
-            student.fcm_token = None
+            await close_sessions(db, student)
         await db.commit()
 
 

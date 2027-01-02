@@ -23,8 +23,9 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 122
+OPERATIONS = 125
 EMPTY = {
+    ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
     ("post", "/auth/logout"), ("post", "/auth/reset-password"), ("post", "/auth/verify-email"),
     ("delete", "/availability/{record_id}"), ("delete", "/class-schedules/{lesson_id}"),
     ("delete", "/holidays/{holiday_id}"), ("delete", "/holidays/teacher-leaves/{leave_id}"),

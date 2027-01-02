@@ -7,6 +7,7 @@ from sqlalchemy import text
 
 from backend.app import security
 from backend.app.services import notification_service
+from backend.app.services.device_name import device_name
 from backend.app.tests.test_attendance_accounts import account_fixture, email_for, scope
 
 FORGOT = "/auth/forgot-password"
@@ -128,6 +129,104 @@ async def test_page_reload_renews_with_the_cookie_alone(monkeypatch):
             replay = await httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost").post(
                 "/auth/refresh", headers={"Cookie": "dershane_refresh=" + first})
             assert replay.status_code == 401
+
+
+@pytest.mark.parametrize("agent, name", [
+    ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0 Safari/537.36", "Chrome · Windows"),
+    ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0 Safari/537.36 Edg/160.0", "Edge · Windows"),
+    ("Mozilla/5.0 (iPhone; CPU iPhone OS 20_0 like Mac OS X) AppleWebKit/605.1 (KHTML, like Gecko) Version/20.0 Mobile/15E148 Safari/604.1", "Safari · iPhone"),
+    ("Mozilla/5.0 (Linux; Android 16; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0 Mobile Safari/537.36", "Chrome · Android"),
+    ("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", "Firefox · Linux"),
+    ("Dart/3.9 (dart:io)", "Mobil uygulama"), ("<script>alert(1)</script>" * 40, "Bilinmeyen cihaz"), ("", "Bilinmeyen cihaz"),
+])
+def test_device_names(agent, name):
+    assert device_name(agent) == name
+
+
+@pytest.mark.asyncio
+async def test_people_manage_only_their_own_devices(monkeypatch):
+    async with account_fixture(monkeypatch) as (app, conn, ids, password, away, home):
+        devices = {}
+
+        async def sign_in(name, person, agent="Chrome/160.0 Windows"):
+            api = devices[name] = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost",
+                                                    headers={"User-Agent": agent})
+            signed = await api.post("/auth/login", json=dict(email=email_for(ids[person]), password=password))
+            assert signed.status_code == 200
+            api.headers["Authorization"] = "Bearer " + signed.json()["access_token"]
+            return api
+
+        async def works(api):
+            """Both the access token in hand and the cookie that renews it."""
+            access = (await api.get("/users/me")).status_code
+            renewed = await api.post("/auth/refresh")
+            if renewed.status_code == 200:
+                api.headers["Authorization"] = "Bearer " + renewed.json()["access_token"]
+            assert (access, renewed.status_code) in ((200, 200), (401, 401))
+            return access == 200
+
+        async def push_tokens():
+            await scope(conn, home)
+            found = set((await conn.scalars(text("SELECT fcm_token FROM device_tokens"))).all())
+            await scope(conn, None)
+            return found
+
+        try:
+            laptop, phone = await sign_in("laptop", 2), await sign_in("phone", 2, "Mozilla/5.0 (Linux; Android 16) Chrome/160.0")
+            tablet, classmate = await sign_in("tablet", 2, "iPad Safari/604.1"), await sign_in("classmate", 6)
+            manager, stranger = await sign_in("manager", 1), await sign_in("stranger", 5)
+            for name in ("laptop", "phone", "tablet", "classmate"):
+                saved = await devices[name].post("/notifications/device-token", json={"fcm_token": name})
+                assert saved.status_code == 201
+            assert (await laptop.get("/auth/sessions", headers={"Authorization": "Bearer yanlis"})).status_code == 401
+
+            listed = await laptop.get("/auth/sessions")
+            assert listed.headers["cache-control"] == "no-store"
+            rows = listed.json()
+            assert [row["current"] for row in rows] == [True, False, False]
+            assert {row["device"] for row in rows} == {"Chrome · Windows", "Chrome · Android", "Safari · iPad"}
+            assert all(set(row) == {"id", "device", "started_at", "last_used_at", "current"} for row in rows)
+            known = {row["device"]: row["id"] for row in rows}
+            # A sign-in from before the device list is shown after its next renewal.
+            await scope(conn, home)
+            await conn.execute(text("UPDATE account_grants SET device=NULL WHERE device LIKE '%Android'"))
+            await scope(conn, None)
+            assert len((await laptop.get("/auth/sessions")).json()) == 2
+            # A renewal keeps the device in the list instead of adding one.
+            assert await works(phone)
+            again = {row["device"]: row for row in (await laptop.get("/auth/sessions")).json()}
+            assert {name: row["id"] for name, row in again.items()} == known
+            assert again["Chrome · Android"]["last_used_at"] > again["Chrome · Android"]["started_at"]
+
+            # Nobody else can see or close it, not even the manager or another institution.
+            for other in (classmate, manager, stranger):
+                assert known["Chrome · Android"] not in {row["id"] for row in (await other.get("/auth/sessions")).json()}
+                assert (await other.delete("/auth/sessions/" + known["Chrome · Android"])).status_code == 404
+            assert (await laptop.delete("/auth/sessions/" + str(uuid4()))).status_code == 404
+            assert await works(phone) and await push_tokens() == {"laptop", "phone", "tablet", "classmate"}
+
+            assert (await laptop.delete("/auth/sessions/" + known["Chrome · Android"])).status_code == 204
+            assert not await works(phone)
+            assert (await laptop.delete("/auth/sessions/" + known["Chrome · Android"])).status_code == 404
+            assert await works(laptop) and await works(tablet)
+            assert await push_tokens() == {"laptop", "tablet", "classmate"}
+
+            await sign_in("phone", 2)
+            assert (await laptop.delete("/auth/sessions")).status_code == 204
+            assert await works(laptop) and not await works(tablet) and not await works(devices["phone"])
+            assert [row["current"] for row in (await laptop.get("/auth/sessions")).json()] == [True]
+            assert await works(classmate) and await works(manager) and await works(stranger)
+            assert await push_tokens() == {"laptop", "classmate"}
+
+            tablet = await sign_in("tablet", 2)
+            assert (await laptop.post("/auth/logout")).status_code == 204  # Every device, as the button says.
+            assert not await works(laptop) and not await works(tablet)
+            assert await push_tokens() == {"classmate"}
+            assert (await manager.delete(f"/users/{ids[6]}")).status_code == 204
+            assert not await works(classmate) and await push_tokens() == set()
+        finally:
+            for api in devices.values():
+                await api.aclose()
 
 
 @pytest.mark.asyncio

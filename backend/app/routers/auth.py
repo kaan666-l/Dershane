@@ -19,9 +19,10 @@ from backend.app.database import bind_tenant, get_db_session
 from backend.app.dependencies import CurrentUser
 from backend.app.models import Tenant, User, UserRole
 from backend.app.schemas import Token, UserLogin, UserRegister
-from backend.app.schemas.responses import Message, errors
+from backend.app.schemas.responses import Message, Timestamp, errors
 from backend.app.security import hash_password, verify_password
-from backend.app.services.account_grants import consume, issue, verify_reset_code
+from backend.app.services.account_grants import close_sessions, consume, issue, rotate, verify_reset_code
+from backend.app.services.device_name import device_name
 from backend.app.services.notification_service import _send_real_email, system_smtp_config
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -142,7 +143,10 @@ async def login(request: Request, response: Response, data: UserLogin, db: Async
         )
 
     record(db, user, "POST", "/auth/login")
-    return await start_session(request, response, db, user, datetime.now(timezone.utc) + timedelta(days=7))
+    deadline, session_id = datetime.now(timezone.utc) + timedelta(days=7), uuid4()
+    code = await issue(db, user, "refresh", deadline=deadline, session_id=session_id,
+                       device=device_name(request.headers.get("user-agent", "")))
+    return await signed_in(request, response, db, user, code, session_id, deadline)
 
 
 def cookie_path(request: Request):
@@ -157,7 +161,8 @@ def same_site_page(request: Request):
         raise HTTPException(403, "Oturum bu adresten yenilenemez.")
 
 
-async def start_session(request: Request, response: Response, db: AsyncSession, user: User, deadline: datetime):
+async def signed_in(request: Request, response: Response, db: AsyncSession, user: User, code: str,
+                    session_id: UUID, deadline: datetime):
     tenant = await db.get(Tenant, user.tenant_id)
 
     access_token = create_access_token(
@@ -165,10 +170,9 @@ async def start_session(request: Request, response: Response, db: AsyncSession, 
         tenant_id=str(user.tenant_id),
         role=user.role.value,
         session_version=user.session_version,
+        session_id=str(session_id),
     )
-
-    grant = await issue(db, user, "refresh", deadline=deadline)
-    response.set_cookie("dershane_refresh", grant, path=cookie_path(request), httponly=True, samesite="strict",
+    response.set_cookie("dershane_refresh", code, path=cookie_path(request), httponly=True, samesite="strict",
                         secure=request.url.scheme == "https" or request.url.hostname not in ("localhost", "127.0.0.1"),
                         expires=deadline)
     response.headers["Cache-Control"] = "no-store"
@@ -183,15 +187,54 @@ async def start_session(request: Request, response: Response, db: AsyncSession, 
 @router.post("/refresh", response_model=Token, responses=errors(401, 403, 429),
              dependencies=[per_minute(120), Depends(same_site_page)])
 async def refresh(request: Request, response: Response, db: AsyncSession = Depends(get_db_session)):
-    user, deadline = await consume(db, request.cookies.get("dershane_refresh", ""), "refresh")
-    return await start_session(request, response, db, user, deadline)
+    user, code, device = await rotate(db, request.cookies.get("dershane_refresh", ""),
+                                      device_name(request.headers.get("user-agent", "")))
+    return await signed_in(request, response, db, user, code, device.session_id, device.expires_at)
 
 
 @router.post("/logout", status_code=204, responses=errors(401))
 async def logout(request: Request, response: Response, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
     await db.execute(update(User).where(User.id == user.id, User.tenant_id == user.tenant_id).values(
-        session_version=User.session_version + 1, fcm_token=None))
+        session_version=User.session_version + 1))
+    await close_sessions(db, user)
     response.delete_cookie("dershane_refresh", path=cookie_path(request))
+
+
+class OpenSession(BaseModel):
+    id: UUID
+    device: str
+    started_at: Timestamp
+    last_used_at: Timestamp
+    current: bool
+
+
+@router.get("/sessions", response_model=list[OpenSession], responses=errors(401))
+async def open_sessions(request: Request, response: Response, user: CurrentUser,
+                        db: AsyncSession = Depends(get_db_session)):
+    """The devices signed in to the caller's own account, this one first.
+
+    Sign-ins older than this list have no device name. They appear once they renew, most of them no longer can.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    return (await db.execute(text("""
+        SELECT session_id AS id, device, created_at AS started_at,
+               last_used_at, session_id=:current AS current
+        FROM account_grants
+        WHERE tenant_id=:t AND user_id=:u AND purpose='refresh' AND version=:v AND expires_at>clock_timestamp()
+          AND device IS NOT NULL
+        ORDER BY session_id=:current DESC, last_used_at DESC
+    """), dict(t=user.tenant_id, u=user.id, v=user.session_version, current=request.state.session_id))).mappings().all()
+
+
+@router.delete("/sessions", status_code=204, responses=errors(401))
+async def close_other_sessions(request: Request, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+    await close_sessions(db, user, keep=request.state.session_id)
+
+
+@router.delete("/sessions/{session_id}", status_code=204, responses=errors(401, 404))
+async def close_one_session(session_id: UUID, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
+    if not await close_sessions(db, user, only=session_id):
+        raise HTTPException(404, "Bu cihazın oturumu zaten kapalı.")
 
 
 @router.post("/forgot-password", response_model=Message, status_code=202, responses=errors(429),
@@ -229,11 +272,11 @@ async def reset_password(request: Request, response: Response, data: Reset,
     password = data.password.get_secret_value()
     if not 12 <= len(password) <= 128:
         raise HTTPException(422, "Parola 12 ile 128 karakter arasında olmalı.")
-    user, _ = await consume(db, data.reset_token, "reset")
+    user = await consume(db, data.reset_token, "reset")
     record(db, user, "POST", "/auth/reset-password")
     user.password_hash = hash_password(password)
     user.session_version += 1
-    user.fcm_token = None
+    await close_sessions(db, user)
     await db.commit()
     response.delete_cookie("dershane_refresh", path=cookie_path(request))
 
@@ -254,7 +297,7 @@ async def request_verification(request: Request, user: CurrentUser, tasks: Backg
 
 @router.post("/verify-email", status_code=204, responses=errors(400, 401, 429), dependencies=[per_minute(5)])
 async def verify_email(request: Request, data: Code, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
-    verified, _ = await consume(db, data.code, "verify", actor=user)
+    verified = await consume(db, data.code, "verify", actor=user)
     verified.email_verified = True
 
 

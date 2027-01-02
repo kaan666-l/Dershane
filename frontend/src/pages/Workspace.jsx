@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api from '../services/api';
 import AccountCode from './AccountCode';
+import Sessions from './Sessions';
 import { plainText } from '../services/schoolLanguage';
 
 function Privacy() {
@@ -56,6 +57,7 @@ export function Profile({ me, role, students, dark }) {
         <dt className="text-sm opacity-70">{label}</dt><dd className="font-semibold [overflow-wrap:anywhere]">{value}</dd>
       </div>)}
     </dl>
+    <Sessions />
     <Privacy />
     {me.email_verified ? <p className="text-sm">E-posta doğrulandı.</p> : <AccountCode />}
     {students?.length > 0 && <div className="border-t border-slate-500/20 pt-4 space-y-2">

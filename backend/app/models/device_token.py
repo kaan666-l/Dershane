@@ -19,4 +19,5 @@ class DeviceToken(Base):
     tenant_id = Column(UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     fcm_token = Column(String, unique=True, nullable=False, index=True)
+    session_id = Column(UUID(as_uuid=True))  # Bildirimi alan cihazın oturumu. Oturum kapatılınca kayıt silinir.
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))

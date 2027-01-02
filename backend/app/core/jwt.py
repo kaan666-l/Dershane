@@ -26,6 +26,8 @@ Claim'ler:
 - "tenant_id": User.tenant_id (str UUID). get_current_user bunu okuyup
                  hem Python tenant context'ini hem PostgreSQL RLS oturum
                  değişkenini set eder.
+- "sid"      : Cihazın oturum kaydı (account_grants.session_id). Kayıt silinince
+                 anahtar, süresi dolmadan geçersiz olur.
 - "role"     : User.role.value. SADECE bilgi/log amaçlıdır — yetkilendirme
                  kararı (require_roles) DB'den taze okunan
                  current_user.role üzerinden verilir, token'daki bu
@@ -56,6 +58,7 @@ def create_access_token(
     tenant_id: str,
     role: str,
     session_version: int = 0,
+    session_id: str = "",
     expires_delta: Optional[timedelta] = None,
 ) -> str:
     """JWT access token üretir.
@@ -74,6 +77,7 @@ def create_access_token(
         "tenant_id": tenant_id,
         "role": role,
         "sv": session_version,
+        "sid": session_id,
         "jti": uuid4().hex,
         "exp": expire,
     }
