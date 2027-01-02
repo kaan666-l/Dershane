@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, FileText, X } from 'lucide-react';
+import { ChevronDown, Columns2, Download, FileText, X } from 'lucide-react';
+import Modal from '../components/Modal';
 import api from '../services/api';
+import { reasonOf } from '../services/schoolLanguage';
 
 const action = 'inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium bg-indigo-500/10 text-indigo-700 in-[.scheme-dark]:text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-65';
 const statusNames = { PENDING: 'Bekliyor', COMPLETED: 'Tamamlandı', MISSING: 'Eksik' };
@@ -42,7 +44,7 @@ export function PdfInput({ file, onChange, disabled }) {
   );
 }
 
-function Pdf({ file, url }) {
+export function Pdf({ file, url }) {
   const [preview, setPreview] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -96,6 +98,42 @@ function Pdf({ file, url }) {
   );
 }
 
+function PdfPane({ title, url }) {
+  const [href, setHref] = useState('');
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let created;
+    api.get(url, { responseType: 'blob', signal: controller.signal }).then(({ data }) => {
+      if (controller.signal.aborted) return;
+      if (data.type !== 'application/pdf') throw new Error('PDF bekleniyordu.');
+      created = URL.createObjectURL(data);
+      setHref(created);
+    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => {
+      controller.abort();
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [url]);
+  return <section aria-label={title} className="min-w-0 space-y-2">
+    <h3 className="text-sm font-semibold">{title}</h3>
+    {failed ? <p role="alert" className="text-sm">PDF açılamadı. Pencereyi kapatıp tekrar deneyin.</p>
+      : href ? <iframe title={title} src={href + '#view=FitH'} className="h-[45vh] w-full rounded-control border border-line lg:h-[60vh]" />
+      : <p role="status" className="text-sm">PDF yükleniyor…</p>}
+  </section>;
+}
+
+// Ödev ekiyle öğrencinin teslimini yan yana açar, dar ekranda alt alta dizer.
+function CompareDialog({ row, attachmentUrl, onReview, onClose }) {
+  return <Modal title={row.student_name + ' · teslim inceleme'} wide="full" onClose={onClose}>
+    <div className="mb-4 grid gap-4 lg:grid-cols-2">
+      <PdfPane title="Ödev eki" url={attachmentUrl} />
+      <PdfPane title="Öğrenci teslimi" url={'/homeworks/submissions/' + row.submission_id + '/file'} />
+    </div>
+    <Delivery row={row} onReview={onReview} />
+  </Modal>;
+}
+
 function FileEditor({ url, remove, onSaved, label }) {
   const [file, setFile] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -109,14 +147,13 @@ function FileEditor({ url, remove, onSaved, label }) {
       setFile(null);
       setMessage(file ? 'Dosya kaydedildi.' : 'Ek kaldırıldı.');
     } catch (error) {
-      const detail = error.response?.data?.detail;
-      setMessage(typeof detail === 'string' ? detail : 'İşlem başarısız. Lütfen yeniden deneyin.');
+      setMessage(reasonOf(error, 'İşlem başarısız. Lütfen yeniden deneyin.'));
     } finally {
       setSaving(false);
     }
   }
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2 print:hidden">
       <PdfInput file={file} disabled={saving} onChange={next => { setFile(next); setMessage(''); }} />
       {(file || remove) && <button className={action} disabled={saving} onClick={save}>
         {saving ? 'Kaydediliyor…' : file ? label : 'Eki kaldır'}
@@ -132,6 +169,7 @@ function Delivery({ row, onSubmit, onReview }) {
   const path = '/homeworks/submissions/' + row.submission_id;
   const [draft, setDraft] = useState(null);
   const [saved, setSaved] = useState(false);
+  const statusText = row.status === 'PENDING' && row.delivery ? 'İnceleme bekliyor' : statusNames[row.status] || 'Belirtilmedi';
   async function review() {
     const status = draft;
     if (!status || status === row.status || busy) return;
@@ -152,7 +190,7 @@ function Delivery({ row, onSubmit, onReview }) {
     <div className="space-y-2 text-sm">
       <div className="flex flex-wrap gap-3 items-center">
         <span>{row.submitted_at ? 'Teslim · ' + date(row.submitted_at) : 'Dosya teslim edilmedi'}</span>
-        {onReview ? <><select className="border rounded-lg p-2 bg-transparent" aria-label={row.student_name + ' durumu'}
+        {onReview ? <><strong className="hidden print:inline">{statusText}</strong><select className="border rounded-lg p-2 bg-transparent" aria-label={row.student_name + ' durumu'}
           disabled={busy} value={draft ?? row.status} onChange={e => { setDraft(e.target.value); setSaved(false); setError(''); }}>
           {Object.entries(statusNames).map(([key, text]) => <option className="text-slate-900" key={key} value={key}>{key === 'PENDING' && row.delivery ? 'İnceleme bekliyor' : text}</option>)}
         </select>
@@ -160,7 +198,7 @@ function Delivery({ row, onSubmit, onReview }) {
             {busy ? 'Kaydediliyor…' : 'Kaydet'}
           </button>
           {saved && <span role="status" className="text-emerald-700 in-[.scheme-dark]:text-emerald-300">Durum kaydedildi.</span>}
-        </> : <strong>{row.status === 'PENDING' && row.delivery ? 'İnceleme bekliyor' : statusNames[row.status]}</strong>}
+        </> : <strong>{statusText}</strong>}
         {error && <span role="alert">{error}</span>}
       </div>
       {row.delivery && <Pdf url={path + '/file'} file={row.delivery} />}
@@ -196,6 +234,9 @@ function HomeworkDetail({ homework, editable, onChange }) {
       .catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
   }, [base]);
+  const [comparing, setComparing] = useState(null);
+  const compared = comparing && rows?.find(row => row.submission_id === comparing);
+  const review = (id, change) => setRows(prev => prev.map(row => row.submission_id === id ? { ...row, ...change } : row));
 
   return <div className="space-y-3 px-5 pb-5">
     <p className="whitespace-pre-wrap">{homework.description}</p>
@@ -206,9 +247,14 @@ function HomeworkDetail({ homework, editable, onChange }) {
       <h3 className="font-semibold">Öğrenci teslimleri · {rows.filter(r => r.delivery).length}/{rows.length} PDF</h3>
       {rows.map(row => <div key={row.submission_id} className="border-t border-slate-500/30 pt-3 flex flex-wrap gap-3 justify-between">
         <strong>{row.student_name}</strong>
-        <Delivery row={row} onReview={change => setRows(prev => prev.map(r =>
-          r.submission_id === row.submission_id ? { ...r, ...change } : r))} />
+        <div className="space-y-2">
+          <Delivery row={row} onReview={change => review(row.submission_id, change)} />
+          {row.delivery && homework.attachment && <button type="button" className={action} onClick={() => setComparing(row.submission_id)}>
+            <Columns2 size={16} />Yan yana incele</button>}
+        </div>
       </div>)}
+      {compared && <CompareDialog row={compared} attachmentUrl={base + '/attachment'}
+        onReview={change => review(compared.submission_id, change)} onClose={() => setComparing(null)} />}
     </>}
   </div>;
 }
@@ -218,7 +264,7 @@ export function HomeworkList({ homeworks, me, onChange }) {
   return <div className="space-y-3">
     {homeworks.map(hw => <article key={hw.id} className="rounded-2xl border border-slate-500/30">
       <button aria-expanded={open === hw.id} onClick={() => setOpen(open === hw.id ? null : hw.id)}
-        className="w-full text-left p-5 flex items-center gap-3 flex-wrap hover:bg-indigo-500/5">
+        className="print-keep w-full text-left p-5 flex items-center gap-3 flex-wrap hover:bg-indigo-500/5">
         <ChevronDown size={18} className={open === hw.id ? 'rotate-180' : ''} />
         <strong className="grow">{hw.title}</strong>
         {hw.attachment && <span className="text-xs font-bold text-indigo-700 in-[.scheme-dark]:text-indigo-300">PDF</span>}
