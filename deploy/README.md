@@ -18,6 +18,7 @@ Konteyner adımları geçici bir Linux sanal makinesinde denendi, gerçek bir su
 | Ad | Yer | Açıklama |
 |---|---|---|
 | `RELEASE` | kabuk | İmaj etiketi. Her sürümde yeni değer, geri dönüş buna dayanır |
+| `REVISION` | kabuk | İmaja yazılan Git kaydı. Kurulum blokları kendisi doldurur |
 | `SITE_ADDRESS` | runtime.env | `http://` yazmadan alan adı. Birden çoksa `a.example.com, b.example.com` |
 | `DATABASE_URL` | runtime.env | `postgresql+asyncpg://dershane_app:...`, yalnız kısıtlı rol |
 | `SECRET_KEY` | runtime.env | Oturum imzası. Değişirse herkes yeniden giriş yapar |
@@ -125,6 +126,25 @@ Sağlayıcının CA sertifikasını bağlayın ve iki adresin sonuna `?ssl=verif
 
 Ardından kabuk hazırlığını yeniden çalıştırın. `psql` ve `pg_dump` da aynı doğrulamayı kullanır.
 
+## Sürüm hazırlama
+
+Test raporu, sürüm etiketi ve çalışan uygulama **aynı Git kaydına** ait olmalı.
+
+1. Değişiklik `etut-yoklama` dalına gönderilince GitHub'da "Sürüm denetimi" başlar ([surum.yml](../.github/workflows/surum.yml)). Sırasıyla testleri, lint ve derlemeyi, bilinen paket açıklarını ve aşağıdaki sürüm provasını çalıştırır. Kurulum yapmaz, imaj yayınlamaz.
+2. Dört iş de yeşilse o kaydı etiketleyin ve etiketi gönderin. Denetim etiket için yeniden çalışır, `test-raporu` ve `surum-kaydi` dosyaları bu kaydın numarasıyla saklanır.
+
+   ```powershell
+   git tag -a v2027.01.02 -m "Sürüm 2027.01.02"
+   git push origin v2027.01.02
+   ```
+3. Sunucuda yalnız etiketi kurun: `git fetch --tags` ve `git checkout --detach v2027.01.02`. Aşağıdaki bloklar kaydedilmemiş değişiklik bulursa durur ve imaja Git kaydını yazar.
+
+**Sürüm provası** ([rehearsal.sh](rehearsal.sh)) boş bir Linux makinesinde eski sürümü kurar, sentetik kurumu HTTPS üzerinden doldurur, site açıkken yedek alır, yeni sürüme geçer, konteynerleri yeniden oluşturur, yedeği ayrı sunucuda dener ve eski sürüme döner. Öğrenci, yoklama, taksit ve iki PDF her adımda karşılaştırılır. Kendi deneme makinenizde de çalışır, Dershane kurulu bir makinede durur:
+
+```bash
+sudo bash deploy/rehearsal.sh ESKI_SURUM
+```
+
 ## İlk kurulum
 
 Yalnız boş veritabanı içindir, tablo bulursa durur. Dolu bir veritabanında önce yedek alın ve geçişi ayrı bir kopyada deneyin.
@@ -133,7 +153,9 @@ Yalnız boş veritabanı içindir, tablo bulursa durur. Dolu bir veritabanında 
 & {
     $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
     if (-not $run) { throw 'Önce kabuk hazırlığını çalıştırın.' }
-    $env:RELEASE = 'ILK_SURUM'   # örnek: 2026.12.30-1
+    $env:RELEASE = 'ILK_SURUM'   # örnek: v2027.01.02
+    if (git status --porcelain) { throw 'Kaydedilmemiş değişiklik var. Temiz bir sürüm etiketinden kurun.' }
+    $env:REVISION = git rev-parse HEAD
     docker @admin config --quiet
     $tables = psql -X -tA @db -c "select count(*) from pg_tables where schemaname not in ('pg_catalog', 'information_schema')"
     if ($tables -ne '0') { throw 'Veritabanı boş değil.' }
@@ -172,6 +194,8 @@ Yeni imajlar site açıkken derlenir. Veritabanı ve yüklemeler aynı ana ait o
     if (-not $run) { throw 'Önce kabuk hazırlığını çalıştırın.' }
     $old = 'CALISAN_SURUM'
     $new = 'YENI_SURUM'
+    if (git status --porcelain) { throw 'Kaydedilmemiş değişiklik var. Temiz bir sürüm etiketinden kurun.' }
+    $env:REVISION = git rev-parse HEAD
     docker image inspect "dershane-api:$old" "dershane-web:$old" | Out-Null
     docker volume inspect dershane_private_uploads | Out-Null
     if (docker image ls -q --filter "reference=dershane-*:$new") { throw 'Bu etiket kullanılmış. Yeni bir sürüm adı verin.' }
@@ -385,6 +409,8 @@ curl.exe -sSi "$site/ready"
 curl.exe -sSi -H 'Origin: https://baska.example' "$site/openapi.json" -o NUL -D -
 docker @run ps
 docker @run exec api id
+docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' dershane-api-1
+git rev-parse HEAD
 ```
 
 Linux'ta `curl.exe` yerine `curl`, `NUL` yerine `/dev/null` yazın.
@@ -403,6 +429,7 @@ Linux'ta `curl.exe` yerine `curl`, `NUL` yerine `/dev/null` yazın.
 | `/docs`, `/redoc`, `/openapi.json` | 200 |
 | Başka `Origin` | `Access-Control-*` başlığı yok |
 | `api` satırı ve `id` | `healthy`, sunucuya açık port yok, uid 10001 |
+| Son iki satır | Aynı Git kaydı. Farklıysa çalışan uygulama bu sürüm değildir |
 
 Tarayıcıda giriş yapın. `dershane_refresh` çerezi Secure, HttpOnly ve SameSite=Strict olmalı. Hem `/auth/login` hem `/api/v1/auth/login` için bakın. Bir PDF yükleyin, `docker @run up -d --no-build --pull never --force-recreate api` sonrasında yeniden indirin. Başka bir bilgisayardan 8000 portunun kapalı olduğunu denetleyin.
 

@@ -1,0 +1,152 @@
+# Her gönderimde ve v* etiketinde aynı sırayla: test, lint, derleme, bağımlılık denetimi ve gerçek Linux'ta sürüm provası.
+# Hiçbir yere kurulum yapmaz, imaj yayınlamaz ve gizli değer kullanmaz. Anahtarlar her çalışmada üretilir ve atılır.
+# Depo herkese açık olduğu için kayıtlar da açıktır: buraya gerçek veri veya parola eklemeyin.
+name: Sürüm denetimi
+
+on:
+  push:
+    branches: [etut-yoklama]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: surum-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  backend:
+    name: Sunucu testleri
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17.12-bookworm@sha256:c971265bf9c7e0a53d124a8d1d08ec8ced4d51476eba8ae119301a925f8b83f5
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: sinama
+        ports: ["127.0.0.1:5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    env:
+      DATABASE_URL: postgresql+asyncpg://dershane_app@127.0.0.1:5432/sinama
+      MIGRATION_DATABASE_URL: postgresql+asyncpg://postgres@127.0.0.1:5432/sinama
+      DERSHANE_ISOLATED_DB: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.14.7
+          cache: pip
+      - name: Paketler
+        run: |
+          pip install --no-deps --only-binary=:all: -r requirements.txt
+          pip check
+      - name: Anahtarlar
+        run: |
+          for name in SECRET_KEY FERNET_KEY HMAC_INDEX_KEY ENCRYPTION_KEY; do
+            echo "$name=$(openssl rand -base64 32 | tr '+/' '-_')" >> "$GITHUB_ENV"
+          done
+      - name: Boş veritabanında kurulum, geri alma ve yeniden kurulum
+        run: |
+          python -m alembic upgrade fb98e4a2173c
+          printf 'sinama\nsinama\n' | setsid --wait psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d sinama -f migrations/setup_runtime.sql
+          python -m alembic upgrade head
+          python -m alembic downgrade -1
+          python -m alembic upgrade head
+          python -m alembic current --check-heads
+      - name: Testler, kısıtlı veritabanı rolüyle
+        run: python -m pytest -q -W error --junitxml=test-raporu.xml 2>&1 | tee sonuc.txt
+      - name: Kalan testler
+        if: failure()
+        run: |
+          [ -f sonuc.txt ] || exit 0
+          echo "::error::$(grep -E '^(FAILED|ERROR|E  )|passed|failed' sonuc.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-raporu-${{ github.sha }}
+          path: test-raporu.xml
+
+  frontend:
+    name: Arayüz testleri ve derleme
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.13.0
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run lint
+      - run: npm run build
+      - name: Derlenen dosyalarda geliştirme adresi olmamalı
+        run: "! grep -rlE 'localhost:|127\\.0\\.0\\.1' dist"
+
+  dependencies:
+    name: Bağımlılık ve gizli dosya denetimi
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.13.0
+      - name: Gizli dosya izlenmemeli
+        run: "! git ls-files | grep -iE '(^|/)\\.env($|\\.)|\\.(pem|key|p12|pfx)$|firebase_credentials|private_uploads/' | grep -v '\\.env\\.example$'"
+      - name: Python paketlerinin bilinen açıkları
+        run: pipx run --spec pip-audit==2.10.1 pip-audit --disable-pip --no-deps -r requirements.txt
+      - name: Arayüz paketlerinin bilinen açıkları
+        run: npm audit --audit-level=high
+        working-directory: frontend
+
+  rehearsal:
+    name: İmajlar ve sürüm provası
+    needs: [backend, frontend, dependencies]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.14.7
+      - name: PostgreSQL 17 istemcisi
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+      - name: Kurulum, yedek, güncelleme, yeniden oluşturma ve eski sürüme dönüş
+        run: |
+          # Önceki etiket yoksa, ilk etiketten önceki son dağıtılabilir kayıt.
+          old=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || echo 778a15bf76cb39fff0c4dc93ba46e093b848e801)
+          sudo env "PATH=/usr/lib/postgresql/17/bin:$PATH" bash deploy/rehearsal.sh "$old" "$RUNNER_TEMP/surum.txt" 2>&1 | tee "$RUNNER_TEMP/prova.txt"
+          sudo chown "$USER" "$RUNNER_TEMP/surum.txt"
+          echo "sürüm: $GITHUB_REF_NAME" >> "$RUNNER_TEMP/surum.txt"
+      - name: Provanın sonu
+        if: failure()
+        run: |
+          [ -f "$RUNNER_TEMP/prova.txt" ] || exit 0
+          echo "::error::$(tail -60 "$RUNNER_TEMP/prova.txt" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: surum-kaydi-${{ github.sha }}
+          path: ${{ runner.temp }}/surum.txt

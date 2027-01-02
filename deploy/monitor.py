@@ -49,8 +49,12 @@ class NoRedirect(HTTPRedirectHandler):
 
 def request(url, body=None):
     headers = {"Content-Type": "application/json", "User-Agent": "dershane-monitor"}
-    with build_opener(NoRedirect).open(Request(url, body, headers), timeout=TIMEOUT) as answer:
-        return answer.read(10_000)
+    try:
+        with build_opener(NoRedirect).open(Request(url, body, headers), timeout=TIMEOUT) as answer:
+            return answer.read(10_000)
+    except HTTPError as exc:
+        exc.close()
+        raise
 
 
 # ---- Checks. Each returns {name: problem or None}. A name that is left out keeps its earlier state.

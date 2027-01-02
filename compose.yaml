@@ -12,11 +12,16 @@ x-app-keys: &app_keys
   # Verilmezse uygulama her açılışta yeni anahtar üretir, önceki telefon ve posta parolaları okunamaz.
   ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY gerekli}
 
+# Çalışan imajın hangi Git kaydından derlendiğini gösterir. Bkz. deploy/README.md, "Sürüm hazırlama".
+x-build-labels: &build_labels
+  org.opencontainers.image.revision: ${REVISION:-}
+
 services:
   api:
     build:
       context: .
       target: api
+      labels: *build_labels
     image: dershane-api:${RELEASE:?RELEASE gerekli}
     environment:
       <<: *app_keys
@@ -61,6 +66,7 @@ services:
     build:
       context: .
       target: web
+      labels: *build_labels
     image: dershane-web:${RELEASE:?RELEASE gerekli}
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?SITE_ADDRESS gerekli}

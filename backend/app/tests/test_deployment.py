@@ -36,6 +36,21 @@ def test_only_the_proxy_is_public_and_trusted():
     assert SERVICES["api"]["environment"]["WEB_ORIGINS"] == ""  # Development addresses stay closed there.
 
 
+def test_release_check_is_pinned_and_holds_no_secret():
+    source = (ROOT / ".github" / "workflows" / "surum.yml").read_text(encoding="utf-8")
+    flow = yaml.safe_load(source)
+    steps = [step for job in flow["jobs"].values() for step in job["steps"]]
+    assert all(re.fullmatch(r"actions/[a-z-]+@[0-9a-f]{40}", step["uses"]) for step in steps if "uses" in step)
+    assert flow["permissions"] == {"contents": "read"} and not any("permissions" in job for job in flow["jobs"].values())
+    assert set(flow[True]) == {"push", "workflow_dispatch"}  # YAML reads `on` as true. Code of strangers never runs here.
+    assert "secrets." not in source and "docker push" not in source
+    versions = {key: value for step in steps for key, value in step.get("with", {}).items() if key.endswith("-version")}
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert f"python:{versions['python-version']}-" in dockerfile and f"node:{versions['node-version']}-" in dockerfile
+    database = flow["jobs"]["backend"]["services"]["postgres"]["image"]
+    assert re.search(r"@sha256:[0-9a-f]{64}$", database) and database in (ROOT / "deploy" / "rehearsal.sh").read_text(encoding="utf-8")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("version", ["", VERSION])
 @pytest.mark.parametrize("peer, secure", [(CADDY, True), ("172.30.14.9", False)])
