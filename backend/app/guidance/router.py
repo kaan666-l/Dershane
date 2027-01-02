@@ -15,10 +15,11 @@ from backend.app.dependencies import CurrentUser
 from .models import PracticeExam
 from .schemas import BulkPreview, BulkResult, BulkSave, ExamInput, ExamPreview, ExamResult, Resolution
 from .services import NEWEST_FIRST, GuidanceService
-from ..services import bulk_exams
+from ..services import bulk_exams, exam_layouts
 from ..services.staff_scope import limit, require_students
 from ..services.uploads import receive
 from ..services.exam_files import MAX_PDF, exam_template, parse_exam, same_person
+from ..schemas.exam_layout import Columns, LayoutInput, LayoutOut
 from ..schemas.institution import Rules, preferences
 from ..schemas.responses import CSV, XLSX, download as file_docs, errors
 from backend.app.guidance.models import StudentRiskLog
@@ -101,12 +102,45 @@ async def download_bulk_template(extension: Literal["csv", "xlsx"], _: User = De
 
 
 @router.post("/exams/bulk/preview", response_model=BulkPreview, responses=errors(400, 413, 415, 422, 429, 503))
-async def preview_bulk(file: UploadFile, user: User = Depends(require_roles(exam_staff)),
+async def preview_bulk(file: UploadFile, numbers: bool = Form(True), user: User = Depends(require_roles(exam_staff)),
                        db: AsyncSession = SESSION):
-    """Read one exam of many students and propose matches. Nothing is stored."""
+    """Read one exam of many students and propose matches. Nothing is stored. numbers=false: the document has its own numbers."""
     data, _ = await receive(db, user, file, MAX_PDF)
-    preview, _ = await bulk_exams.read(db, user, file.filename or "", data)
+    preview, _ = await bulk_exams.read(db, user, file.filename or "", data, numbers)
     return preview
+
+
+@router.post("/exams/bulk/columns", response_model=Columns, responses=errors(400, 413, 415, 422, 429, 503))
+async def bulk_columns(file: UploadFile, line: int | None = Form(None, ge=0), above: bool = Form(False),
+                       user: User = Depends(require_roles(exam_staff)), db: AsyncSession = SESSION):
+    """The first rows of a list with other columns, and what its titles seem to mean. Nothing is stored."""
+    data, _ = await receive(db, user, file, MAX_PDF)
+    rows = await run_in_threadpool(bulk_exams.sheet, file.filename or "", data)
+    return await exam_layouts.explain(db, user.tenant_id, rows, line, above)
+
+
+@router.get("/exams/layouts", response_model=list[LayoutOut])
+async def list_layouts(user: User = Depends(require_roles(exam_staff)), db: AsyncSession = SESSION):
+    return await exam_layouts.everyone(db, user)
+
+
+@router.post("/exams/layouts", response_model=LayoutOut, status_code=201, responses=errors(400, 409, 413, 415, 422, 429, 503))
+async def save_layout(file: UploadFile, payload: str = Form(...), user: User = Depends(require_roles(exam_staff)),
+                      db: AsyncSession = SESSION):
+    """What the columns of this file mean. Every later file with the same titles is read the same way."""
+    try:
+        form = LayoutInput.model_validate_json(payload)
+    except ValidationError as exc:
+        raise HTTPException(422, next((str(error["ctx"]["error"]) for error in exc.errors() if error["type"] == "value_error"),
+                                      "Düzenin adını ve sütun seçimlerini kontrol edin.")) from None
+    data, _ = await receive(db, user, file, MAX_PDF)
+    return await bulk_exams.explain(db, user, file.filename or "", data, form)
+
+
+@router.delete("/exams/layouts/{layout_id}", status_code=204, responses=errors(404))
+async def delete_layout(layout_id: UUID, user: User = Depends(require_roles(exam_staff)), db: AsyncSession = SESSION):
+    await exam_layouts.forget(db, user, layout_id)
+    await db.commit()
 
 
 @router.post("/exams/bulk", response_model=BulkResult, status_code=201, responses=errors(400, 409, 413, 415, 422, 429, 503))

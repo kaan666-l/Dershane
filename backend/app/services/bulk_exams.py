@@ -1,5 +1,7 @@
 """One exam, many students. The file is read again on saving, and nothing is stored unless every choice is valid."""
 import json
+import re
+from collections import Counter
 from hashlib import sha256
 
 from fastapi import HTTPException
@@ -9,19 +11,21 @@ from sqlalchemy.exc import IntegrityError
 
 from ..guidance.models import PracticeExam
 from ..guidance.services import GuidanceService
-from ..models import User, UserRole
+from ..models import StudentProfile, User, UserRole
 from ..schemas.institution import Rules, preferences
 from .exam_files import (
     MAX_TOPICS, TEMPLATE_HEADER, TEMPLATE_ROWS, TOTALS, fail, file_kind, find_columns, fold, pdf_pages, preface_text,
     read_details, read_tables, read_topic, section_total, sheet_download, text_rows,
 )
-from .planning import full_name
+from .exam_layouts import keep, known, rewritten, saved
+from .names import full_name
 from .staff_scope import limit, students_of
 from .study_assignment import active_users, students
 
 MAX_BULK_ROWS = 5000
 MAX_BULK_PAGES = 40
 MAX_PEOPLE = 200
+NUMBER = re.compile(r"(?:Öğrenci|Okul)\s+(?:No|Numaras[ıi])\s*:\s*([0-9]{1,10})\b", re.I)
 
 
 def bulk_template(extension):
@@ -30,16 +34,22 @@ def bulk_template(extension):
     return sheet_download([("Öğrenci Adı Soyadı", "Öğrenci No", *TEMPLATE_HEADER), *rows], "ornek-toplu-deneme", extension)
 
 
-def sheet_entries(rows):
-    """Group result rows by student. Every row must name its student, a name is never carried down."""
+def sheet_entries(rows, lines=None, apart=False):
+    """Group result rows by student. Every row must name its student, a name is never carried down.
+
+    `lines` are the rows of the uploaded file when its columns were rewritten. `apart` means that each of them is another
+    student, so two people with the same name stay two results.
+    """
     start = next((i for i, row in enumerate(rows) if find_columns(row)), None)
     columns = find_columns(rows[start]) if start is not None else None
     if not columns or "student" not in columns:
-        fail("Toplu belgede Öğrenci Adı Soyadı, Ders, Konu Adı, Doğru ve Yanlış ile Soru Sayısı veya Boş sütunları olmalı.")
+        fail("Toplu belgede Öğrenci Adı Soyadı, Ders, Konu Adı, Doğru ve Yanlış ile Soru Sayısı veya Boş sütunları olmalı. "
+             "Dosyanızın düzeni farklıysa sütunları bir kez eşleştirin.")
     width, groups = len(rows[start]), {}
-    for line, cells in enumerate(rows[start + 1:], start=start + 2):
+    for index, cells in enumerate(rows[start + 1:], start=start + 1):
         if not any(cells) or cells == rows[start]:
             continue
+        line = lines[index] if lines else index + 1
         where = f"{line}. satırda"
         if any(cells[width:]):
             fail(f"{where} başlıktan fazla sütun var.")
@@ -51,7 +61,7 @@ def sheet_entries(rows):
         if len(row["student"]) > 200 or not row["student"].isprintable():
             fail(f"{where} öğrenci adı geçersiz.")
         number = row.get("number", "")
-        entry = groups.setdefault((fold(row["student"]), number), dict(
+        entry = groups.setdefault((fold(row["student"]), number, apart and line), dict(
             name=row["student"], number=number or None, where=f"{line}. satır", topics=[], seen=set()))
         topic = read_topic(row, where, row["lesson"])
         if fold(topic["topic"]) in entry["seen"]:
@@ -81,7 +91,8 @@ def pdf_entries(data):
                 fail("öğrenci adı bulunamadı. Sayfada “Adı Soyadı: …” yazmalı.")
         except HTTPException as exc:
             raise HTTPException(exc.status_code, f"{page}. sayfa: {exc.detail}") from exc
-        entries.append(dict(name=student[:200], number=None, where=f"{page}. sayfa", topics=topics))
+        number = NUMBER.search(text)
+        entries.append(dict(name=student[:200], number=number and number[1], where=f"{page}. sayfa", topics=topics))
         if title:
             titles[fold(title)] = title
         if exam_date:
@@ -91,10 +102,42 @@ def pdf_entries(data):
     return entries, next(iter(titles.values()), None), next(iter(dates), None)
 
 
-def parse_bulk(filename, data):
+def sheet(filename, data):
+    """The rows of a file whose columns can be explained."""
     kind = file_kind(filename, data)
+    if kind == "pdf":
+        fail("Sütunlar yalnız Excel ve CSV dosyalarında eşleştirilir.", 415)
     try:
-        entries, title, exam_date = pdf_entries(data) if kind == "pdf" else sheet_entries(text_rows(kind, data, MAX_BULK_ROWS))
+        return text_rows(kind, data, MAX_BULK_ROWS)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(400, "Dosya okunamadı. Dosyanın bozuk olmadığını kontrol edin.") from exc
+
+
+def tried(filename, data, plan):
+    """The rows of the file, after every result in it was read with this plan."""
+    rows = sheet(filename, data)
+    if plan.line >= len(rows):
+        fail("Başlık satırını yeniden seçin.")
+    written, lines, _ = rewritten(rows, plan)
+    if not sheet_entries(written, lines, bool(plan.lessons))[0]:
+        fail("Seçtiğiniz sütunlarla hiçbir sonuç okunamadı. Başlık satırını ve sütunları kontrol edin.")
+    return rows
+
+
+def parse_bulk(filename, data, layouts=None):
+    """(results, exam name, exam date, saved layout of the file, rows without a result)"""
+    kind, layout, empty = file_kind(filename, data), None, []
+    try:
+        if kind == "pdf":
+            entries, title, exam_date = pdf_entries(data)
+        else:
+            rows, lines = text_rows(kind, data, MAX_BULK_ROWS), None
+            layout, plan = known(rows, layouts or {})
+            if layout:
+                rows, lines, empty = rewritten(rows, plan)
+            entries, title, exam_date = sheet_entries(rows, lines, bool(layout and plan.lessons))
     except HTTPException:
         raise
     except Exception as exc:
@@ -103,37 +146,62 @@ def parse_bulk(filename, data):
         fail("Belgede öğrenci sonucu bulunamadı.")
     if len(entries) > MAX_PEOPLE:
         fail(f"Bir seferde en fazla {MAX_PEOPLE} öğrenci yükleyin.", 413)
-    return entries, title, exam_date
+    return entries, title, exam_date, layout, empty
 
 
 def name_key(name):
     return tuple(sorted(fold(name).split()))
 
 
+def school_number(written):
+    """The number the institution gave. An identity number has eleven digits and is never compared. Excel drops leading zeros."""
+    number = (written or "").strip().casefold()
+    return None if not number or re.fullmatch("[0-9]{11}", number) else number.lstrip("0") or "0"
+
+
+def fits(written, name):
+    """Whether a name, of which the document may hide some letters, can be this person's."""
+    if "*" not in written:
+        return name_key(written) == name_key(name)
+    parts, words = fold(written).split(), fold(name).split()
+    shown = [part.partition("*")[0] for part in parts]
+    return len(parts) == len(words) and all(shown) and all(map(str.startswith, words, shown))
+
+
 def lookalikes(roster):
-    """Students who share both name and class. The screen has nothing else to tell them apart by."""
+    """Students who share name, class and number. The screen has nothing else to tell them apart by."""
     groups = {}
     for student in roster:
-        label = name_key(full_name(student.first_name, student.last_name)), fold(student.class_branch or "")
+        label = name_key(full_name(student.first_name, student.last_name)), fold(student.class_branch or ""), student.student_number
         groups.setdefault(label, []).append(student.id)
     return [student for group in groups.values() if len(group) > 1 for student in group]
 
 
-def match(entries, roster):
-    """Link a result only to the single active student with the same full name.
+def match(entries, roster, numbers=True):
+    """Link a result to the student with the same number and name, or without a number to the only one with that name.
 
-    Namesakes, masked names and two results for one student are left to the user.
+    When number and name point at different people, nobody is proposed. Namesakes, hidden names and two results for one
+    student are left to the user as well. Without `numbers` the document has numbers of its own, which say nothing here.
     """
-    people = {}
+    named, numbered = {}, {}
     for student in roster:
         name = full_name(student.first_name, student.last_name)
-        people.setdefault(name_key(name), []).append(dict(id=student.id, name=name, class_branch=student.class_branch))
-    written = [name_key(entry["name"]) for entry in entries]
-    result = []
-    for index, (entry, name) in enumerate(zip(entries, written)):
-        candidates = people.get(name, [])
-        single = len(candidates) == 1 and written.count(name) == 1
-        status = "missing" if not candidates else "matched" if single else "ambiguous"
+        person = dict(id=student.id, name=name, class_branch=student.class_branch, number=student.student_number)
+        named.setdefault(name_key(name), []).append(person)
+        if number := school_number(student.student_number):
+            numbered.setdefault(number, []).append(person)
+    written = [(name_key(entry["name"]), school_number(entry.get("number")) if numbers else None) for entry in entries]
+    names, given, result = Counter(name for name, _ in written), Counter(number for _, number in written), []
+    for index, (entry, (name, number)) in enumerate(zip(entries, written)):
+        same, owners = named.get(name, []), numbered.get(number, []) if number else []
+        if owners:
+            right = [row for row in owners if fits(entry["name"], row["name"])]
+            status = "conflict" if not right else "matched" if len(right) == given[number] == 1 else "ambiguous"
+            candidates = right or [*owners, *(row for row in same if row not in owners)]
+        else:
+            other = number and any(school_number(row["number"]) for row in same)  # Registered here under another number.
+            status = "missing" if not same else "conflict" if other else "matched" if len(same) == names[name] == 1 else "ambiguous"
+            candidates = same
         result.append(dict(entry, key=index, status=status, candidates=candidates))
     return result
 
@@ -149,19 +217,27 @@ def hide(entries, indistinct, allowed):
     return [student for student in indistinct if student in allowed]
 
 
-async def read(db, actor, filename, data):
+async def explain(db, actor, filename, data, form):
+    """Save the columns of this file, but only when all of it can be read with them."""
+    rows = await run_in_threadpool(tried, filename, data, form.plan)
+    result = await keep(db, actor, rows, form)
+    await db.commit()
+    return result
+
+
+async def read(db, actor, filename, data, numbers=True):
     """Parse and match. The digest covers the file and the matches, so any change after the preview is noticed."""
     tenant = actor.tenant_id
-    entries, title, exam_date = await run_in_threadpool(parse_bulk, filename, data)
-    roster = (await db.execute(students(tenant).order_by(User.first_name, User.last_name, User.id))).all()
-    entries, indistinct = match(entries, roster), lookalikes(roster)
+    entries, title, exam_date, layout, empty = await run_in_threadpool(parse_bulk, filename, data, await saved(db, tenant))
+    roster = (await db.execute(students(tenant).add_columns(StudentProfile.student_number).order_by(User.first_name, User.last_name, User.id))).all()
+    entries, indistinct = match(entries, roster, numbers), lookalikes(roster)
     if actor.role != UserRole.MUDUR:
         indistinct = hide(entries, indistinct, set(await db.scalars(students_of(actor))))
     state = [[entry["status"], sorted(str(c["id"]) for c in entry["candidates"])] for entry in entries]
-    digest = sha256(data + json.dumps(state).encode()).hexdigest()
+    digest = sha256(data + json.dumps([state, layout and layout.plan, numbers]).encode()).hexdigest()
     rules = Rules(**(await preferences(db, tenant)).get("rules", {}))
     return dict(title=title, exam_date=exam_date, divisor=rules.divisor, digest=digest, entries=entries,
-                indistinct=indistinct), rules
+                indistinct=indistinct, layout=layout and layout.name, empty=empty, numbers=numbers), rules
 
 
 def chosen(entries, choices, indistinct):
@@ -189,7 +265,7 @@ def chosen(entries, choices, indistinct):
 
 async def save(db, actor, filename, data, form):
     tenant = actor.tenant_id
-    preview, rules = await read(db, actor, filename, data)
+    preview, rules = await read(db, actor, filename, data, form.numbers)
     if preview["digest"] != form.digest:
         raise HTTPException(409, "Dosya veya öğrenci listesi önizlemeden sonra değişti. Belgeyi yeniden okutun.")
     results = chosen(preview["entries"], form.choices, set(preview["indistinct"]))

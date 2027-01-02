@@ -38,10 +38,11 @@ from backend.app.schemas.data_request import Conclusion, OwnRequest
 from backend.app.schemas.lesson_change import HourChange
 from backend.app.schemas.staff_scope import ScopeInput
 from backend.app.schemas.call_task import CallResult
+from backend.app.schemas.exam_layout import LayoutInput
 from backend.app.schemas.study import StudyAssignment, StudySessionCreate
 from backend.app.schemas.term import TermChange
 from backend.app.schemas.timetable import DraftInput, Publish, WeeklyLesson
-from backend.app.services import account_grants, calls, candidates, data_requests, enrolment, finance_reminders, lesson_attendance, lesson_changes, second_step, staff_scope, student_import, student_papers, study_assignment, study_waits, terms, timetables
+from backend.app.services import account_grants, calls, candidates, data_requests, enrolment, exam_layouts, finance_reminders, lesson_attendance, lesson_changes, second_step, staff_scope, student_import, student_papers, study_assignment, study_waits, terms, timetables
 from backend.app.services.study_calendar import ISTANBUL, official_days
 from backend.app.tests.test_attendance_accounts import scope
 
@@ -52,7 +53,7 @@ pytestmark = [
         reason="Sentetik satır commit eder. Yalnız atılabilir yerel test veritabanında açın."),
 ]
 # Children first. Only rows of the synthetic tenant are removed.
-TABLES = ("call_notes", "call_tasks", "study_waits", "timetable_drafts", "lesson_changes", "student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
+TABLES = ("exam_layouts", "call_notes", "call_tasks", "study_waits", "timetable_drafts", "lesson_changes", "student_papers", "class_stays", "candidate_events", "candidates", "payments", "notifications", "attendance_corrections", "lesson_marks", "data_requests", "enrolment_files", "installment_reminders", "account_grants", "second_factors", "staff_scopes", "installments", "contracts", "study_session_students", "study_sessions",
           "class_schedules", "student_profiles", "classrooms", "users", "tenants")
 PEOPLE = dict(manager=UserRole.MUDUR, teacher=UserRole.OGRETMEN, teacher2=UserRole.OGRETMEN,
               coach=UserRole.OGRENCI_KOCU, pupil=UserRole.OGRENCI, classmate=UserRole.OGRENCI,
@@ -482,6 +483,24 @@ async def test_absences_at_the_same_moment_make_one_call(world):
     (key,), = await world.rows("SELECT id FROM call_tasks")
     waited, *outcomes = await world.race(lambda db: calls.result(db, manager, key, CallResult(result="reached", text="Konuşuldu")), absent(2))
     assert waited and [code for code, _ in outcomes] == [200, 200] and await world.rows(found) == [("done", 2), ("open", 1)]
+
+
+async def test_one_file_is_explained_once(world):
+    """Two people explain the same file at the same moment. One layout stays and the other person is told."""
+    manager = SimpleNamespace(**vars(person(world, "manager")), first_name="Ece", last_name="Müdür")
+    rows = [["Ad", "TYT D", "TYT Y", "TYT B"], ["Ece", "5", "1", "4"]]
+
+    def explain(name):
+        plan = dict(line=0, student=0, lessons=[dict(name="TYT", correct=1, wrong=2, blank=3)])
+
+        async def work(db):
+            await exam_layouts.keep(db, manager, rows, LayoutInput(name=name, plan=plan))
+            await db.commit()
+        return work
+
+    waited, *outcomes = await world.race(explain("Birinci"), explain("İkinci"))
+    assert waited and sorted(code for code, _ in outcomes) == [200, 409]
+    assert await world.rows("SELECT name FROM exam_layouts") == [("Birinci",)]
 
 
 async def test_a_candidate_registers_once(world):

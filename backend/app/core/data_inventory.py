@@ -73,7 +73,7 @@ INVENTORY = {
         suggestion="contract", tables=("student_papers",)),
 }
 NOT_PERSONAL = {
-    "tenants": "Kurumun kendi bilgileri", "classrooms": "Derslikler", "tenant_holidays": "Tatil günleri",
+    "tenants": "Kurumun kendi bilgileri", "classrooms": "Derslikler", "exam_layouts": "Deneme listelerinin sütun düzenleri ve düzeni kaydeden personel", "tenant_holidays": "Tatil günleri",
     "cash_counts": "Gün sonu kasa sayımları. Yalnız günün toplamlarını ve sayan personeli tutar",
     "request_counters": "Kısa süreli istek sayacı. Adresin yalnız özetini tutar, süresi dolan satır silinir",
 }

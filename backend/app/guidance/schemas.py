@@ -73,6 +73,7 @@ class BulkChoice(BaseModel):
 class BulkSave(ExamHeader):
     model_config = ConfigDict(extra="forbid")
     digest: str
+    numbers: bool = True
     choices: list[BulkChoice] = Field(min_length=1, max_length=300)
 
 
@@ -80,6 +81,7 @@ class BulkCandidate(BaseModel):
     id: UUID
     name: str
     class_branch: str | None
+    number: str | None
 
 
 class BulkEntry(BaseModel):
@@ -87,7 +89,7 @@ class BulkEntry(BaseModel):
     name: str
     number: str | None
     where: str
-    status: Literal["matched", "ambiguous", "missing"]
+    status: Literal["matched", "conflict", "ambiguous", "missing"]  # conflict: numara ve ad aynı kişiyi göstermiyor.
     candidates: list[BulkCandidate]
     topics: list[Topic]
 
@@ -98,7 +100,10 @@ class BulkPreview(BaseModel):
     divisor: int
     digest: str
     entries: list[BulkEntry]
-    indistinct: list[UUID]  # Adı ve sınıfı başka bir öğrenciyle aynı olanlar. Sonuç bağlanamaz.
+    indistinct: list[UUID]  # Adı, sınıfı ve numarası başka bir öğrenciyle aynı olanlar. Sonuç bağlanamaz.
+    layout: str | None  # Belgenin okunduğu kayıtlı düzen.
+    empty: list[str]  # Hiçbir dersi olmayan satırlar.
+    numbers: bool
 
 
 class BulkResult(BaseModel):

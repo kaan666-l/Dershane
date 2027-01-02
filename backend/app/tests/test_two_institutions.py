@@ -33,6 +33,7 @@ DAY = "2024-06-03"  # A Monday.
 LESSON_DAY = "2024-06-04"
 FREE_DAY = "2031-02-17"  # A Monday that has not come.
 NEXT_LESSON = (datetime.now(APP_TZ) + timedelta(days=8 - datetime.now(APP_TZ).weekday())).date().isoformat()  # Next Tuesday.
+LAYOUT = dict(name="Yan yana dersler", plan=dict(line=0, student=0, lessons=[dict(name="TYT", correct=1, wrong=2, blank=3)]))
 CANDIDATE = dict(first_name="Ece", last_name="Aday", phone="0555 000 11 22", source="web")
 # These answers also tell when or how often something was asked, and the public search lists every institution that chose
 # to be found. They are still searched for the other institution's ids.
@@ -150,6 +151,8 @@ class House:
         for month, correct in ((1, 9), (2, 9), (3, 1)):
             await do("MUDUR", "POST", GUIDANCE + "/exams", json=dict(student_id=student, title=f"Deneme {month}",
                      exam_date=f"2024-0{month}-01", topics=[dict(topic="Fizik", correct=correct, wrong=10 - correct, blank=0)]))
+        own["layout_id"] = (await do("MUDUR", "POST", GUIDANCE + "/exams/layouts", data=dict(payload=json.dumps(LAYOUT)),
+                                     files=dict(file=("a.csv", csv_file(["Ad", "TYT D", "TYT Y", "TYT B"], ["Deniz Ogrenci", 5, 1, 4])))))["id"]
         own["risk_id"] = (await do("MUDUR", "GET", GUIDANCE + "/risks"))[0]["id"]
         await do("OGRENCI", "POST", "/my-exams/", json=dict(title="Kendi denemem", exam_date="2024-01-01",
                  topics=[dict(topic="Fizik", correct=5, wrong=1, blank=0)]))

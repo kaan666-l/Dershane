@@ -25,6 +25,7 @@ from backend.app.models.lesson_change import LessonChange
 from backend.app.models.timetable_draft import TimetableDraft
 from backend.app.models.study_wait import StudyWait
 from backend.app.models.call_task import CallNote, CallTask
+from backend.app.models.exam_layout import ExamLayout
 from backend.app.models.student_paper import StudentPaper
 from backend.app.models.lesson_attendance import AttendanceCorrection, LessonMark
 __all__ = [

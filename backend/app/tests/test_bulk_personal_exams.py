@@ -18,8 +18,8 @@ MINE = "/my-exams"
 COLUMNS = ["Öğrenci Adı Soyadı", *HEADER]
 
 
-def person(first, last):
-    return SimpleNamespace(id=uuid4(), first_name=first, last_name=last, class_branch=None)
+def person(first, last, number=None):
+    return SimpleNamespace(id=uuid4(), first_name=first, last_name=last, class_branch=None, student_number=number)
 
 
 def refused(name, data):
@@ -30,7 +30,7 @@ def refused(name, data):
 
 @pytest.mark.parametrize("name,build", [("a.csv", csv_file), ("a.xlsx", xlsx_file)])
 def test_rows_are_grouped_by_student(name, build):
-    entries, title, day = parse_bulk(name, build(
+    entries, title, day, *_ = parse_bulk(name, build(
         ["Sınav Adı:", "TYT 3"], ["Sınav Tarihi:", "05.01.2024"], COLUMNS,
         ["Ayşe Işık", "Türkçe", "Paragraf", 10, 7, 2, 70], ["Ali Can", "Türkçe", "Paragraf", 10, 5, 5, 50],
         ["AYŞE IŞIK", "Fizik", "Optik", 4, 2, 1, 50]))

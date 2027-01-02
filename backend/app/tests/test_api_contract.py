@@ -24,7 +24,7 @@ GUIDANCE = "/api/v1/guidance"
 SETTINGS = "/tenants/me/settings"
 IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-OPERATIONS = 215
+OPERATIONS = 219
 EMPTY = {
     ("delete", "/auth/sessions"), ("delete", "/auth/sessions/{session_id}"),
     ("post", "/auth/second-step/disable"), ("delete", "/users/{user_id}/second-step"),
@@ -32,7 +32,7 @@ EMPTY = {
     ("post", "/auth/logout"), ("post", "/auth/reset-password"), ("post", "/auth/verify-email"),
     ("delete", "/availability/{record_id}"), ("delete", "/class-schedules/{lesson_id}"),
     ("put", "/class-schedules/{lesson_id}/days/{day}"), ("delete", "/class-schedules/{lesson_id}/days/{day}"),
-    ("delete", "/class-schedules/draft"), ("post", "/study-sessions/waiting"), ("delete", "/study-sessions/waiting/{wait_id}"),
+    ("delete", "/class-schedules/draft"), ("delete", GUIDANCE + "/exams/layouts/{layout_id}"), ("post", "/study-sessions/waiting"), ("delete", "/study-sessions/waiting/{wait_id}"),
     ("delete", "/holidays/{holiday_id}"), ("delete", "/holidays/teacher-leaves/{leave_id}"),
     ("delete", "/users/{user_id}"), ("patch", "/users/{user_id}/reactivate"),
     ("patch", "/users/{user_id}/parents/{parent_id}"), ("delete", "/users/{user_id}/parents/{parent_id}"),
@@ -59,12 +59,13 @@ CREATED = {("post", path) for path in (
     "/homeworks/with-attachment", "/my-exams/", "/teacher-notes/", "/teacher-notes/{note_id}/study-request", "/consents/",
     "/data-requests/", "/data-requests/mine", "/enrolments/students/{student_id}", "/users/{user_id}/login-code",
     "/candidates/", "/candidates/{candidate_id}/register",
-    FINANCE + "/contracts", FINANCE + "/cash/counts", GUIDANCE + "/exams", GUIDANCE + "/exams/bulk",
+    FINANCE + "/contracts", FINANCE + "/cash/counts", GUIDANCE + "/exams", GUIDANCE + "/exams/bulk", GUIDANCE + "/exams/layouts",
 )}
 UPLOADS = {("post", "/users/students/import"), ("post", "/users/students/import/preview"), ("put", "/tenants/me/logo"), ("post", "/my-exams/preview"),
            ("post", "/availability/upload-document/{teacher_id}"), ("post", "/homeworks/with-attachment"),
            ("put", "/homeworks/{homework_id}/attachment"), ("put", "/homeworks/submissions/{submission_id}/file"), ("put", "/papers/students/{student_id}/{kind}/file"),
-           ("post", GUIDANCE + "/exams/preview"), ("post", GUIDANCE + "/exams/bulk/preview"), ("post", GUIDANCE + "/exams/bulk")}
+           ("post", GUIDANCE + "/exams/preview"), ("post", GUIDANCE + "/exams/bulk/preview"), ("post", GUIDANCE + "/exams/bulk"),
+           ("post", GUIDANCE + "/exams/bulk/columns"), ("post", GUIDANCE + "/exams/layouts")}
 LIMITED = UPLOADS | {("get", "/"), ("get", "/auth/institutions"), ("post", "/tenants/me/test-email")} | {
     ("post", "/auth/" + name) for name in (
         "register", "login", "refresh", "forgot-password", "password-reset/verify", "reset-password",
