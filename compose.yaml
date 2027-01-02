@@ -22,6 +22,8 @@ services:
       <<: *app_keys
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL gerekli}
       FORWARDED_ALLOW_IPS: *caddy_ip
+      # Arayüz aynı adresten sunulur, başka adrese izin gerekmez. Boş değer geliştirme adreslerini de kapatır.
+      WEB_ORIGINS: ""
       # İsteğe bağlı. Tanımlanmayan değişken konteynere hiç geçmez.
       MAIL_USERNAME:
       MAIL_PASSWORD:

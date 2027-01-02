@@ -33,6 +33,7 @@ def test_only_the_proxy_is_public_and_trusted():
     assert str(ip_address(CADDY)) == SERVICES["web"]["networks"]["app"]["ipv4_address"]  # One address, no range or *.
     assert [name for name, service in SERVICES.items() if "ports" in service] == ["web"]
     assert "MIGRATION_DATABASE_URL" not in SERVICES["api"]["environment"]
+    assert SERVICES["api"]["environment"]["WEB_ORIGINS"] == ""  # Development addresses stay closed there.
 
 
 @pytest.mark.asyncio

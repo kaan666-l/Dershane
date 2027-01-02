@@ -25,13 +25,13 @@ def reset_token_digest(token: str) -> bytes:
     return sha256(("reset-token:" + token).encode()).digest()
 
 
-async def issue(db: AsyncSession, user: User, purpose: str, *, access: str = "", deadline=None):
+async def issue(db: AsyncSession, user: User, purpose: str, *, deadline=None):
     if purpose == "reset":
         code = f"{randbelow(1_000_000):06d}"
         digest = reset_code_digest(user, code)
     else:
         code = f"{user.tenant_id.hex}.{token_urlsafe(24)}"
-        digest = sha256((code + access).encode()).digest()
+        digest = sha256(code.encode()).digest()
     values = dict(t=user.tenant_id, u=user.id, purpose=purpose, version=user.session_version,
                   digest=digest, failures=0 if purpose == "reset" else None,
                   expiry=deadline or datetime.now(timezone.utc) + timedelta(minutes=15))
@@ -75,7 +75,7 @@ async def verify_reset_code(db: AsyncSession, user: User, code: str) -> str | No
     return token if updated.rowcount == 1 else None
 
 
-async def consume(db: AsyncSession, code: str, purpose: str, *, access: str = "", actor: User | None = None):
+async def consume(db: AsyncSession, code: str, purpose: str, *, actor: User | None = None):
     invalid = HTTPException(401 if purpose == "refresh" else 400, "Kod geçersiz veya süresi dolmuş.")
     try:
         tenant = UUID(hex=code.partition(".")[0])
@@ -84,7 +84,7 @@ async def consume(db: AsyncSession, code: str, purpose: str, *, access: str = ""
     if actor and actor.tenant_id != tenant:
         raise invalid
     await bind_tenant(db, tenant)
-    digest = reset_token_digest(code) if purpose == "reset" else sha256((code + access).encode()).digest()
+    digest = reset_token_digest(code) if purpose == "reset" else sha256(code.encode()).digest()
     params = dict(t=tenant, digest=digest, purpose=purpose)
     if purpose == "reset":
         # Match the user -> grant lock order used by concurrent resend/verification requests.

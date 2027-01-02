@@ -103,6 +103,34 @@ async def test_single_use_account_actions(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_page_reload_renews_with_the_cookie_alone(monkeypatch):
+    """The page forgets its access token on reload. Another site's page may not use the cookie the browser adds."""
+    async with account_fixture(monkeypatch) as (app, _, ids, password, _, _):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as api:
+            login = dict(email=email_for(ids[2]), password=password)
+            signed = await api.post("/auth/login", json=login)
+            first = api.cookies["dershane_refresh"]
+            for origin in ("https://baska.example", "http://localhost.baska.example", "http://localhost:9999", "null"):
+                refused = await api.post("/auth/refresh", headers={"Origin": origin})
+                assert refused.status_code == 403 and "access-control-allow-origin" not in refused.headers
+                preflight = await api.options("/auth/refresh", headers={
+                    "Origin": origin, "Access-Control-Request-Method": "POST"})
+                assert preflight.status_code == 400 and "access-control-allow-origin" not in preflight.headers
+            assert api.cookies["dershane_refresh"] == first  # A refused page does not use up the session.
+            for origin in ("http://localhost", "http://localhost:5173", None):
+                previous = api.cookies["dershane_refresh"]
+                renewed = await api.post("/auth/refresh", headers={"Origin": origin} if origin else {})
+                assert renewed.status_code == 200 and renewed.headers["cache-control"] == "no-store"
+                assert api.cookies["dershane_refresh"] != previous
+                token = renewed.json()["access_token"]
+                assert (await api.get("/users/me", headers={"Authorization": "Bearer " + token})).json()["id"] == ids[2]
+            assert token != signed.json()["access_token"]
+            replay = await httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost").post(
+                "/auth/refresh", headers={"Cookie": "dershane_refresh=" + first})
+            assert replay.status_code == 401
+
+
+@pytest.mark.asyncio
 async def test_reset_lockout_expiry_and_rate_limits(monkeypatch):
     async with account_fixture(monkeypatch) as (app, conn, ids, _, _, tenant):
         messages = capture_codes(monkeypatch, ids[1])

@@ -13,6 +13,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.app import database
+from backend.app.core.config import settings
 from backend.app.core.request_log import (
     HEADER, VERSION, RequestLogMiddleware, SafeErrorMiddleware, http_error, start_access_log, validation_error,
 )
@@ -120,7 +121,7 @@ class SecurityHeadersMiddleware:
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.web_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

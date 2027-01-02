@@ -26,7 +26,7 @@ from backend.app.services import finance_reminders
 from backend.app.tests.test_attendance_accounts import account_fixture
 
 SECRET = "gizli-deger-7391"
-ORIGIN = "https://okul.example"
+ORIGIN = "http://localhost:5173"  # One of the default WEB_ORIGINS.
 LOG_KEYS = {"request_id", "method", "route", "status", "ms"}
 
 

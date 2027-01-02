@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
@@ -11,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.audit import record
+from backend.app.core.config import settings
 from backend.app.core.jwt import create_access_token
 from backend.app.core.throttle import limiter, per_minute
 from backend.app.database import bind_tenant, get_db_session
@@ -148,6 +150,13 @@ def cookie_path(request: Request):
     return request.scope["path"].rpartition("/")[0] + "/refresh"
 
 
+def same_site_page(request: Request):
+    """Browsers attach the cookie by themselves. Only our own pages may use it, clients without pages send no Origin."""
+    origin = request.headers.get("origin")
+    if origin and urlsplit(origin).netloc != request.url.netloc and origin not in settings.web_origins:
+        raise HTTPException(403, "Oturum bu adresten yenilenemez.")
+
+
 async def start_session(request: Request, response: Response, db: AsyncSession, user: User, deadline: datetime):
     tenant = await db.get(Tenant, user.tenant_id)
 
@@ -158,7 +167,7 @@ async def start_session(request: Request, response: Response, db: AsyncSession, 
         session_version=user.session_version,
     )
 
-    grant = await issue(db, user, "refresh", access=access_token, deadline=deadline)
+    grant = await issue(db, user, "refresh", deadline=deadline)
     response.set_cookie("dershane_refresh", grant, path=cookie_path(request), httponly=True, samesite="strict",
                         secure=request.url.scheme == "https" or request.url.hostname not in ("localhost", "127.0.0.1"),
                         expires=deadline)
@@ -170,12 +179,11 @@ async def start_session(request: Request, response: Response, db: AsyncSession, 
     )
 
 
-@router.post("/refresh", response_model=Token, responses=errors(401, 429), dependencies=[per_minute(20)])
+# The page keeps its access token in memory only, so every page load asks here. The limit covers one shared school address.
+@router.post("/refresh", response_model=Token, responses=errors(401, 403, 429),
+             dependencies=[per_minute(120), Depends(same_site_page)])
 async def refresh(request: Request, response: Response, db: AsyncSession = Depends(get_db_session)):
-    auth = request.headers.get("authorization", "")
-    if not auth.startswith("Bearer "):
-        raise HTTPException(401, "Oturum doğrulanamadı.")
-    user, deadline = await consume(db, request.cookies.get("dershane_refresh", ""), "refresh", access=auth[7:])
+    user, deadline = await consume(db, request.cookies.get("dershane_refresh", ""), "refresh")
     return await start_session(request, response, db, user, deadline)
 
 

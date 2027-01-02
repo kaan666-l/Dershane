@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    # Arayüz API'den ayrı bir adreste açılıyorsa o adresler, virgülle. Aynı adresten sunulan kurulumda boş bırakılır.
+    WEB_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     # --- KVKK Alan-Bazlı Şifreleme (Fernet) ---
     FERNET_KEY: str
@@ -28,6 +30,10 @@ class Settings(BaseSettings):
     # --- Adım 3: Etüt/Randevu Modülü ---
     APP_TIMEZONE: str = "Europe/Istanbul"
     WEEKLY_STUDY_SESSION_LIMIT: int = 2
+
+    @property
+    def web_origins(self) -> list[str]:
+        return [origin.strip().rstrip("/") for origin in self.WEB_ORIGINS.split(",") if origin.strip()]
 
 
 @lru_cache

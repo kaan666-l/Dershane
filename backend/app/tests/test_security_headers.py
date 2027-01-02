@@ -65,9 +65,10 @@ async def test_api_and_error_answers(api):
 
 @pytest.mark.asyncio
 async def test_options_answers(api):
-    origin = {"Origin": "https://okul.example"}
+    origin = {"Origin": "http://localhost:5173"}
     check(await api.options("/users/me", headers=origin | {"Access-Control-Request-Method": "GET"}), 200)
     check(await api.options("/users/me", headers=origin | {"Access-Control-Request-Method": "GIZLI"}), 400)
+    check(await api.options("/users/me", headers={"Origin": "https://baska.example", "Access-Control-Request-Method": "GET"}), 400)
     check(await api.options("/users/me"), 405)
 
 

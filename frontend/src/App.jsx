@@ -1,6 +1,6 @@
-import api, { API_BASE } from './services/api';
+import api, { API_BASE, authFetch, session } from './services/api';
 import { getChildren, getSchedule, getTodayLessons } from './services/studySessionService';
-import { lazy, useState, useEffect, useRef } from 'react';
+import { lazy, useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { ClipboardCheck, Sun, Moon, LogIn, MessageSquareText, Plus, Eye, TriangleAlert } from 'lucide-react';
 import Badge from './components/Badge';
 import Button from './components/Button';
@@ -16,6 +16,7 @@ import InstitutionSearch from './pages/InstitutionSearch';
 import { today } from './services/calendarLayout';
 import { linksFor } from './services/navigation';
 import { plainReason, reasonOf } from './services/schoolLanguage';
+import { readToken } from './services/session';
 
 // Sayfalar ilk açıldıklarında indirilir. Giriş ekranı ve menü ilk yüklemede hazırdır.
 const AttendanceHistory = lazy(() => import('./pages/AttendanceHistory'));
@@ -38,18 +39,6 @@ const StudyAttendance = lazy(() => import('./pages/StudyAttendance'));
 const StudyCalendar = lazy(() => import('./pages/StudyCalendar'));
 const TeacherNotes = lazy(() => import('./pages/TeacherNotes'));
 const Weekly = lazy(() => import('./pages/Weekly'));
-
-const authFetch = (url, options = {}) => {
-  const token = localStorage.getItem('access_token');
-  return fetch(url, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers || {}),
-    },
-  });
-};
 
 const roleNames = {
   MUDUR: 'müdür', OGRETMEN: 'öğretmen', OGRENCI: 'öğrenci', VELI: 'veli',
@@ -87,93 +76,57 @@ function showErrors(form, setErrors, errors) {
   setTimeout(() => form.elements[Object.keys(errors)[0]]?.focus());
 }
 
+const accountOf = user => user ? user.tenant_id + ':' + user.id : null;
+
 export default function App() {
-  const [token, setToken] = useState(() => localStorage.getItem('access_token'));
-  const [me, setMe] = useState(null);
+  const { token, active } = useSyncExternalStore(session.subscribe, session.state);
+  const [loaded, setLoaded] = useState(null);
   const [error, setError] = useState('');
   const [toast, setToast] = useState(null);
-
-  function changeAccount(next) {
-    setMe(null);
-    setError('');
-    setToast(null);
-    if (next) localStorage.setItem('access_token', next);
-    else localStorage.removeItem('access_token');
-    setToken(next);
-  }
+  // Hesap yalnız elde tutulan anahtar ona aitse gösterilir. Çıkış ve hesap değişiminde eski bilgi aynı anda kalkar.
+  const me = loaded && token && readToken(token).account === accountOf(loaded) ? loaded : null;
 
   useEffect(() => {
-    function syncAccount(event) {
-      if (event.key !== 'access_token' && event.key !== null) return;
-      const next = localStorage.getItem('access_token');
-      if (next === token) return;
-      setMe(null);
-      setError('');
-      setToast(null);
-      setToken(next);
-    }
-    window.addEventListener('storage', syncAccount);
-    return () => window.removeEventListener('storage', syncAccount);
-  }, [token]);
+    const finish = () => session.finish().catch(() => {}); // Bağlantı yoksa işaret kalır, sonra yeniden denenir.
+    finish();
+    window.addEventListener('online', finish);
+    return () => window.removeEventListener('online', finish);
+  }, []);
 
   useEffect(() => {
-    if (!token) return;
-    let controller;
-    let timer;
-    let renewing = false;
+    if (!active) return;
     let disposed = false;
-    const renew = async () => {
-      if (renewing || localStorage.getItem('access_token') !== token) return;
-      renewing = true;
-      try {
-        const res = await authFetch(`${API_BASE}/auth/refresh`, { method: 'POST', credentials: 'include' });
-        const data = res.ok && await res.json();
-        if (!disposed && data.access_token && localStorage.getItem('access_token') === token) {
-          localStorage.setItem('access_token', data.access_token);
-          setToken(data.access_token);
-          return;
-        }
-      } catch {
-        if (!disposed) setError('Oturum yenilenemedi. Bağlantınızı kontrol edin.');
-      } finally {
-        renewing = false;
-      }
-      if (!disposed) verify();
-    };
+    let controller;
+    const renew = () => session.renew().catch(() => {
+      if (!disposed) setError('Oturum yenilenemedi. Bağlantınızı kontrol edin.');
+    });
+    if (!token) {
+      setError('');
+      renew();
+      return () => { disposed = true; };
+    }
     const verify = () => {
-      if (renewing) return;
       controller?.abort();
       const request = new AbortController();
       controller = request;
-      return authFetch(`${API_BASE}/users/me`, { signal: request.signal, cache: 'no-store' })
+      authFetch(`${API_BASE}/users/me`, { signal: request.signal, cache: 'no-store' })
         .then(async res => {
-          if (request.signal.aborted || localStorage.getItem('access_token') !== token) return;
-          if ([401, 403].includes(res.status)) return changeAccount(null);
+          if (request.signal.aborted) return;
+          if (res.status === 403) return session.close();
           if (!res.ok) throw new Error();
           const account = await res.json();
           if (!account.id || !account.tenant_id || !Object.hasOwn(roleNames, account.role)) throw new Error();
-          if (!request.signal.aborted && localStorage.getItem('access_token') === token) {
-            setMe(account);
-            setError('');
-          }
+          if (request.signal.aborted) return;
+          setLoaded(account);
+          setError('');
         })
         .catch(() => {
           if (!request.signal.aborted) setError('Hesap bilgileri yüklenemedi.');
         });
     };
-    let delay;
-    try {
-      const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-      delay = JSON.parse(atob(payload)).exp * 1000 - Date.now() - 30000;
-    } catch {
-      return changeAccount(null);
-    }
-    if (!Number.isFinite(delay)) return changeAccount(null);
-    if (delay <= 0) timer = setTimeout(renew, 0);
-    else {
-      verify();
-      timer = setTimeout(renew, delay);
-    }
+    verify();
+    // Cihazın saati ileriyse yeni anahtar da süresi dolmuş görünür, alt sınır art arda yenilemeyi önler.
+    const timer = setTimeout(renew, Math.max(readToken(token).expires - Date.now() - 30000, 60000));
     window.addEventListener('focus', verify);
     return () => {
       disposed = true;
@@ -181,25 +134,25 @@ export default function App() {
       controller?.abort();
       window.removeEventListener('focus', verify);
     };
-  }, [token]);
+  }, [token, active]);
 
-  if (token && !me) return (
+  if (active && !me) return (
     <main className="p-8 text-center">
       {error || 'Oturum doğrulanıyor…'}
       {error && <div className="mt-4 space-x-4">
         <button onClick={() => window.location.reload()}>Tekrar dene</button>
-        <button onClick={() => changeAccount(null)}>Çıkış yap</button>
+        <button onClick={() => session.close({ unfinished: true })}>Çıkış yap</button>
       </div>}
     </main>
   );
-  return <Panel updateMe={setMe} key={me ? `${me.tenant_id}:${me.id}:${me.role}` : 'login'} me={me} changeAccount={changeAccount}
-    toast={toast} setToast={setToast} />;
+  return <Panel updateMe={setLoaded} key={me ? `${accountOf(me)}:${me.role}` : 'login'} me={me}
+    toast={toast?.owner === accountOf(me) ? toast : null} setToast={setToast} />;
 }
 
-function Panel({ me, changeAccount, updateMe, toast, setToast }) {
+function Panel({ me, updateMe, toast, setToast }) {
   const unsaved = useRef(false);
   const leaving = useRef(false);
-  const notify = (text, error = false) => setToast({ text, error });
+  const notify = (text, error = false, owner = accountOf(me)) => setToast({ text, error, owner });
   const [confirming, setConfirming] = useState(null);
   const [loginError, setLoginError] = useState('');
   const [darkMode, setDarkMode] = useState(() => {
@@ -480,8 +433,7 @@ function Panel({ me, changeAccount, updateMe, toast, setToast }) {
         }
         setStaffError(failed ? 'Personel listesinin tamamı alınamadı. Sayfayı yenileyin.' : '');
       })
-      .catch((err) => {
-        console.log('Personel/diğer roller çekilemedi, mevcut liste korunuyor:', err);
+      .catch(() => {
         setStaffError('Personel listesi alınamadı. Sayfayı yenileyin.');
       })
       .finally(() => setStaffLoading(false));
@@ -510,28 +462,32 @@ function Panel({ me, changeAccount, updateMe, toast, setToast }) {
     setLoginError('');
     setSigningIn(true);
     try {
-      const response = await fetch(`${API_BASE}/auth/login`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          email,
-          password,
-          subdomain: subdomain.trim() || undefined,
-        }),
-      });
+      await session.open(async () => {
+        const response = await fetch(`${API_BASE}/auth/login`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            email,
+            password,
+            subdomain: subdomain.trim() || undefined,
+          }),
+          signal: AbortSignal.timeout(20000),
+        });
 
-      if (response.ok) {
-        const data = await response.json();
-        if (!data.access_token) throw new Error('Oturum açılamadı.');
-        if (!localStorage.getItem('access_token')) changeAccount(data.access_token);
-      } else {
+        if (response.ok) {
+          const data = await response.json();
+          if (!data.access_token) throw new Error('Oturum açılamadı.');
+          setToast(null);
+          return data.access_token;
+        }
         const errData = await response.json().catch(() => ({}));
         setLoginError(plainReason(errData.detail, response.status,
           response.status === 401 ? 'E-posta veya şifre hatalı.' : 'Giriş yapılamadı. Bilgileri kontrol edip biraz sonra tekrar deneyin.'));
-      }
+        return null;
+      });
     } catch (err) {
       console.error('Login bağlantı hatası:', err);
       setLoginError('Giriş yapılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.');
@@ -799,7 +755,6 @@ function Panel({ me, changeAccount, updateMe, toast, setToast }) {
   const handleLogout = async () => {
     if (leaving.current) return;
     leaving.current = true;
-    const current = localStorage.getItem('access_token');
     let failed = false;
     try {
       await api.post('/auth/logout', null, { withCredentials: true, timeout: 8000 });
@@ -808,11 +763,11 @@ function Panel({ me, changeAccount, updateMe, toast, setToast }) {
     }
     leaving.current = false;
     sessionStorage.removeItem(`studyTab:${scope}`);
-    const signedOut = localStorage.getItem('access_token') === current;
-    if (signedOut) changeAccount(null);
-    // Hesap değişimi eski bildirimi siler, bu yüzden uyarı sonra verilir ve giriş ekranında görünür.
-    if (failed) notify(signedOut ? 'Diğer cihazlardaki oturumlar kapatılamadı. Yalnızca bu cihazdan çıkıldı.'
-      : 'Oturumlar kapatılamadı. Tekrar deneyin.', true);
+    // Bu sırada başka sekmede başka hesap açıldıysa o oturuma dokunulmaz.
+    const signedOut = readToken(session.state().token).account === scope;
+    if (signedOut) session.close({ unfinished: failed });
+    if (failed) notify(signedOut ? 'Bu cihazdan çıkıldı. Bağlantı kurulunca oturumunuz sunucuda da kapatılacak.'
+      : 'Oturumlar kapatılamadı. Tekrar deneyin.', true, signedOut ? null : undefined);
   };
 
   const askToLeave = (children, onDone) => setConfirming({
