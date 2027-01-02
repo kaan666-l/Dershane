@@ -13,10 +13,12 @@ from ..models import User, UserRole
 from ..models.classroom import Classroom
 from ..models.etut import ClassSchedule as Lesson, StudySession, StudySessionStatus, StudySessionStudent
 from ..models.user import StudentProfile
+from ..schemas.responses import errors
+from ..services import planning
 from ..services.attendance import member_join, participant_id
 from .parent import require_child
 
-router = APIRouter(prefix="/class-schedules", tags=["Class schedules"])
+router = APIRouter(prefix="/class-schedules", tags=["Class schedules"], responses=errors(401, 403))
 staff = require_roles([UserRole.MUDUR, UserRole.OGRETMEN])
 
 
@@ -37,7 +39,17 @@ class LessonInput(BaseModel):
         return value
 
 
-@router.get("/")
+class LessonOut(LessonInput):
+    id: UUID
+    classroom: str
+    teacher: str
+
+
+class CreatedLesson(BaseModel):
+    id: UUID
+
+
+@router.get("/", response_model=list[LessonOut], responses=errors(422))
 async def lessons(
     classroom_id: UUID | None = None, student_id: UUID | None = None,
     actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI, UserRole.VELI])),
@@ -74,7 +86,23 @@ async def lessons(
             for lesson, name, first, last in rows]
 
 
-@router.post("/", status_code=201)
+class TodayLesson(BaseModel):
+    id: UUID
+    subject: str
+    classroom: str
+    start_datetime: datetime
+    end_datetime: datetime
+    blocked: str | None
+
+
+@router.get("/today", response_model=list[TodayLesson])
+async def today_lessons(actor: User = Depends(require_roles([UserRole.OGRETMEN])),
+                        db: AsyncSession = Depends(get_db_session)):
+    """Öğretmenin yalnız kendi bugünkü sınıf dersleri."""
+    return await planning.own_lessons(db, actor)
+
+
+@router.post("/", response_model=CreatedLesson, status_code=201, responses=errors(404, 409, 422))
 async def add_lesson(data: LessonInput, actor: User = Depends(staff), db: AsyncSession = Depends(get_db_session)):
     if actor.role == UserRole.OGRETMEN and data.teacher_id != actor.id:
         raise HTTPException(403, "Yalnızca kendi dersinizi ekleyebilirsiniz.")
@@ -114,7 +142,7 @@ async def add_lesson(data: LessonInput, actor: User = Depends(staff), db: AsyncS
     return {"id": lesson.id}
 
 
-@router.delete("/{lesson_id}", status_code=204)
+@router.delete("/{lesson_id}", status_code=204, responses=errors(404))
 async def remove_lesson(lesson_id: UUID, actor: User = Depends(staff), db: AsyncSession = Depends(get_db_session)):
     query = select(Lesson).where(Lesson.id == lesson_id, Lesson.tenant_id == actor.tenant_id)
     if actor.role == UserRole.OGRETMEN:

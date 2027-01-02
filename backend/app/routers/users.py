@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.audit import AuditLog, NOTICE, NOTICE_VERSION, record
 from ..core.config import APP_TZ
 from ..schemas.institution import current_policy
+from ..schemas.responses import CSV, Message, Timestamp, XLSX, download as file_docs, errors
 from ..services.institution import logo_key
 from ..database import get_db_session
 from ..dependencies import CurrentUser, require_roles
@@ -31,8 +32,9 @@ from ..models.classroom import Classroom
 from ..models import Tenant, User, UserRole, StudentParent, StudentProfile, TeacherProfile
 from ..security import get_password_hash
 from ..services.student_files import MAX_BYTES, export_students, parse_students
+from ..services.user_directory import enrich_user_response, list_directory
 
-router = APIRouter(prefix="/users", tags=["users"])
+router = APIRouter(prefix="/users", tags=["users"], responses=errors(401, 403))
 
 
 class UserOut(BaseModel):
@@ -97,48 +99,12 @@ class FCMTokenUpdate(BaseModel):
     fcm_token: str
 
 
-async def enrich_user_response(user: User, db: AsyncSession) -> dict:
-    """Kullanıcı objesine rolüne göre profil bilgilerini (branch, grade_level vb.) ekler."""
-    user_dict = {
-        "id": user.id,
-        "tenant_id": user.tenant_id,
-        "first_name": user.first_name,
-        "last_name": user.last_name,
-        "email": user.email,
-        "phone": user.phone,
-        "role": user.role,
-        "is_active": user.is_active,
-        "branch": None,
-        "grade_level": None,
-    }
+class FCMTokenSaved(Message):
+    fcm_token: str
 
-    if user.role == UserRole.OGRETMEN:
-        result = await db.execute(
-            select(TeacherProfile).where(
-                TeacherProfile.user_id == user.id, TeacherProfile.tenant_id == user.tenant_id,
-                TeacherProfile.is_deleted.is_(False),
-            )
-        )
-        profile = result.scalar_one_or_none()
-        if profile:
-            user_dict["branch"] = profile.branch
 
-    elif user.role == UserRole.OGRENCI:
-        result = await db.execute(
-            select(StudentProfile).where(
-                StudentProfile.user_id == user.id, StudentProfile.tenant_id == user.tenant_id,
-                StudentProfile.is_deleted.is_(False),
-            )
-        )
-        profile = result.scalar_one_or_none()
-        if profile:
-            user_dict["class_branch"] = profile.class_branch
-            user_dict["classroom_id"] = profile.classroom_id
-            grade = (profile.class_branch or "").split("-")[0].strip()
-            if grade.isdecimal():
-                user_dict["grade_level"] = int(grade)
-
-    return user_dict
+class ImportResult(BaseModel):
+    created: int
 
 
 @router.get("/", response_model=List[UserOut])
@@ -150,31 +116,10 @@ async def list_users(
     """
     Kurumdaki aktif kullanıcıları listeler. İsteğe bağlı rol (role) ile filtreleme yapılabilir.
     """
-    stmt = select(User).where(
-        User.tenant_id == current_user.tenant_id,
-        User.is_deleted == False
-    )
-
-    if current_user.role == UserRole.REHBERLIKCI:
-        if role not in (None, UserRole.OGRENCI):
-            raise HTTPException(403, "Yalnız öğrenci listesine erişebilirsiniz.")
-        role = UserRole.OGRENCI
-        stmt = stmt.where(User.is_active.is_(True))
-    if role:
-        stmt = stmt.where(User.role == role)
-
-    result = await db.execute(stmt)
-    users = result.scalars().all()
-
-    response_list = []
-    for u in users:
-        enriched = await enrich_user_response(u, db)
-        response_list.append(enriched)
-
-    return response_list
+    return await list_directory(db, current_user, role)
 
 
-@router.get("/students/export")
+@router.get("/students/export", response_class=Response, responses=file_docs(CSV, XLSX))
 async def download_students(
     extension: Literal["csv", "xlsx"], template: bool = False,
     user: User = Depends(require_roles([UserRole.MUDUR])), db: AsyncSession = Depends(get_db_session),
@@ -191,7 +136,8 @@ async def download_students(
     return await run_in_threadpool(export_students, rows, extension)
 
 
-@router.post("/students/import", status_code=201)
+@router.post("/students/import", response_model=ImportResult, status_code=201,
+             responses=errors(400, 409, 413, 415, 422))
 async def upload_students(
     file: UploadFile, user: User = Depends(require_roles([UserRole.MUDUR])),
     db: AsyncSession = Depends(get_db_session),
@@ -245,7 +191,18 @@ class PrivacyChoice(BaseModel):
     version: str
 
 
-@router.get("/me/privacy")
+class PrivacyState(BaseModel):
+    """The notice in force and the user's own choice for exactly this version."""
+    notice: str
+    label: str
+    effective: date | None
+    retention: str
+    version: str
+    accepted: bool
+    changed_at: Timestamp | None
+
+
+@router.get("/me/privacy", response_model=PrivacyState)
 async def privacy(user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
     tenant = await db.get(Tenant, user.tenant_id)
     policy = current_policy(tenant.preferences) or {
@@ -260,7 +217,7 @@ async def privacy(user: CurrentUser, db: AsyncSession = Depends(get_db_session))
             "changed_at": last.created_at if last else None}
 
 
-@router.post("/me/privacy")
+@router.post("/me/privacy", response_model=PrivacyState, responses=errors(409))
 async def set_privacy(choice: PrivacyChoice, user: CurrentUser, db: AsyncSession = Depends(get_db_session)):
     await db.scalar(select(Tenant.id).where(Tenant.id == user.tenant_id).with_for_update(read=True))
     await db.scalar(select(User.id).where(User.tenant_id == user.tenant_id, User.id == user.id).with_for_update())
@@ -285,7 +242,9 @@ def audit_title(path):
         ("/auth/login", "Hesaba giriş"), ("reset-password", "Şifre yenileme"),
         ("students/export", "Öğrenci listesini indirme"), ("students/import", "Öğrenci listesi yükleme"),
         ("reactivate", "Hesabı yeniden açma"), ("manual-pay", "Taksit tahsilatı"),
-        ("/cancel", "Etüt iptali"), ("/approve", "Etüt onayı"), ("/assign", "Etüt atama"),
+        ("teacher-notes", "Öğretmen notu"), ("my-exams", "Kişisel deneme"), ("/exams/bulk", "Toplu deneme belgesi"),
+        ("/cancel", "Etüt iptali"), ("/approve", "Etüt onayı"), ("/assign", "Etüt atama"), ("/move", "Etüt saati değişikliği"),
+        ("/exams/preview", "Deneme belgesi önizleme"),
         ("submissions", "Ödev teslimi"), ("/exams", "Deneme sınavı"), ("risks", "Başarı uyarısı"),
         ("privacy", "Aydınlatma metni"), ("role", "Kullanıcı rolü"), ("link-parent", "Veli bağlantısı"),
         ("/users/{user_id}", "Hesabı pasifleştirme"), ("users", "Kullanıcı"), ("attendance", "Yoklama"), ("study-sessions", "Etüt"),
@@ -299,7 +258,21 @@ def audit_title(path):
     return "Kurum işlemi"
 
 
-@router.get("/audit")
+class AuditEntry(BaseModel):
+    action: str
+    path: str
+    created_at: Timestamp
+    version: str | None
+    first_name: str
+    last_name: str
+    role: str
+    label: str
+    method: str
+    role_name: str
+
+
+# JSON by default, a CSV file with download=true.
+@router.get("/audit", response_model=list[AuditEntry], responses=file_docs(CSV))
 async def history(
     day: date | None = None, method: str = "", role: str = "", person: str = "", download: bool = False,
     user: User = Depends(require_roles([UserRole.MUDUR])),
@@ -338,7 +311,7 @@ async def history(
                     headers={"Content-Disposition": "attachment; filename=islemler.csv"})
 
 
-@router.patch("/me/fcm-token")
+@router.patch("/me/fcm-token", response_model=FCMTokenSaved)
 async def update_fcm_token(
     payload: FCMTokenUpdate,
     current_user: CurrentUser,
@@ -355,7 +328,7 @@ async def update_fcm_token(
     return {"message": "FCM Token başarıyla güncellendi.", "fcm_token": payload.fcm_token}
 
 
-@router.post("/", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=UserOut, status_code=status.HTTP_201_CREATED, responses=errors(400, 404))
 async def create_user(
     user_in: UserCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
@@ -426,7 +399,7 @@ async def create_user(
     return enriched
 
 
-@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT, responses=errors(404, 409))
 async def deactivate_student(
     user_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
@@ -437,7 +410,7 @@ async def deactivate_student(
     await set_student_active(db, current_user.tenant_id, user_id, False)
 
 
-@router.patch("/{user_id}/reactivate", status_code=status.HTTP_204_NO_CONTENT)
+@router.patch("/{user_id}/reactivate", status_code=status.HTTP_204_NO_CONTENT, responses=errors(404, 409))
 async def reactivate_student(
     user_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
@@ -462,7 +435,7 @@ async def set_student_active(db: AsyncSession, tenant_id: uuid.UUID, user_id: uu
         await db.commit()
 
 
-@router.patch("/{user_id}/role", response_model=UserOut)
+@router.patch("/{user_id}/role", response_model=UserOut, responses=errors(404))
 async def update_user_role(
     user_id: uuid.UUID,
     payload: UserRoleUpdate,
@@ -514,7 +487,7 @@ async def update_user_role(
     return await enrich_user_response(target_user, db)
 
 
-@router.post("/link-parent", status_code=status.HTTP_201_CREATED)
+@router.post("/link-parent", response_model=Message, status_code=status.HTTP_201_CREATED, responses=errors(400, 404))
 async def link_parent_to_student(
     request: StudentParentLinkRequest,
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.REHBERLIKCI])),

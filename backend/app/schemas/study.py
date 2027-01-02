@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
-from typing import Optional
+from datetime import date, datetime
+from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from backend.app.models.etut import StudySessionStatus
 from .attendance import Mark
+from .institution import Hours
+from .responses import Timestamp
 
 
 class StudySessionCreate(BaseModel):
@@ -46,6 +48,27 @@ class StudySessionCreate(BaseModel):
                 "(başlangıç ve bitiş aynı takvim günü içinde olmalıdır)."
             )
         return self
+
+
+class StudyMove(BaseModel):
+    """New time for an upcoming session. Without an end the current duration is kept."""
+    model_config = ConfigDict(extra="forbid")
+
+    expected_start: AwareDatetime
+    start_datetime: AwareDatetime
+    end_datetime: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.end_datetime and self.end_datetime <= self.start_datetime:
+            raise ValueError("Bitiş başlangıçtan sonra olmalı.")
+        return self
+
+
+class MoveCheck(BaseModel):
+    """Preview answer. The reason never names people or other sessions."""
+    available: bool
+    reason: str | None
 
 
 class StudySessionOut(BaseModel):
@@ -111,3 +134,112 @@ class StudyAssignment(StudySessionCreate):
         if self.student_ids and len(set(self.student_ids)) != len(self.student_ids):
             raise ValueError("Aynı öğrenci iki kez seçilemez.")
         return self
+
+
+class AssignedSession(BaseModel):
+    id: uuid.UUID
+    student_count: int
+
+
+class PersonName(BaseModel):
+    id: uuid.UUID
+    first_name: str
+    last_name: str
+
+
+class AssignableStudent(PersonName):
+    classroom_id: uuid.UUID | None
+    class_branch: str | None
+
+
+class RoomOption(BaseModel):
+    id: uuid.UUID
+    name: str
+    capacity: int
+
+
+class AssignmentOptions(BaseModel):
+    teachers: list[PersonName]
+    students: list[AssignableStudent]
+    rooms: list[RoomOption]
+
+
+class PendingSession(BaseModel):
+    """A student request that waits for a coach."""
+    id: uuid.UUID
+    subject: str
+    start_datetime: Timestamp
+    end_datetime: Timestamp
+    student: str
+    teacher: str
+
+
+class ScheduledSession(BaseModel):
+    id: uuid.UUID
+    is_coaching: bool
+    subject: str
+    notes: str | None
+    start_datetime: Timestamp
+    end_datetime: Timestamp
+    classroom_name: str | None
+
+
+class OpeningSlot(BaseModel):
+    """Free interval in local HH:MM time."""
+    day: date
+    start: str
+    end: str
+
+
+class CalendarStudent(BaseModel):
+    id: uuid.UUID
+    name: str
+    class_branch: str | None
+
+
+class CalendarItem(BaseModel):
+    """One lesson date or one session. A lesson id also carries its date."""
+    day: date
+    start: str
+    end: str
+    start_datetime: Timestamp
+    end_datetime: Timestamp
+    subject: str
+    teacher_id: uuid.UUID
+    teacher: str
+    branch: str | None
+    room_id: uuid.UUID | None
+    room: str | None
+    capacity: int | None
+    blocked: str | None
+    id: str
+    kind: Literal["lesson", "session"]
+    state: Literal["lesson", "pending", "confirmed", "completed"]
+    topic: str | None
+    coaching: bool
+    movable: bool
+    students: list[CalendarStudent]
+    people: int
+    class_ids: list[uuid.UUID]
+
+
+class CalendarTeacher(BaseModel):
+    id: uuid.UUID
+    name: str
+    branch: str | None
+    coach: bool
+    has_hours: bool
+
+
+class CalendarNote(BaseModel):
+    day: date
+    text: str
+
+
+class CalendarView(BaseModel):
+    items: list[CalendarItem]
+    teachers: list[CalendarTeacher]
+    rooms: list[RoomOption]
+    notes: list[CalendarNote]
+    has_lessons: bool
+    hours: Hours | None

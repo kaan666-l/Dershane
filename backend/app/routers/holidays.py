@@ -18,9 +18,10 @@ from backend.app.database import get_db_session
 from backend.app.dependencies import require_roles
 from backend.app.models import User, UserRole
 from backend.app.models.holiday import TenantHoliday, TeacherLeave
+from ..schemas.responses import Message, Timestamp, errors
 from ..services.study_calendar import check_teacher, retire
 
-router = APIRouter(prefix="/holidays", tags=["Holidays & Leaves"])
+router = APIRouter(prefix="/holidays", tags=["Holidays & Leaves"], responses=errors(401, 403))
 
 
 class TenantHolidayCreate(BaseModel):
@@ -35,7 +36,31 @@ class TeacherLeaveCreate(BaseModel):
     end_datetime: AwareDatetime
 
 
-@router.post("/", status_code=status.HTTP_201_CREATED)
+class HolidayCreated(Message):
+    holiday_name: str
+
+
+class ClosedInterval(BaseModel):
+    id: uuid.UUID
+    start_datetime: Timestamp
+    end_datetime: Timestamp
+
+
+class HolidayEntry(ClosedInterval):
+    name: str
+
+
+class LeaveEntry(ClosedInterval):
+    teacher_id: uuid.UUID
+    reason: str | None
+
+
+class CalendarEntries(BaseModel):
+    holidays: list[HolidayEntry]
+    leaves: list[LeaveEntry]
+
+
+@router.post("/", response_model=HolidayCreated, status_code=status.HTTP_201_CREATED, responses=errors(400))
 async def create_tenant_holiday(
     payload: TenantHolidayCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
@@ -56,7 +81,7 @@ async def create_tenant_holiday(
     return {"message": "Kurum tatili başarıyla eklendi.", "holiday_name": holiday.name}
 
 
-@router.post("/teacher-leaves", status_code=status.HTTP_201_CREATED)
+@router.post("/teacher-leaves", response_model=Message, status_code=status.HTTP_201_CREATED, responses=errors(400, 404))
 async def create_teacher_leave(
     payload: TeacherLeaveCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
@@ -79,7 +104,7 @@ async def create_teacher_leave(
     return {"message": "Öğretmen izin kaydı başarıyla oluşturuldu."}
 
 
-@router.get("/")
+@router.get("/", response_model=CalendarEntries)
 async def calendar_entries(actor: User = Depends(require_roles([UserRole.MUDUR])),
                            db: AsyncSession = Depends(get_db_session)):
     result = {}
@@ -94,13 +119,13 @@ async def calendar_entries(actor: User = Depends(require_roles([UserRole.MUDUR])
     return result
 
 
-@router.delete("/{holiday_id}", status_code=204)
+@router.delete("/{holiday_id}", status_code=204, responses=errors(404))
 async def remove_holiday(holiday_id: uuid.UUID, actor: User = Depends(require_roles([UserRole.MUDUR])),
                          db: AsyncSession = Depends(get_db_session)):
     await retire(db, TenantHoliday, actor.tenant_id, holiday_id)
 
 
-@router.delete("/teacher-leaves/{leave_id}", status_code=204)
+@router.delete("/teacher-leaves/{leave_id}", status_code=204, responses=errors(404))
 async def remove_leave(leave_id: uuid.UUID, actor: User = Depends(require_roles([UserRole.MUDUR])),
                        db: AsyncSession = Depends(get_db_session)):
     await retire(db, TeacherLeave, actor.tenant_id, leave_id)

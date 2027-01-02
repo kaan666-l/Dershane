@@ -13,29 +13,29 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
-from typing import Optional
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, status
-from sqlalchemy import and_, select
-from sqlalchemy.orm import aliased
-from sqlalchemy.exc import IntegrityError
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db_session
 from ..dependencies import require_roles
 from ..models import User, UserRole, StudentParent
 from ..models.etut import StudySession, StudySessionStatus, StudySessionStudent
+from ..schemas.responses import errors
 from ..schemas.study import (
-    AttendanceHistoryItem, AttendanceReportOut, AttendanceUpdate, StudyAssignment, StudySessionCreate, StudySessionOut,
+    AssignedSession, AssignmentOptions, AttendanceHistoryItem, AttendanceReportOut, AttendanceUpdate, CalendarView,
+    MoveCheck, PendingSession, ScheduledSession, StudyAssignment, StudyMove, StudySessionCreate, StudySessionOut,
 )
 
-from ..services import attendance, study_assignment
+from ..services import attendance, planning, study_assignment
 from ..services.study_calendar import require_available
 from ..schemas.attendance import AttendanceInput, AttendanceItem, AttendanceRow
 from ..services.notification_service import create_notification
 from ..schemas.institution import Rules, preferences
 from ..models.notification import NotificationType
-router = APIRouter(prefix="/study-sessions", tags=["Study Sessions"])
+router = APIRouter(prefix="/study-sessions", tags=["Study Sessions"], responses=errors(401, 403))
 
 TURKEY_TZ = ZoneInfo("Europe/Istanbul")
 
@@ -52,86 +52,58 @@ async def commit_session(db: AsyncSession, session: StudySession, tenant_id: uui
     return response
 
 
-@router.post("/book", response_model=StudySessionOut, status_code=status.HTTP_201_CREATED)
+@router.post("/book", response_model=StudySessionOut, status_code=status.HTTP_201_CREATED,
+             responses=errors(400, 404, 409, 422))
 async def book_study_session(
     payload: StudySessionCreate,
     current_user: User = Depends(require_roles([UserRole.OGRENCI])),
     db: AsyncSession = Depends(get_db_session),
 ) -> StudySessionOut:
-    tenant_id = current_user.tenant_id
-    student_id = current_user.id
-    teacher_id = payload.teacher_id
-
-    if payload.start_datetime <= datetime.now(timezone.utc):
-        raise HTTPException(400, "Geçmiş bir tarihe/saate randevu alınamaz.")
-    await study_assignment.validate_slot(db, tenant_id, payload, [student_id])
-
-    new_session = StudySession(
-        tenant_id=tenant_id,
-        teacher_id=teacher_id,
-        student_id=student_id,
-        classroom_id=payload.classroom_id,  # Derslik ID eklendi (Opsiyonel)
-        subject=payload.subject,
-        notes=payload.notes,  
-        start_datetime=payload.start_datetime,
-        end_datetime=payload.end_datetime,
-        status=StudySessionStatus.PENDING,
-    )
-    
-    db.add(new_session)
-    
-    try:
-        await db.flush()
-    except IntegrityError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Bu zaman aralığı doldu. Lütfen farklı bir saat deneyin.") from exc
-
-    # Kurumdaki aktif koçları bulup bildirim atıyoruz
-    coaches = (
-        await db.execute(
-            select(User.id).where(
-                User.tenant_id == tenant_id,
-                User.role == UserRole.OGRENCI_KOCU,
-                User.is_active.is_(True)
-            )
-        )
-    ).scalars().all()
-
-    for coach_id in coaches:
-        await create_notification(
-            db=db,
-            tenant_id=tenant_id,
-            user_id=coach_id,
-            title="Onay Bekleyen Yeni Etüt",
-            message="Bir öğrenci yeni bir etüt talep etti. Etüt onayınızı bekliyor.",
-            notification_type=NotificationType.SESSION_BOOKED
-        )
-
-    return await commit_session(db, new_session, tenant_id)
+    session = await study_assignment.book(db, current_user.tenant_id, current_user.id, payload)
+    return await commit_session(db, session, current_user.tenant_id)
 
 
-@router.get("/requests")
+@router.get("/requests", response_model=list[PendingSession])
 async def pending_requests(
     actor: User = Depends(require_roles([UserRole.OGRENCI_KOCU])),
     db: AsyncSession = Depends(get_db_session),
 ):
-    teacher = aliased(User)
-    tenant = actor.tenant_id
-    query = select(
-        StudySession.id, StudySession.subject, StudySession.start_datetime, StudySession.end_datetime,
-        (User.first_name + " " + User.last_name).label("student"),
-        (teacher.first_name + " " + teacher.last_name).label("teacher"),
-    ).select_from(StudySession).join(User, and_(
-        User.id == StudySession.student_id, User.tenant_id == tenant, User.is_active, ~User.is_deleted,
-    )).join(teacher, and_(
-        teacher.id == StudySession.teacher_id, teacher.tenant_id == tenant, teacher.is_active, ~teacher.is_deleted,
-    )).where(
-        StudySession.tenant_id == tenant, ~StudySession.is_deleted, ~StudySession.is_coaching,
-        StudySession.status == StudySessionStatus.PENDING, StudySession.start_datetime > datetime.now(timezone.utc),
-    ).order_by(StudySession.start_datetime)
+    query = study_assignment.pending_query(actor.tenant_id).order_by(StudySession.start_datetime)
     return (await db.execute(query)).mappings().all()
 
 
-@router.patch("/{session_id}/approve", response_model=StudySessionOut)
+@router.get("/calendar", response_model=CalendarView)
+async def study_calendar(
+    start: date, days: int = Query(7, ge=1, le=42),
+    actor: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Müdürün takvimi: dersler, etütler, görüşmeler ve onay bekleyen talepler."""
+    return await planning.calendar(db, actor.tenant_id, start, days)
+
+
+@router.get("/{session_id}/move-check", response_model=MoveCheck, responses=errors(404))
+async def check_study_session_move(
+    session_id: uuid.UUID, target: Annotated[StudyMove, Query()],
+    actor: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Taşımadan önce çakışmayı gösterir. Salt okunurdur, kesin denetimi taşıma işlemi kilit altında yapar."""
+    return await study_assignment.preview_move(db, actor, session_id, target)
+
+
+@router.patch("/{session_id}/move", response_model=StudySessionOut, responses=errors(400, 404, 409, 422))
+async def move_study_session(
+    session_id: uuid.UUID, payload: StudyMove,
+    actor: User = Depends(require_roles([UserRole.MUDUR])),
+    db: AsyncSession = Depends(get_db_session),
+) -> StudySessionOut:
+    """Müdür, başlamamış ve yoklaması alınmamış etüdün saatini değiştirir."""
+    session = await study_assignment.move(db, actor, session_id, payload)
+    return await commit_session(db, session, actor.tenant_id)
+
+
+@router.patch("/{session_id}/approve", response_model=StudySessionOut, responses=errors(400, 404))
 async def approve_study_session(
     session_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.OGRENCI_KOCU])),
@@ -186,7 +158,7 @@ async def approve_study_session(
     return await commit_session(db, study_session, current_user.tenant_id)
 
 
-@router.delete("/{session_id}/cancel", response_model=StudySessionOut)
+@router.delete("/{session_id}/cancel", response_model=StudySessionOut, responses=errors(400, 404))
 async def cancel_study_session(
     session_id: uuid.UUID,
     current_user: User = Depends(require_roles([UserRole.OGRENCI, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.MUDUR])),
@@ -245,7 +217,7 @@ async def cancel_study_session(
 # YOKLAMA VE RAPOR ENDPOINTLERİ
 # ==========================================
 
-@router.patch("/{session_id}/attendance", response_model=StudySessionOut)
+@router.patch("/{session_id}/attendance", response_model=StudySessionOut, responses=errors(400, 404))
 async def take_attendance(
     session_id: uuid.UUID,
     payload: AttendanceUpdate,
@@ -288,7 +260,7 @@ async def take_attendance(
     return await commit_session(db, study_session, current_user.tenant_id)
 
 
-@router.get("/reports/attendance", response_model=AttendanceReportOut)
+@router.get("/reports/attendance", response_model=AttendanceReportOut, responses=errors(400))
 async def get_attendance_report(
     student_id: Optional[uuid.UUID] = None,
     current_user: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRENCI_KOCU, UserRole.OGRETMEN, UserRole.OGRENCI, UserRole.VELI])),
@@ -383,18 +355,18 @@ async def attendance_staff(
     return actor
 
 
-@router.get("/assignment-options")
+@router.get("/assignment-options", response_model=AssignmentOptions)
 async def assignment_options(actor: User = Depends(attendance_staff), db: AsyncSession = Depends(get_db_session)):
     return await study_assignment.options(db, actor)
 
 
-@router.post("/assign", status_code=201)
+@router.post("/assign", response_model=AssignedSession, status_code=201, responses=errors(400, 404, 409, 422))
 async def assign_session(payload: StudyAssignment, actor: User = Depends(attendance_staff),
                          db: AsyncSession = Depends(get_db_session)):
     return await study_assignment.assign(db, actor, payload)
 
 
-@router.get("/schedule")
+@router.get("/schedule", response_model=list[ScheduledSession])
 async def study_schedule(
     actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI, UserRole.OGRENCI_KOCU])),
     db: AsyncSession = Depends(get_db_session),
@@ -412,7 +384,7 @@ async def daily_attendance(
     return await attendance.load(db, current_user, day)
 
 
-@router.put("/attendance", response_model=list[AttendanceRow])
+@router.put("/attendance", response_model=list[AttendanceRow], responses=errors(400, 404, 422))
 async def save_daily_attendance(
     items: list[AttendanceItem] = Body(..., min_length=1, max_length=500),
     current_user: User = Depends(attendance_staff),
@@ -421,7 +393,7 @@ async def save_daily_attendance(
     return await attendance.save(db, current_user, items)
 
 
-@router.get("/{session_id}/attendance", response_model=list[AttendanceRow])
+@router.get("/{session_id}/attendance", response_model=list[AttendanceRow], responses=errors(404))
 async def session_attendance(
     session_id: uuid.UUID, current_user: User = Depends(attendance_staff),
     db: AsyncSession = Depends(get_db_session),
@@ -429,7 +401,7 @@ async def session_attendance(
     return await attendance.load(db, current_user, session_id)
 
 
-@router.put("/{session_id}/attendance", response_model=list[AttendanceRow])
+@router.put("/{session_id}/attendance", response_model=list[AttendanceRow], responses=errors(400, 404))
 async def save_session_attendance(
     session_id: uuid.UUID, payload: AttendanceInput,
     current_user: User = Depends(attendance_staff),

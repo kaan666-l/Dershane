@@ -17,11 +17,12 @@ from ..dependencies import require_roles
 from ..models import User, UserRole
 from ..models.classroom import Classroom
 from ..schemas.classroom import ClassroomCreate, ClassroomOut
+from ..schemas.responses import errors
 
-router = APIRouter(prefix="/classrooms", tags=["Classrooms"])
+router = APIRouter(prefix="/classrooms", tags=["Classrooms"], responses=errors(401, 403))
 
 
-@router.post("/", response_model=ClassroomOut, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=ClassroomOut, status_code=status.HTTP_201_CREATED, responses=errors(400))
 async def create_classroom(
     payload: ClassroomCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),

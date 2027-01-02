@@ -25,9 +25,11 @@ from backend.app.models import User, UserRole
 from backend.app.models.classroom import Classroom
 from backend.app.models.etut import StudySession, StudySessionStatus, TeacherAvailability
 from ..schemas.institution import preferences
+from ..schemas.responses import Message, errors
+from ..schemas.study import OpeningSlot, PersonName
 from ..services.study_calendar import check_teacher, conflicts, retire, lesson_conflict, openings
 
-router = APIRouter(prefix="/availability", tags=["Teacher Availability"])
+router = APIRouter(prefix="/availability", tags=["Teacher Availability"], responses=errors(401, 403))
 
 
 class AvailabilityCreate(BaseModel):
@@ -48,6 +50,15 @@ class AvailabilityOut(BaseModel):
     end_time: time
 
 
+class OpeningsWithSettings(BaseModel):
+    slots: list[OpeningSlot]
+    working_hours_configured: bool
+
+
+class SlotCheck(BaseModel):
+    blocked_reason: str | None
+
+
 @router.get("/", response_model=list[AvailabilityOut])
 async def list_availability(
     teacher_id: uuid.UUID,
@@ -62,7 +73,7 @@ async def list_availability(
     ).order_by(TeacherAvailability.day_of_week, TeacherAvailability.start_time))).all()
 
 
-@router.get("/teachers")
+@router.get("/teachers", response_model=list[PersonName])
 async def booking_teachers(actor: User = Depends(require_roles([UserRole.OGRENCI])),
                            db: AsyncSession = Depends(get_db_session)):
     rows = await db.execute(select(User.id, User.first_name, User.last_name).where(
@@ -71,7 +82,8 @@ async def booking_teachers(actor: User = Depends(require_roles([UserRole.OGRENCI
     return rows.mappings().all()
 
 
-@router.get("/openings")
+# A plain list by default, an object with include_settings=true.
+@router.get("/openings", response_model=list[OpeningSlot] | OpeningsWithSettings, responses=errors(404))
 async def available_hours(
     teacher_id: uuid.UUID, day: date, include_settings: bool = False, days: int = Query(1, ge=1, le=7), classroom_id: uuid.UUID | None = None,
     actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU, UserRole.OGRENCI])),
@@ -90,7 +102,7 @@ async def available_hours(
     return slots
 
 
-@router.get("/check")
+@router.get("/check", response_model=SlotCheck, responses=errors(404))
 async def check_slot(
     teacher_id: uuid.UUID, start_datetime: AwareDatetime, end_datetime: AwareDatetime,
     actor: User = Depends(require_roles([UserRole.MUDUR, UserRole.OGRETMEN, UserRole.OGRENCI_KOCU])),
@@ -114,13 +126,13 @@ async def check_slot(
     return {"blocked_reason": reason}
 
 
-@router.delete("/{record_id}", status_code=204)
+@router.delete("/{record_id}", status_code=204, responses=errors(404))
 async def remove_availability(record_id: uuid.UUID, actor: User = Depends(require_roles([UserRole.MUDUR])),
                               db: AsyncSession = Depends(get_db_session)):
     await retire(db, TeacherAvailability, actor.tenant_id, record_id)
 
 
-@router.post("/", response_model=AvailabilityOut, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=AvailabilityOut, status_code=status.HTTP_201_CREATED, responses=errors(404, 409, 422))
 async def create_teacher_availability(
     payload: AvailabilityCreate,
     current_user: User = Depends(require_roles([UserRole.MUDUR])),
@@ -154,7 +166,8 @@ async def create_teacher_availability(
     return new_availability
 
 
-@router.post("/upload-document/{teacher_id}", status_code=status.HTTP_201_CREATED)
+@router.post("/upload-document/{teacher_id}", response_model=Message, status_code=status.HTTP_201_CREATED,
+             responses=errors(400, 404, 413))
 async def upload_teacher_availability_document(
     teacher_id: uuid.UUID,
     file: UploadFile = File(...),
